@@ -1,4 +1,5 @@
 import { DEMO } from './config.js';
+import { stationPoint } from './cnc-front-transfer.js';
 
 export function monitorAreas(config = DEMO) {
   return [
@@ -7,7 +8,7 @@ export function monitorAreas(config = DEMO) {
     { id: 'WIRE', label: '線割區', targets: Object.keys(config.stations).filter(id => config.stations[id].zone === 'WIRE') },
     { id: 'EDM', label: '放電區', targets: Object.keys(config.stations).filter(id => config.stations[id].zone === 'EDM') },
     { id: 'LOGISTICS', label: '料倉區', targets: Object.keys(config.stores) },
-    { id: 'SERVICE', label: '雙臂 / 換爪區', targets: Object.keys(config.service) },
+    { id: 'SERVICE', label: '手臂／換爪區', targets: Object.keys(config.service) },
   ];
 }
 
@@ -23,11 +24,12 @@ export function monitorTarget(id, config = DEMO) {
 
 export function monitorInteriorPose(id, modelScale = 1, config = DEMO) {
   if (!config.stations[id]) throw new Error(`No machine interior for ${id}`);
-  const { x, z } = config.stations[id];
+  const station = config.stations[id];
   // The working parts sit toward the front of the enclosure. Keep the whole bay in frame.
-  const target = [x, 1.55, z + .72].map(value => value * modelScale);
-  const dx = 1.3 * modelScale, dz = 3.1 * modelScale;
-  return { target, position: [target[0] + dx, target[1] + Math.hypot(dx, dz), target[2] + dz], fov: 34 };
+  const [x,z] = stationPoint(station,0,.72);
+  const [cameraX,cameraZ] = stationPoint(station,1.3,.72+3.1);
+  const target = [x,1.55,z].map(value => value * modelScale);
+  return { target, position: [cameraX,1.55+Math.hypot(1.3,3.1),cameraZ].map(v=>v*modelScale), fov: 34 };
 }
 
 export function monitorAreaPose(areaId, modelScale = 1, config = DEMO) {
@@ -41,5 +43,6 @@ export function monitorAreaPose(areaId, modelScale = 1, config = DEMO) {
     .map(value => value * modelScale);
   // Face the front (+Z) of each work area at 45° elevation.
   const side = Math.max(4.5, (Math.max(maxX - minX, maxZ - minZ) + 5) * .85) * modelScale;
-  return { target, position: [target[0], target[1] + side, target[2] + side], fov: 45 };
+  const yaw = area.targets.length === 1 ? config.stations[area.targets[0]]?.yaw ?? 0 : 0;
+  return { target, position: [target[0] + side*Math.sin(yaw), target[1] + side, target[2] + side*Math.cos(yaw)], fov: 45 };
 }

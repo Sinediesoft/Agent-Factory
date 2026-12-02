@@ -1,6 +1,7 @@
 import { DEMO, secondsToTicks, ticksToSeconds, branchFor } from './config.js';
 
 import { makeTrackLayout, stationRailPath, logisticsPath } from './track-layout.js';
+import { networkPhases } from './rail-network.js';
 
 const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const isMachine = (id, c) => Boolean(c.stations[id]);
@@ -67,8 +68,9 @@ export class ResourceCalendar {
   }
 }
 
-export function routePhases(from, to, config = DEMO, layout = makeTrackLayout(config)) {
+export function routePhases(from, to, config = DEMO, layout = config.railNetwork??makeTrackLayout(config)) {
   if (from === to) return [];
+  if(config.railNetwork)return networkPhases(from,to,config);
   const a = branchFor(from, config), b = branchFor(to, config);
   const speed = config.travelSpeedMps;
   const travel = (label, fromPoint, toPoint, resources, extraSeconds = 0, category = 'travel') => ({
@@ -144,14 +146,15 @@ function actionsFor(id, mode, config) {
 export function buildSimulation(config = DEMO, options = {}) {
   const quantity = options.quantity ?? config.recipe.quantity;
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > config.stockCapacity.RAW) throw new Error('工單件數超出 RAW 示範容量');
-  const layout = makeTrackLayout(config);
+  const layout = config.railNetwork??makeTrackLayout(config);
   const calendar = new ResourceCalendar();
   const spans = [], events = [], tasks = [], agenda = [];
   const pieces = Array.from({ length: quantity }, (_, i) => ({ id: `P${String(i + 1).padStart(2, '0')}`, stage: 0, location: 'RAW', reserved: false, done: false }));
   const machines = Object.fromEntries(Object.keys(config.stations).map(id => [id, { id, piece: null, reserved: false, status: 'idle' }]));
   const stock = { RAW: quantity, WIP: 0, FG: 0 };
   const stockReserved = { RAW: 0, WIP: 0, FG: 0 };
-  const arms = Object.fromEntries(['R1', 'R2'].map(id => [id, { id, location: config.armStart[id], tool: null, busy: false }]));
+  const arms = Object.fromEntries(Object.entries(config.armStart).map(([id,location]) => [id, { id, location, tool: null, busy: false }]));
+  const toolDock=id=>config.armToolDock?.[id]??(id==='R1'?'T1':'T2');
   const tools = config.tools.map(t => ({ ...t, heldBy: null, reservedBy: null }));
   let nextTask = 1, clock = 0, lastTick = 0, dispatches = 0;
   const addEvent = (tick, type, data = {}) => { events.push({ tick, type, ...data }); lastTick = Math.max(lastTick, tick); };
@@ -195,7 +198,7 @@ export function buildSimulation(config = DEMO, options = {}) {
   const availableTool = (dock,kind) => tools.find(t=>t.kind===kind && (!t.dock || t.dock===dock) && !t.heldBy && !t.reservedBy);
   function scheduleTool(arm, task, needed, ready) {
     if (arm.tool?.kind === needed) return ready;
-    const dock = arm.id === 'R1' ? 'T1' : 'T2';
+    const dock = toolDock(arm.id);
     const tool = availableTool(dock,needed);
     if (!tool) throw new Error(`No free ${needed} gripper`);
     const old = arm.tool;
@@ -205,7 +208,7 @@ export function buildSimulation(config = DEMO, options = {}) {
     const total = steps.reduce((sum, [, seconds]) => sum + secondsToTicks(seconds, config), 0);
     const resources = [`dock:${dock}`, `tool:${tool.id}`, `slot:${tool.slot}`];
     if (old) resources.push(`tool:${old.id}`, `slot:${old.slot}`);
-    const start = calendar.earliest(resources, cursor, total);
+    const start = calendar.earliest(resources, Math.max(cursor,tool.availableFrom??0), total);
     calendar.book(resources, start, start + total, task.id);
     addWait(cursor, start, arm.id, task.id, '換爪位 / 工具等待', task.piece);
     cursor = start;
@@ -216,7 +219,7 @@ export function buildSimulation(config = DEMO, options = {}) {
       cursor = end;
     }
     addEvent(cursor, 'tool_changed', { arm: arm.id, tool: tool.id, oldTool: old?.id ?? null, taskId: task.id });
-    if (old) old.heldBy = null;
+    if (old) {old.heldBy=null;old.availableFrom=cursor;}
     tool.reservedBy = arm.id;
     tool.heldBy = arm.id;
     tool.reservedBy = null;
@@ -256,14 +259,14 @@ export function buildSimulation(config = DEMO, options = {}) {
       cursor = start + phases.reduce((sum, phase) => sum + phase.ticks, 0);
     };
     if (arm.tool?.kind !== need) {
-      const dock = arm.id === 'R1' ? 'T1' : 'T2';
+      const dock = toolDock(arm.id);
       trialRoute(location, dock);
       const tool = availableTool(dock,need);
       if (!tool) return { arm, tick: Infinity, changes: 1 };
       const duration = secondsToTicks((arm.tool ? config.tool.removeS : 0) + config.tool.installS + config.tool.verifyS, config);
       const resources = [`dock:${dock}`, `tool:${tool.id}`, `slot:${tool.slot}`];
       if (arm.tool) resources.push(`tool:${arm.tool.id}`, `slot:${arm.tool.slot}`);
-      cursor = trial.earliest(resources, cursor, duration);
+      cursor = trial.earliest(resources, Math.max(cursor,tool.availableFrom??0), duration);
       trial.book(resources, cursor, cursor + duration, `trial:${arm.id}`);
       cursor += duration;
       location = dock;
@@ -307,7 +310,7 @@ export function buildSimulation(config = DEMO, options = {}) {
     return task;
   }
   function dispatch(now) {
-    for (let n = 0; n < 2; n++) {
+    for (let n = 0; n < Object.keys(arms).length; n++) {
       const idle = Object.values(arms).filter(a => !a.busy);
       const list = candidates();
       if (!idle.length || !list.length) break;
@@ -374,6 +377,7 @@ export function buildSimulation(config = DEMO, options = {}) {
   spans.sort((a, b) => a.start - b.start || a.end - b.end);
   const completions = events.filter(e => e.type === 'process_completed');
   const parkYaw=Object.fromEntries(Object.entries(config.armStart).map(([id,park])=>{
+    if(config.armPlacements?.[id])return [id,config.armPlacements[id].yaw];
     const path=layout.docks.find(d=>d.id===park).path, a=path.at(-2),b=path.at(-1);
     return [id,-Math.atan2(b[1]-a[1],b[0]-a[0])];
   }));

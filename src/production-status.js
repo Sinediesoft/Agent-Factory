@@ -1,11 +1,11 @@
-const orderPalette = ['#087fb4', '#b45b08', '#7252be', '#118768', '#b33367', '#766218'];
+const orderPalette = ['#71dcec', '#ffba76', '#bda6ff', '#80dfae', '#ff9aba', '#e0d582'];
 
 export function productionStatus(sim, state) {
   const pieces = Object.values(state.pieces);
   const defaultOrderId = sim.config.recipe.id;
   const orderIds = [...new Set(pieces.map(piece => piece.orderId || defaultOrderId))];
   const colors = Object.fromEntries(orderIds.map((id, index) => [id,
-    orderPalette[index] || `hsl(${(index * 137.508) % 360} 64% 37%)`]));
+    orderPalette[index] || `hsl(${(index * 137.508) % 360} 68% 70%)`]));
   const machineOrders = Object.fromEntries(Object.entries(state.machines).map(([id, machine]) =>
     [id, machine.piece ? (state.pieces[machine.piece]?.orderId || defaultOrderId) : null]));
   const orders = orderIds.map(id => {

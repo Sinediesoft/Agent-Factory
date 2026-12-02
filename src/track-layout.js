@@ -1,5 +1,5 @@
 import { DEMO, pointFor } from './config.js';
-import { frontFixture } from './cnc-front-transfer.js';
+import { frontFixture, stationPoint } from './cnc-front-transfer.js';
 
 const hubs = {
   CNC: [-14, -10], GRIND: [0, -13], WIRE: [14, -7], EDM: [14, 7],
@@ -14,6 +14,18 @@ const circle = (center, radius, sides = 48) => Array.from({ length: sides + 1 },
   const a = Math.PI * 2 * i / sides;
   return [center[0] + radius * Math.cos(a), center[1] + radius * Math.sin(a)];
 });
+
+const originalWire = DEMO.stations['WIRE-01'];
+export const wireDockOffset = [originalWire.dock[0] - originalWire.x, originalWire.dock[1] - originalWire.z];
+
+// Both fixed spurs are tangent to the WIRE ring. A is baked into the Blender track.
+export function wireSockets(config = DEMO) {
+  const [x,z] = hubs.WIRE, r = config.sharedArcRadiusM;
+  return [
+    {id:'A', turn:0, entry:[x+r,z], dock:[x+r,z-4.5], railEnd:[x+r,z-4.5-.82]},
+    {id:'B', turn:3, entry:[x,z+r], dock:[x+8,z+r], railEnd:[x+8+.82,z+r]},
+  ];
+}
 
 // Each side shares a feeder from the ring, then turns into a straight front dock.
 function frontSpur(dock, radius, cncDocks) {
@@ -52,12 +64,25 @@ export function makeTrackLayout(config = DEMO) {
   branches.push({ id: 'SERVICE', paths: [[config.branchPoints.SERVICE,
     near(hubs.SERVICE, config.branchPoints.SERVICE, radius)]] });
   const docks = [];
+  const usedWireSockets = new Set();
   const cncDocks = Object.values(config.stations).filter(s => s.zone === 'CNC' && frontFixture(s)).map(s => s.dock);
   for (const [id, machine] of Object.entries(config.stations)) {
     const dock = pointFor(id, config);
     if (machine.zone === 'CNC' && frontFixture(machine)) {
       // The carriage stops at its center. Leave rail under the front shoes beyond that point.
       docks.push({id, zone:machine.zone, machinePosition:[machine.x,machine.z], ...frontSpur(dock,radius,cncDocks)});
+    } else if (machine.type === 'WIRE' && machine.socket !== undefined) {
+      if (machine.socket === null && !config.recipe.route.some(step => step.machines.includes(id))) continue;
+      const socket = wireSockets(config).find(s => s.id === machine.socket);
+      const [x,z] = stationPoint(machine,...wireDockOffset);
+      if (!socket || Math.hypot(x-dock[0],z-dock[1]) > 1e-6 ||
+          Math.hypot(dock[0]-socket.dock[0], dock[1]-socket.dock[1]) > 1e-6 ||
+          Math.cos((machine.yaw ?? 0)-socket.turn*Math.PI/2) < 1-1e-8)
+        throw new Error(id+' 進料面尚未對準可達的停靠位');
+      if (usedWireSockets.has(socket.id)) throw new Error('停靠位 '+socket.id+' 已占用');
+      usedWireSockets.add(socket.id);
+      docks.push({id, zone:machine.zone, machinePosition:[machine.x,machine.z],
+        path:[socket.entry,dock], railEnd:socket.railEnd});
     } else if (frontFixture(machine)) {
       const [cx,cz] = hubs[machine.zone];
       docks.push({id, zone:machine.zone, machinePosition:[machine.x,machine.z],
@@ -94,7 +119,8 @@ export function validateTrackLayout(layout, config = DEMO) {
   const onRing = (point, zone) => Math.abs(Math.hypot(point[0] - hubs[zone][0], point[1] - hubs[zone][1]) - layout.sharedArcRadiusM) < 1e-6;
   if (layout.rings.length !== 8) errors.push('Expected 8 area rings');
   if (layout.branches.length !== 6) errors.push('Expected 6 branch groups');
-  const expectedDocks = Object.keys(config.stations).length + Object.keys(config.stores).length + Object.keys(config.service).length;
+  const connectedStations = Object.values(config.stations).filter(s => s.socket !== null);
+  const expectedDocks = connectedStations.length + Object.keys(config.stores).length + Object.keys(config.service).length;
   if (layout.docks.length !== expectedDocks) errors.push(`Expected ${expectedDocks} docking spurs`);
   if (layout.gaugeM <= 0 || layout.sleeperSpacingM <= 0) errors.push('Rail gauge or sleeper spacing invalid');
   if (!close(layout.main.path[0], layout.main.path.at(-1))) errors.push('Main ring is open');

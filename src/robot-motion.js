@@ -87,24 +87,29 @@ export function storeTransferPose(store, span, fraction) {
 }
 
 export function armPose(arm, carrying) {
-  if (arm.frontPose) return { ...arm.frontPose, yaw: Math.PI / 2 };
+  if (arm.frontPose) return { ...arm.frontPose, yaw:arm.frontPose.yaw ?? Math.PI/2 };
   if (arm.workPose) return arm.workPose;
   return { ...carryPose, yaw: arm.railYaw, jaw: carrying ? 0 : 1 };
 }
 
 // Follow one scheduled workpiece through an exchange, loading and pickup by the same arm.
 export function robotTrial(sim, armId) {
+  let firstTransfer=null;
   for (const load of sim.tasks.filter(t => t.arm === armId && sim.config.stations[t.dest])) {
     const exchange = sim.spans.find(s => s.taskId === load.id && s.action === '卸下舊爪');
-    if (!exchange) continue;
     const unload = sim.tasks.find(t => t.source === load.dest && t.piece === load.piece && t.accepted >= load.finished);
-    if (unload?.arm !== armId) continue;
-    const stop = sim.events.find(e => e.type === 'picked' && e.taskId === unload.id).tick;
     const work = sim.spans.filter(s => s.piece === load.piece && s.station === load.dest && s.category === 'process');
-    return {
-      armId, piece: load.piece, station: load.dest, load, unload, exchange, start: load.accepted,
-      machining: work[0].start, done: work.at(-1).end, pickup: unload.firstAction, stop,
-    };
+    if (!unload || !work.length) continue;
+    const cycle={armId, piece:load.piece, station:load.dest, load, unload, exchange, start:load.accepted,
+      machining:work[0].start, done:work.at(-1).end, pickup:unload.firstAction};
+    if(unload.arm===armId){
+      cycle.stop=sim.events.find(e=>e.type==='picked'&&e.taskId===unload.id).tick;
+      if(exchange)return cycle;
+      if(!firstTransfer||firstTransfer.stop===firstTransfer.load.finished)firstTransfer=cycle;
+    }else{
+      // A second arm takes over after machining. The preview follows this arm through delivery.
+      firstTransfer??={...cycle,stop:load.finished};
+    }
   }
-  return null;
+  return firstTransfer;
 }

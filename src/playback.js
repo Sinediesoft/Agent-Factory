@@ -14,8 +14,9 @@ export function stateAt(sim, tick) {
   }));
   const machines = Object.fromEntries(Object.keys(config.stations).map(id => [id, { status: 'idle', faulted: false,
     faultCode: null, piece: null, doorOpen: false, doorFraction: 0 }]));
-  const arms = Object.fromEntries(['R1', 'R2'].map(id => [id, { id, location: config.armStart[id], tool: null,
-    position: pointFor(config.armStart[id], config), mountedTool:null, railYaw:sim.parkYaw?.[id] ?? 0, task: null, status: 'idle' }]));
+  const arms = Object.fromEntries(Object.keys(config.armPlacements??config.armStart).map(id => [id, { id, location: config.armStart[id], tool: null,
+    position: config.armPlacements?.[id]?.position??pointFor(config.armStart[id],config), mountedTool:null,
+    railYaw:sim.parkYaw?.[id]??config.armPlacements?.[id]?.yaw??0, task:null, status:config.armStart[id]?'idle':'offline' }]));
   const stock = { RAW: quantity, WIP: 0, FG: 0 };
   const recent = [];
   for (const event of sim.events) {
@@ -89,7 +90,7 @@ export function stateAt(sim, tick) {
         const pose = frontTransferPose(config.stations[span.station],action,span.mode,(tick-span.start)/(span.end-span.start));
         arm.frontStationId = span.station;
         arm.frontPose = pose;
-        arm.frontRailYaw ??= Math.PI/2;
+        arm.frontRailYaw ??= pose.yaw;
         machines[span.station].doorFraction = pose.door;
         machines[span.station].doorOpen = pose.door === 1;
         // The gripper hands off at the fixture; task confirmation follows once the carriage can leave.

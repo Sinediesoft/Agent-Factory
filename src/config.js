@@ -1,4 +1,6 @@
 // All dimensions and non-cutting times are synthetic demonstration values.
+export const factoryFloor = {width:65,depth:50};
+
 const cncStation = (x, label) => ({
   zone: 'CNC', type: 'CNC', label, x, z: -19, dock: [x + .16, -14.95],
 });

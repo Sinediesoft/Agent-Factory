@@ -5,6 +5,20 @@ export const fixtureHeight = 1.205;
 const fixtures = {CNC:{height:fixtureHeight, depth:.87}, GRIND:{height:1.35, depth:.78},
   WIRE:{height:1.35, depth:.67}, EDM:{height:1.455, depth:.70}, CMM:{height:1.35, depth:.78}};
 export const frontFixture = station => fixtures[station?.type];
+// Machine-local +Z faces out of the loading door. Three.js rotates about +Y.
+export function stationPoint(station, side, front) {
+  const yaw = station.yaw ?? 0;
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  return [station.x + c * side + s * front, station.z - s * side + c * front];
+}
+
+export function fixturePosition(station) {
+  const fixture = frontFixture(station), yaw = station.yaw ?? 0;
+  const dx = station.dock[0] - station.x, dz = station.dock[1] - station.z;
+  const side = dx * Math.cos(yaw) - dz * Math.sin(yaw);
+  const [x, z] = stationPoint(station, side, fixture.depth);
+  return [x, fixture.height, z];
+}
 // The longest blank also clears the grinder door handle in this retracted pose.
 export const retractedPose = { reach: 1.68, height: 1.70 };
 const {reach: homeReach, height: homeHeight} = retractedPose;
@@ -15,7 +29,9 @@ export function frontTransferPose(station, action, mode, fraction) {
   const f = smooth(fraction);
   const {height:fixtureHeight, depth} = frontFixture(station);
   const approachHeight = fixtureHeight + .027;
-  const full = station.dock[1] - (station.z + depth);
+  const yaw = station.yaw ?? 0;
+  const dx = station.dock[0] - station.x, dz = station.dock[1] - station.z;
+  const full = dx * Math.sin(yaw) + dz * Math.cos(yaw) - depth;
   let reach = homeReach, height = homeHeight, jaw = mode === 'place' ? 0 : 1;
   let onFixture = mode === 'pick', door = 0;
   switch (action) {
@@ -51,7 +67,7 @@ export function frontTransferPose(station, action, mode, fraction) {
     case '原路倒退退出':
       door = action === '原路倒退退出' ? 0 : 1-f; onFixture = mode === 'place'; jaw = onFixture ? 1 : 0; break;
   }
-  return {reach,height,jaw,door,onFixture};
+  return {reach,height,jaw,door,onFixture,yaw:yaw + Math.PI / 2};
 }
 
 // Use the same simulation tick as the arm, including when seeking during a transfer.

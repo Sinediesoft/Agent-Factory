@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { DEMO, ticksToSeconds } from './config.js';
+import { factoryFloor, ticksToSeconds } from './config.js';
 import { makeTrackLayout, validateTrackLayout } from './track-layout.js';
 import { buildSimulation, validateSimulation } from './sim.js';
 import { stateAt, PlaybackClock } from './playback.js';
@@ -10,19 +10,71 @@ import { productionStatus } from './production-status.js';
 import { monitorAreas, monitorAreaPose, monitorInteriorPose, monitorTarget } from './monitor.js';
 import { machiningCycle, machiningFrame, wheelOnStock, edmDischarging, edmSurfaceProgress, wireSlotLength } from './machining-animation.js';
 
-import { frontStation, poseFrontRobot, poseMachineDoor, gripOffset, frontFixture } from './cnc-front-transfer.js';
+import { frontStation, poseFrontRobot, poseMachineDoor, gripOffset, frontFixture, fixturePosition, stationPoint } from './cnc-front-transfer.js';
 
 import {armPose,toolSeat,storeSlot,robotTrial} from './robot-motion.js';
 
+import { wireLayoutKey, moduleBase, sockets, dockPlacement } from './wire-layout.js';
+import { catalog, commitModule, factoryConfig, factoryLayoutKey, groupOf, restoreFactoryLayout } from './factory-layout.js';
+import { createModuleEditor } from './module-editor.js';
+import { mapGuides, railModel } from './rail-model.js';
+import { armColor, createRailMap, lightTrack, makeFactoryFloor } from './factory-display.js';
+
 const $ = id => document.getElementById(id);
+const playbackGauge=$('playback-gauge'), gaugeValue=$('gauge-value');
+function paintRange(input) {
+  const span=input.max-input.min;
+  const percent=span>0?(input.value-input.min)*100/span:0;
+  input.style.setProperty('--fill',percent+'%');
+}
+document.addEventListener('input',event=>{
+  if(event.target.matches('input[type="range"]')) paintRange(event.target);
+});
+const runText={ready:'排程就緒',running:'模擬回放中',paused:'回放已暫停',blocked:'布局尚未接軌',complete:'六件完成 · 排程通過'};
+const armStatusText={offline:'未接軌',idle:'待機',accepted:'已接單',executing:'執行中',travel:'行進中',branch:'進出支軌',turntable:'轉盤定位',action:'取放料',tool:'換爪',wait:'等候'};
+const navLinks=[...document.querySelectorAll('.main-nav a')];
+const navSections=navLinks.map(link=>document.querySelector(link.hash));
+function updateNavigation() {
+  const atBottom=window.scrollY+window.innerHeight>=document.documentElement.scrollHeight-2;
+  const index=atBottom?navLinks.length-1:Math.max(0,navSections.findLastIndex(section=>section.getBoundingClientRect().top<=48));
+  navLinks.forEach((link,i)=>{
+    if(i===index) link.setAttribute('aria-current','location');else link.removeAttribute('aria-current');
+  });
+}
+window.addEventListener('scroll',updateNavigation,{passive:true});
+window.addEventListener('resize',updateNavigation);
+updateNavigation();
 const modelUrl = name => `${import.meta.env.BASE_URL}models/${name}.glb`;
-const sim = buildSimulation();
-const errors = validateSimulation(sim);
-if (errors.length) throw new Error(errors.join('; '));
-const playback = new PlaybackClock(sim.durationTicks);
-const orderColors = productionStatus(sim, stateAt(sim, 0)).colors;
-const processSpans=Object.fromEntries(Object.keys(DEMO.stations).map(id=>[id,
-  sim.spans.filter(span=>span.category==='process'&&span.station===id)]));
+function prepareRun(config) {
+  // An unconnected layout has an empty timeline. stateAt still renders the idle factory.
+  if (config.layoutIssues.length) {
+    return {config, options:{}, pieces:[], spans:[], events:[], tasks:[], durationTicks:0, stats:null};
+  }
+  if(!config.railNetwork){
+    const errors=validateTrackLayout(makeTrackLayout(config),config);
+    if(errors.length) throw new Error(errors.join(' / '));
+  }
+  const result=buildSimulation(config);
+  const errors=validateSimulation(result);
+  if(errors.length) throw new Error(errors.join(' / '));
+  return result;
+}
+function indexRun(run) {
+  const processSpans=Object.fromEntries(Object.keys(run.config.stations).map(id=>
+    [id,run.spans.filter(span=>span.category==='process'&&span.station===id)]));
+  const rotors=run.config.railNetwork?run.config.layoutRails.filter(r=>r.rotor).map(r=>r.id):run.config.branchOrder;
+  const turntableSpans=Object.fromEntries(rotors.map(id=>
+    [id,run.spans.filter(span=>span.category==='turntable'&&span.resources.includes('turntable:'+id))]));
+  const armTrials=Object.fromEntries(Object.keys(run.config.armStart).map(id=>[id,robotTrial(run,id)]));
+  return {processSpans,turntableSpans,armTrials};
+}
+function readLayout(key){try{return localStorage.getItem(key);}catch{return null;}}
+let layout=restoreFactoryLayout(readLayout(factoryLayoutKey),readLayout(wireLayoutKey));
+let config=factoryConfig(layout), sim=prepareRun(config);
+let {processSpans,turntableSpans,armTrials}=indexRun(sim);
+let playback=new PlaybackClock(sim.durationTicks);
+let orderColors=productionStatus(sim,stateAt(sim,0)).colors;
+let moduleEditor=null, modelsReady=false, cncShellReady=false;
 const processSpanAt=(id,tick)=>processSpans[id]?.find(span=>span.start<=tick&&tick<span.end);
 const processCycleAt=(id,tick)=>machiningCycle(processSpans[id]||[],tick);
 let demoStopTick=null;
@@ -32,11 +84,25 @@ const format = tick => {
   const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds % 3600 / 60);
   return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 };
-$('completion-time').textContent = `${sim.stats.completedAtMinutes.toFixed(1)} 分鐘`;
-$('net-process-time').textContent = `${sim.stats.netProcessMinutes} 分鐘`;
-$('time-end').textContent = format(sim.durationTicks);
-$('seek').max = String(sim.durationTicks);
-$('route-list').innerHTML = DEMO.recipe.route.map((s, i) => `<li data-n="${i + 1}"><b>${s.id === 'ROUGH' ? 'CNC-L01 / R01' : s.machines[0]}</b>${s.labels.join(' → ')} · ${s.seconds.reduce((a,b)=>a+b,0)/60} 分鐘</li>`).join('');
+function updateRunSummary() {
+  $('scene-machine-count').textContent=Object.keys(config.stations).length+' 台設備';
+  const arms=Object.keys(config.armPlacements);
+  $('arm-count').textContent=arms.length+' 支手臂';
+  $('rail-count').textContent=config.layoutRails.length+' 組軌道';
+  $('map-key').replaceChildren(...arms.map(id=>{
+    const badge=document.createElement('span'),dot=document.createElement('i');
+    dot.className=id.toLowerCase();dot.style.backgroundColor=armColor(id);
+    badge.append(dot,id);return badge;
+  }));
+  $('piece-goal').textContent=config.recipe.quantity;
+  $('step-goal').textContent=config.recipe.quantity*config.recipe.route.length;
+  $('completion-time').textContent=sim.stats ? sim.stats.completedAtMinutes.toFixed(2)+' 分鐘' : '等待接軌';
+  $('net-process-time').textContent=sim.stats ? sim.stats.netProcessMinutes+' 分鐘' : '—';
+  $('time-end').textContent=sim.stats ? format(sim.durationTicks) : '—';
+  $('seek').max=String(sim.durationTicks);
+  $('route-list').innerHTML = config.recipe.route.map((s, i) => `<li data-n="${i + 1}"><b>${s.machines.join(' / ') || '等候機台接軌'}</b>${s.labels.join(' → ')} · ${s.seconds.reduce((a,b)=>a+b,0)/60} 分鐘</li>`).join('');
+}
+updateRunSummary();
 
 const canvas = $('scene');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -47,14 +113,16 @@ renderer.toneMappingExposure = 1.05;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xffffff);
-scene.fog = new THREE.Fog(0xffffff, 48, 95);
+scene.background = new THREE.Color(0x1e282f);
+const factoryFog = new THREE.Fog(scene.background, 67, 148);
+scene.fog = factoryFog;
 const modelRoot = new THREE.Group(); scene.add(modelRoot);
 const scaleInput=$('model-scale'),scaleOutput=$('model-scale-value');
 let savedScale=0;
 try{savedScale=Number(localStorage.getItem('agentFactoryModelScalePercent'));}catch{}
 let modelScale=(savedScale>=70&&savedScale<=200?savedScale:110)/100;
 scaleInput.value=String(Math.round(modelScale*100));
+paintRange(scaleInput);
 scaleOutput.value=`${Math.round(modelScale*100)}%`;
 modelRoot.scale.setScalar(modelScale);
 const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 250);
@@ -65,7 +133,36 @@ controls.enableDamping = true;
 controls.maxPolarAngle = Math.PI / 2.06;
 controls.minDistance = 6; controls.maxDistance = 150;
 controls.update();
-const overviewView={position:[25,30,29],target:[-1,0,0]};
+const overviewCenter=new THREE.Vector3();
+let autoOverview=true;
+controls.addEventListener('start',()=>{autoOverview=false;});
+function frameOverview() {
+  const units=[...Object.values(config.stations),...Object.values(config.stores),...Object.values(config.service),
+    ...config.layoutRails.flatMap(r=>r.ports.map(({p})=>({x:p[0],z:p[1]}))),
+    ...Object.values(config.armPlacements).map(a=>({x:a.position[0],z:a.position[1]}))];
+  const xs=units.map(u=>u.x), zs=units.map(u=>u.z);
+  overviewCenter.set((Math.min(...xs)+Math.max(...xs))/2,2,(Math.min(...zs)+Math.max(...zs))/2);
+  const direction=(camera.aspect<1.25?new THREE.Vector3(.30,.92,.70):new THREE.Vector3(-.46,.57,1)).normalize();
+  const right=new THREE.Vector3(0,1,0).cross(direction).normalize();
+  const up=direction.clone().cross(right);
+  const tan=Math.tan(camera.fov*Math.PI/360), tanX=tan*camera.aspect*.93, tanY=tan*.88;
+  let left=Infinity,rightEdge=-Infinity,bottom=Infinity,top=-Infinity;
+  for(const unit of units) for(const x of [-2.3,2.3]) for(const z of [-2.3,2.3]) for(const y of [0,5.3]) {
+    const delta=new THREE.Vector3(unit.x+x,y,unit.z+z).sub(overviewCenter);
+    const depth=delta.dot(direction), horizontal=delta.dot(right), vertical=delta.dot(up);
+    left=Math.min(left,horizontal-depth*tanX);rightEdge=Math.max(rightEdge,horizontal+depth*tanX);
+    bottom=Math.min(bottom,vertical-depth*tanY);top=Math.max(top,vertical+depth*tanY);
+  }
+  // Center the perspective frustum on the machinery, including its labels and near-side stores.
+  overviewCenter.addScaledVector(right,(rightEdge+left)/2).addScaledVector(up,(top+bottom)/2);
+  const distance=modelScale*Math.max((rightEdge-left)/(2*tanX),(top-bottom)/(2*tanY));
+  controls.target.copy(overviewCenter).multiplyScalar(modelScale);
+  camera.position.copy(controls.target).addScaledVector(direction,distance);
+  controls.maxDistance=Math.max(150,distance*1.2);
+  camera.far=Math.max(250,distance+80*modelScale);camera.updateProjectionMatrix();
+  factoryFog.near=Math.max(65,distance);factoryFog.far=Math.max(146,distance+80*modelScale);
+  controls.update();
+}
 let monitorMode=false;
 let shellTrialView=false;
 let armTrial=null;
@@ -77,21 +174,19 @@ const monitorInsideButton=$('monitor-inside'),monitorOutsideButton=$('monitor-ou
 const monitorDemoButton=$('monitor-demo-btn');
 const monitorSizeInput=$('monitor-size'),monitorSizeOutput=$('monitor-size-value');
 const sceneWrap=$('scene-wrap'),sceneScaleControl=$('scene-scale-control');
-const monitorAreaList=monitorAreas(DEMO);
-const machineIdsByArea=new Map(monitorAreaList.map(area=>[area.id,
-  new Set(area.targets.filter(id=>DEMO.stations[id]))]));
+let monitorAreaList=monitorAreas(config);
 for(const area of monitorAreaList)monitorZoneSelect.add(new Option(area.label,area.id));
 function fillMonitorTargets(){
   const area=monitorAreaList.find(item=>item.id===monitorZoneSelect.value);
   monitorTargetSelect.replaceChildren();
-  for(const id of area.targets)monitorTargetSelect.add(new Option(monitorTarget(id,DEMO).label,id));
-  if(!area.targets.some(id=>DEMO.stations[id]))monitorView='outside';
+  for(const id of area.targets)monitorTargetSelect.add(new Option(monitorTarget(id,config).label,id));
+  if(!area.targets.some(id=>config.stations[id]))monitorView='outside';
   syncMonitorViewControls();
   if(monitorMode)setMonitorCamera();
 }
 function syncMonitorViewControls(){
   monitorInsideButton.disabled=!monitorAreaList.find(area=>area.id===monitorZoneSelect.value)
-    .targets.some(id=>DEMO.stations[id]);
+    .targets.some(id=>config.stations[id]);
   monitorInsideButton.classList.toggle('active',monitorView==='inside');
   monitorOutsideButton.classList.toggle('active',monitorView==='outside');
   monitorInsideButton.setAttribute('aria-pressed',String(monitorView==='inside'));
@@ -104,13 +199,14 @@ let savedMonitorSize=0;
 try{savedMonitorSize=Number(localStorage.getItem('agentFactoryMonitorSizePercent'));}catch{}
 let monitorSize=(savedMonitorSize>=65&&savedMonitorSize<=100?savedMonitorSize:85);
 monitorSizeInput.value=String(monitorSize);
+paintRange(monitorSizeInput);
 monitorSizeOutput.value=`${monitorSize}%`;
 sceneWrap.style.setProperty('--monitor-width',`${monitorSize}%`);
 function setMonitorCamera(){
   const id=monitorTargetSelect.value;
   const area=monitorAreaList.find(item=>item.id===monitorZoneSelect.value);
-  const pose=monitorView==='inside'?monitorInteriorPose(id,modelScale,DEMO)
-    :monitorAreaPose(area.id,modelScale,DEMO);
+  const pose=monitorView==='inside'?monitorInteriorPose(id,modelScale,config)
+    :monitorAreaPose(area.id,modelScale,config);
   camera.fov=pose.fov;
   camera.updateProjectionMatrix();
   camera.position.set(...pose.position);
@@ -135,6 +231,7 @@ function applyMonitorCutaway(){
     .filter(([,piece])=>piece.location===selectedId&&!piece.carriedBy).map(([id])=>workpieceMeshes[id]));
   // Isolate the machine interior; in exterior feeds, remove machines from other areas.
   for(const child of modelRoot.children){
+    if(child.userData.layoutOverlay) continue;
     const machineId=Object.entries(machineMeshes).find(([,obj])=>child===obj.group||obj.fallback?.includes(child))?.[0];
     child.visible=inside
       ?machineId===selectedId||selectedPieces.has(child)
@@ -152,11 +249,16 @@ function applyMonitorCutaway(){
       obj.door.visible=!(inside&&id===selectedId);
     }
   }
+  moduleEditor?.refresh();
 }
 function setFocusButton(button){
-  document.querySelectorAll('.scene-focus button').forEach(item=>item.classList.toggle('active',item===button));
+  for (const item of document.querySelectorAll('.scene-focus button')) {
+    item.classList.toggle('active',item===button);
+    item.setAttribute('aria-pressed',String(item===button));
+  }
 }
 for(const button of document.querySelectorAll('.scene-focus button[data-focus]'))button.addEventListener('click',()=>{
+  moduleEditor?.cancel();
   demoStopTick=null;
   shellTrialView=false;armTrial=null;
   monitorMode=false;
@@ -165,18 +267,16 @@ for(const button of document.querySelectorAll('.scene-focus button[data-focus]')
   monitorControls.hidden=true;$('monitor-feed-badge').hidden=true;sceneScaleControl.hidden=false;
   sceneWrap.classList.remove('monitor-view');controls.enabled=true;
   document.querySelector('.scene-overlay span:first-child').textContent='Blender 3D · 點擊機台物件看機內 · 拖曳旋轉 · 滾輪縮放';
-  const target=new THREE.Vector3(...overviewView.target).multiplyScalar(modelScale);
-  const offset=new THREE.Vector3(...overviewView.position).sub(new THREE.Vector3(...overviewView.target));
-  camera.position.copy(target).add(offset);controls.target.copy(target);controls.update();
-  setFocusButton(button);resize();
+  autoOverview=true;setFocusButton(button);resize();frameOverview();
 });
 function openMonitor(view){
+  moduleEditor?.cancel();
   if(armTrial || shellTrialView || view!==monitorView)demoStopTick=null;
   armTrial=null;
   shellTrialView=false;
   monitorView=view;
-  if(view==='inside'&&!monitorAreaList.find(area=>area.id===monitorZoneSelect.value).targets.some(id=>DEMO.stations[id])){
-    monitorZoneSelect.value=monitorAreaList.find(area=>area.targets.some(id=>DEMO.stations[id])).id;
+  if(view==='inside'&&!monitorAreaList.find(area=>area.id===monitorZoneSelect.value).targets.some(id=>config.stations[id])){
+    monitorZoneSelect.value=monitorAreaList.find(area=>area.targets.some(id=>config.stations[id])).id;
     fillMonitorTargets();
   }
   syncMonitorViewControls();
@@ -189,7 +289,7 @@ function openMonitor(view){
   updatePanel(stateAt(sim,playback.tick));
 }
 function openMachineInterior(id){
-  const station=DEMO.stations[id];
+  const station=config.stations[id];
   if(!station)return;
   demoStopTick=null;
   monitorMode=false;
@@ -222,11 +322,12 @@ monitorSizeInput.addEventListener('input',()=>{
 });
 scaleInput.addEventListener('input',()=>{
   const nextScale=Number(scaleInput.value)/100;
-  if(shellTrialView){
+  if(shellTrialView||moduleEditor?.editing){
     const ratio=nextScale/modelScale;
     camera.position.multiplyScalar(ratio);controls.target.multiplyScalar(ratio);
   }else if(!monitorMode){
-    const shift=new THREE.Vector3(...overviewView.target).multiplyScalar(nextScale-modelScale);
+    autoOverview=false;
+    const shift=overviewCenter.clone().multiplyScalar(nextScale-modelScale);
     camera.position.add(shift);controls.target.add(shift);
   }
   modelScale=nextScale;modelRoot.scale.setScalar(modelScale);
@@ -234,41 +335,46 @@ scaleInput.addEventListener('input',()=>{
   scaleOutput.value=`${Math.round(modelScale*100)}%`;
   key.shadow.camera.left=-36*modelScale;key.shadow.camera.right=36*modelScale;
   key.shadow.camera.top=32*modelScale;key.shadow.camera.bottom=-32*modelScale;
-  key.shadow.camera.updateProjectionMatrix();controls.update();
+  key.shadow.camera.updateProjectionMatrix();
+  if(moduleEditor?.editing) moduleEditor.reframe();else controls.update();
   try{localStorage.setItem('agentFactoryModelScalePercent',String(Math.round(modelScale*100)));}catch{}
 });
-scene.add(new THREE.HemisphereLight(0xffffff, 0xaab9c8, 1.6));
-const key = new THREE.DirectionalLight(0xffffff, 2.1); key.position.set(-16, 30, 12);
+scene.add(new THREE.HemisphereLight(0xe4eff6, 0x77828a, 1.65));
+const key = new THREE.DirectionalLight(0xfff2dd, 2.15); key.position.set(-16, 30, 12);
 key.castShadow=true;key.shadow.mapSize.set(2048,2048);key.shadow.camera.left=-36*modelScale;key.shadow.camera.right=36*modelScale;
 key.shadow.camera.top=32*modelScale;key.shadow.camera.bottom=-32*modelScale;key.shadow.camera.far=90;scene.add(key);
-const fill = new THREE.DirectionalLight(0xb8dff1, 0.8); fill.position.set(25, 18, -18); scene.add(fill);
-const floor = new THREE.Mesh(new THREE.PlaneGeometry(65, 50), new THREE.MeshStandardMaterial({ color: 0xdce7ed, roughness: 0.95 }));
-floor.rotation.x = -Math.PI / 2; floor.position.y = -0.08; floor.receiveShadow=true; modelRoot.add(floor);
-const grid = new THREE.GridHelper(64, 32, 0xa7bdcc, 0xc6d6e0); grid.position.y = -0.06; modelRoot.add(grid);
-const trackLayout=makeTrackLayout();
-const trackErrors=validateTrackLayout(trackLayout);
-if(trackErrors.length)throw new Error(trackErrors.join('; '));
-const fallbackTrack=new THREE.Group(); modelRoot.add(fallbackTrack);
+const fill = new THREE.DirectionalLight(0xb2d1e3, 1.25); fill.position.set(25, 18, -18); scene.add(fill);
+modelRoot.add(makeFactoryFloor(renderer));
+const railMeshes=new Map(),railTemplates=new Map(),turntableRotors=new Map();
+let templates=null,cadTemplate=null;
+let drawRailMap=createRailMap($('rail-map'),mapGuides(config.layoutRails));
+function railTemplate(shape){
+  if(!railTemplates.has(shape))railTemplates.set(shape,railModel(shape,templates?.track));
+  return railTemplates.get(shape);
+}
+function syncRails(reload=false){
+  if(reload){
+    for(const group of railMeshes.values()){
+      group.removeFromParent();
+      group.traverse(n=>{if(n.isInstancedMesh)n.dispose();});
+    }
+    railMeshes.clear();railTemplates.clear();
+  }
+  turntableRotors.clear();
+  for(const row of layout.modules.filter(row=>groupOf(row)==='rail')){
+    let group=railMeshes.get(row.id);
+    if(!group){
+      group=railTemplate(row.shape).clone(true);modelRoot.add(group);railMeshes.set(row.id,group);
+    }
+    group.position.set(row.pose.x,0,row.pose.z);group.rotation.y=row.pose.turn*Math.PI/2;
+    const rotor=group.getObjectByName('module-rotor');
+    if(rotor)turntableRotors.set(config.railNetwork?row.id:row.id.slice(4),{rotor,baseYaw:group.rotation.y});
+  }
+}
+syncRails();
 function box(w,h,d,color,x,y,z,metalness=0.12) {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshStandardMaterial({color,metalness,roughness:.65}));
   mesh.position.set(x,y,z); modelRoot.add(mesh); return mesh;
-}
-function line(points,color,width=0.12,y=DEMO.railHeightM) {
-  for(let i=0;i<points.length-1;i++) {
-    const a=points[i],b=points[i+1];
-    const length=Math.hypot(b[0]-a[0],b[1]-a[1]);
-    const mesh=new THREE.Mesh(new THREE.BoxGeometry(width,.09,length),new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:.32,metalness:.55,roughness:.4}));
-    mesh.position.set((a[0]+b[0])/2,y,(a[1]+b[1])/2);
-    mesh.rotation.y=Math.atan2(b[0]-a[0],b[1]-a[1]); fallbackTrack.add(mesh);
-  }
-}
-line(trackLayout.main.path,0x48aff0,.24);
-for(const ring of trackLayout.rings)line(ring.path,0x9585df,.08);
-for(const branch of trackLayout.branches)for(const path of branch.paths)line(path,0xe5b767,.12);
-for(const dock of trackLayout.docks)line(dock.railEnd ? [...dock.path.slice(dock.railStartIndex),dock.railEnd] : dock.path,0x60a9a4,.08);
-for(const branch of DEMO.branchOrder) {
-  const turn=new THREE.Mesh(new THREE.CylinderGeometry(DEMO.turntable.radiusM,DEMO.turntable.radiusM,.2,32),new THREE.MeshStandardMaterial({color:0x5b7390,metalness:.6,roughness:.35}));
-  turn.position.set(DEMO.branchPoints[branch][0],DEMO.railHeightM-.12,DEMO.branchPoints[branch][1]);fallbackTrack.add(turn);
 }
 const machineMeshes={};
 const machinePickTargets=[];
@@ -286,7 +392,7 @@ function makeFallbackLamp(x,z){
   modelRoot.add(group);
   return {group,lamps:Object.fromEntries(['red','orange','green'].map(name=>[name,group.getObjectByName(`Status${name[0].toUpperCase()}${name.slice(1)}`)]))};
 }
-for(const [id,m] of Object.entries(DEMO.stations)) {
+for(const [id,m] of Object.entries(config.stations)) {
   const body=box(m.type==='CNC'?3.5:3.8,2.7,m.type==='CNC'?3:3.3,0x3a596b,m.x,1.35,m.z);
   const roof=box(2.5,.18,2.1,m.type==='CNC'?0x2a8db2:0x5d849b,m.x,2.78,m.z);
   const door=box(2.6,1.45,.18,0x88c8d8,m.x,.95,m.z+1.55,.35);
@@ -294,16 +400,20 @@ for(const [id,m] of Object.entries(DEMO.stations)) {
   const status=makeFallbackLamp(m.x+1.35,m.z-.6);
   machineMeshes[id].lamps=status.lamps;
   machineMeshes[id].fallback.push(status.group);
+  for(const part of machineMeshes[id].fallback){
+    const [x,z]=stationPoint(m,part.position.x-m.x,part.position.z-m.z);
+    part.position.x=x;part.position.z=z;part.rotation.y=m.yaw??0;
+  }
   for(const mesh of [body,roof,door,...Object.values(status.lamps)])registerMachinePick(mesh,id);
 }
-for(const [id,s] of Object.entries(DEMO.stores)) {
+for(const [id,s] of Object.entries(config.stores)) {
   box(3.8,.6,2.4,id==='RAW'?0x4e819b:id==='FG'?0x41795f:0x796b9f,s.x,.3,s.z);
   box(3.9,.12,2.5,0x6a8799,s.x,.68,s.z);
   box(3.9,.45,.86,0x6a8799,s.x,.965,s.z+.52);
 }
 const dockTools={};
-for (const tool of DEMO.tools) {
-    const seat=toolSeat(DEMO,tool.dock,tool.kind);
+for (const tool of config.tools) {
+    const seat=toolSeat(config,tool.dock,tool.kind);
     const x=seat.x+.12*Math.cos(seat.yaw), z=seat.z-.12*Math.sin(seat.yaw);
     box(.46,.20,.46,0x394651,x,.10,z);
     box(.16,.80,.16,0x697985,x,.60,z);
@@ -312,28 +422,40 @@ for (const tool of DEMO.tools) {
     dockTools[tool.id]={seat};
 }
 const armMeshes={};
-for(const [id,color] of [['R1',0x60d4fa],['R2',0xf8bd70]]) {
+for(const id of Object.keys(config.armPlacements)) {
+  const color=armColor(id);
   const group=new THREE.Group(); modelRoot.add(group);
   const mat=new THREE.MeshStandardMaterial({color,metalness:.65,roughness:.3});
-  const base=new THREE.Mesh(new THREE.CylinderGeometry(.55,.7,.4,16),mat);base.position.y=DEMO.railHeightM+.2;group.add(base);
-  const column=new THREE.Mesh(new THREE.CylinderGeometry(.16,.2,2.1,12),mat);column.position.y=DEMO.railHeightM+1.3;group.add(column);
-  const boom=new THREE.Mesh(new THREE.BoxGeometry(1.75,.22,.24),mat);boom.position.set(.85,DEMO.railHeightM+2.3,0);group.add(boom);
-  const claw=new THREE.Mesh(new THREE.BoxGeometry(.5,.5,.5),new THREE.MeshStandardMaterial({color:0xddebf3,metalness:.7,roughness:.25}));claw.position.set(1.7,DEMO.railHeightM+1.97,0);group.add(claw);
+  const base=new THREE.Mesh(new THREE.CylinderGeometry(.55,.7,.4,16),mat);base.position.y=config.railHeightM+.2;group.add(base);
+  const column=new THREE.Mesh(new THREE.CylinderGeometry(.16,.2,2.1,12),mat);column.position.y=config.railHeightM+1.3;group.add(column);
+  const boom=new THREE.Mesh(new THREE.BoxGeometry(1.75,.22,.24),mat);boom.position.set(.85,config.railHeightM+2.3,0);group.add(boom);
+  const claw=new THREE.Mesh(new THREE.BoxGeometry(.5,.5,.5),new THREE.MeshStandardMaterial({color:0xddebf3,metalness:.7,roughness:.25}));claw.position.set(1.7,config.railHeightM+1.97,0);group.add(claw);
   armMeshes[id]={group,claw};
 }
 const gltfLoader=new GLTFLoader();
 const loadModel=url=>new Promise((resolve,reject)=>gltfLoader.load(url,resolve,undefined,reject));
 let shellStationId = frontStation;
 const trialPicker = $('cnc-trial-station');
-for (const [id, station] of Object.entries(DEMO.stations)) {
-  if (frontFixture(station)) trialPicker.add(new Option(id, id));
+function fillTrialPicker(selected) {
+  trialPicker.replaceChildren();
+  for(const [id,station] of Object.entries(config.stations)){
+    if(frontFixture(station) && processSpans[id]?.length) trialPicker.add(new Option(id,id));
+  }
+  for(const [id,trial] of Object.entries(armTrials)){
+    if(trial) trialPicker.add(new Option(id+' 機械手臂',id));
+  }
+  if([...trialPicker.options].some(o=>o.value===selected))trialPicker.value=selected;
 }
-const armTrials=Object.fromEntries(['R1','R2'].map(id=>[id,robotTrial(sim,id)]));
-for(const [id,trial] of Object.entries(armTrials)) if(trial)trialPicker.add(new Option(id+' 機械手臂',id));
-trialPicker.addEventListener('change',()=>{
+function syncPlaybackControls(editing=Boolean(moduleEditor?.editing)) {
+  const locked=editing||!sim.stats;
+  for(const id of ['play-btn','reset-btn','seek','speed-select','monitor-demo-btn','cnc-trial-station']) $(id).disabled=locked;
+  const needsShell=config.stations[trialPicker.value]?.type==='CNC';
+  $('cnc-shell-demo').disabled=locked||!modelsReady||(needsShell&&!cncShellReady);
   $('cnc-shell-demo').textContent=armTrials[trialPicker.value]?'手臂試播':'上下料試播';
-});
-trialPicker.value = shellStationId;
+}
+fillTrialPicker(shellStationId);
+trialPicker.addEventListener('change',()=>syncPlaybackControls());
+syncPlaybackControls();
 
 function installCadShell(group, template, machine, id) {
   const shell = template.clone(true);
@@ -392,7 +514,7 @@ $('cnc-shell-demo').addEventListener('click', () => {
     demoStopTick=armTrial.stop;
     playback.seek(armTrial.start);playback.play();setFocusButton($('cnc-shell-demo'));
     document.querySelector('.scene-overlay span:first-child').textContent=
-      armTrial.armId+' · 換爪與正門上下料 · '+armTrial.station+' · '+armTrial.piece;
+      armTrial.armId+(armTrial.exchange?' · 換爪與正門上下料 · ':' · 工件搬運 · ')+armTrial.station+' · '+armTrial.piece;
     return;
   }
   shellStationId = trialPicker.value;
@@ -401,13 +523,15 @@ $('cnc-shell-demo').addEventListener('click', () => {
   const unloading = sim.events.find(e => e.type === 'picked' && e.source === shellStationId &&
     e.piece === loading.piece && e.tick > loading.end);
   if (!unloading) return;
-  const station = DEMO.stations[shellStationId];
+  const station = config.stations[shellStationId];
   document.querySelector('[data-focus="all"]').click();
   shellTrialView = true;
   trialPieceId = loading.piece;
   applyMonitorCutaway();
-  controls.target.set(station.x + .05, 1.52, station.z + 1.95).multiplyScalar(modelScale);
-  camera.position.copy(controls.target).add(new THREE.Vector3(-6.8, 2.9, 6.2).multiplyScalar(modelScale));
+  const [tx,tz]=stationPoint(station,.05,1.95);
+  const [cx,cz]=stationPoint(station,.05-6.8,1.95+6.2);
+  controls.target.set(tx,1.52,tz).multiplyScalar(modelScale);
+  camera.position.set(cx,1.52+2.9,cz).multiplyScalar(modelScale);
   controls.update();
   setFocusButton($('cnc-shell-demo'));
   document.querySelector('.scene-overlay span:first-child').textContent =
@@ -452,47 +576,45 @@ function attachMachiningAnimation(group,type){
   group.add(effect);
   return {parts,effect,ring,sparks,contact:new THREE.Vector3(...machiningContacts[type])};
 }
-const turntableRotors={};
-const turntableSpans=Object.fromEntries(DEMO.branchOrder.map(id=>[id,sim.spans
-  .filter(span=>span.category==='turntable'&&span.resources.includes(`turntable:${id}`))
-  .sort((a,b)=>a.start-b.start)]));
+const moduleBaseGeometry=new THREE.BoxGeometry(moduleBase.width,.08,moduleBase.depth);
+const moduleBaseMaterial=new THREE.MeshStandardMaterial({color:0x77888b,roughness:.9});
+function mountStation(id,station,template) {
+  for(const part of machineMeshes[id]?.fallback??[]) modelRoot.remove(part);
+  for(let i=machinePickTargets.length-1;i>=0;i--)
+    if(machinePickTargets[i].userData.machinePickId===id) machinePickTargets.splice(i,1);
+  const group=template.clone(true);
+  group.traverse(node=>{if(node.isMesh){node.castShadow=true;node.receiveShadow=true;if(node.material)node.material=node.material.clone();}});
+  const base=new THREE.Mesh(moduleBaseGeometry,moduleBaseMaterial);
+  base.position.y=-.038;base.name='module-foundation';base.receiveShadow=true;group.add(base);
+  group.position.set(station.x,0,station.z);group.rotation.y=station.yaw??0;modelRoot.add(group);
+  const doorL=group.getObjectByName('Door_L'),doorR=group.getObjectByName('Door_R');
+  const slidingDoor=group.getObjectByName('SlidingDoor');
+  machineMeshes[id]={group,slidingDoor,doorStroke:slidingDoor?.userData.stroke,gate:group.getObjectByName('TankGate'),
+    doorL,doorR,closedL:doorL?.position.x,closedR:doorR?.position.x,
+    lamps:{red:group.getObjectByName('StatusRed'),orange:group.getObjectByName('StatusYellow'),green:group.getObjectByName('StatusGreen')},
+    machining:attachMachiningAnimation(group,station.type)};
+  group.traverse(node=>{if(node.isMesh && !node.name.startsWith('machining-'))registerMachinePick(node,id);});
+}
+function mountArm(id){
+  armMeshes[id]?.group.removeFromParent();
+  const group=templates.robot.clone(true);
+  group.traverse(node=>{if(node.isMesh){node.castShadow=true;node.receiveShadow=true;node.material=node.material.clone();}});
+  modelRoot.add(group);
+  armMeshes[id]={group,shoulder:group.getObjectByName('Shoulder'),elbow:group.getObjectByName('Elbow'),
+    wrist:group.getObjectByName('Wrist'),toolRough:group.getObjectByName('ToolRough'),
+    toolProtect:group.getObjectByName('ToolProtect'),
+    jaws:group.getObjectsByProperty('isMesh',true).filter(mesh=>/^(rough|protect)-jaw/.test(mesh.name))};
+  const band=group.getObjectByName('arm-id-band');
+  band.material.color.set(armColor(id));
+  band.material.emissive.copy(band.material.color).multiplyScalar(.10);
+}
 Promise.all([...Object.values(modelFiles),'robot','track'].map(name=>loadModel(modelUrl(name)).then(gltf=>[name,gltf.scene])))
   .then(async entries=>{
-    const templates=Object.fromEntries(entries);
-    const track=templates.track;
-    track.traverse(node=>{if(node.isMesh){node.castShadow=true;node.receiveShadow=true;}});
-    modelRoot.remove(fallbackTrack);modelRoot.add(track);
-    for(const id of DEMO.branchOrder)turntableRotors[id]=track.getObjectByName(`Rotor_${id}`);
-    for(const [id,m] of Object.entries(DEMO.stations)){
-      const previous=machineMeshes[id];
-      const group=templates[modelFiles[m.type]].clone(true);
-      group.traverse(node=>{if(node.isMesh){node.castShadow=true;node.receiveShadow=true;if(node.material)node.material=node.material.clone();}});
-      group.position.set(m.x,0,m.z);modelRoot.add(group);
-      for(let index=machinePickTargets.length-1;index>=0;index--)
-        if(machinePickTargets[index].userData.machinePickId===id)machinePickTargets.splice(index,1);
-      for(const old of previous.fallback)modelRoot.remove(old);
-      const doorL=group.getObjectByName('Door_L'),doorR=group.getObjectByName('Door_R');
-      const yellowLamp=group.getObjectByName('StatusYellow');
-      const slidingDoor = group.getObjectByName('SlidingDoor');
-      machineMeshes[id]={group,slidingDoor,doorStroke:slidingDoor?.userData.stroke,gate:group.getObjectByName('TankGate'),doorL,doorR,closedL:doorL?.position.x,closedR:doorR?.position.x,
-        lamps:{red:group.getObjectByName('StatusRed'),orange:yellowLamp,green:group.getObjectByName('StatusGreen')},
-        machining:attachMachiningAnimation(group,m.type)};
-      group.traverse(node=>{if(node.isMesh && !node.name.startsWith('machining-'))registerMachinePick(node,id);});
-    }
+    templates=Object.fromEntries(entries);
+    lightTrack(templates.track);syncRails(true);
+    for(const [id,m] of Object.entries(config.stations))mountStation(id,m,templates[modelFiles[m.type]]);
+    for(const id of Object.keys(config.armPlacements))mountArm(id);
     applyMonitorCutaway();
-    for(const id of ['R1','R2']){
-      const previous=armMeshes[id];
-      const group=templates.robot.clone(true);
-      group.traverse(node=>{if(node.isMesh){node.castShadow=true;node.receiveShadow=true;if(node.material)node.material=node.material.clone();}});
-      modelRoot.remove(previous.group);modelRoot.add(group);
-      armMeshes[id]={group,shoulder:group.getObjectByName('Shoulder'),elbow:group.getObjectByName('Elbow'),
-        wrist:group.getObjectByName('Wrist'),toolRough:group.getObjectByName('ToolRough'),
-        toolProtect:group.getObjectByName('ToolProtect'),
-        jaws:group.getObjectsByProperty('isMesh',true).filter(mesh=>/^(rough|protect)-jaw/.test(mesh.name))};
-      const band=group.getObjectByName('arm-id-band');
-      band.material.color.set(id==='R1'?0x37bdc9:0xff8b36);
-      band.material.emissive.set(band.material.color).multiplyScalar(.10);
-    }
     for (const [toolId,entry] of Object.entries(dockTools)) {
       const rough=toolId.includes('ROUGH');
       const tool=templates.robot.getObjectByName(rough?'ToolRough':'ToolProtect').clone(true);
@@ -502,24 +624,26 @@ Promise.all([...Object.values(modelFiles),'robot','track'].map(name=>loadModel(m
         jaw.position.z=Math.sign(jaw.position.z)*(.25+(rough?.055:.060)+.04);
       modelRoot.add(tool);entry.mesh=tool;
     }
+    modelsReady=true;syncPlaybackControls();
     try {
       const {scene: shell} = await loadModel(modelUrl('cnc-l01-shell'));
-      for (const [id, station] of Object.entries(DEMO.stations)) {
+      for (const [id, station] of Object.entries(config.stations)) {
         if (station.type === 'CNC') installCadShell(machineMeshes[id].group, shell, machineMeshes[id], id);
       }
       applyMonitorCutaway();
-      $('cnc-shell-demo').disabled = false;
+      cadTemplate=shell;cncShellReady=true;syncPlaybackControls();
     } catch (error) {
       console.error('CNC shell load failed', error);
-      $('cnc-shell-demo').title = '試播外殼載入失敗';
+      if (config.stations[trialPicker.value]?.type==='CNC') $('cnc-shell-demo').title='CNC 外殼載入失敗';
     }
-    document.querySelector('.scene-overlay span:first-child').textContent=monitorMode
+    moduleEditor.enable();
+    if(!moduleEditor.editing&&!shellTrialView&&!armTrial) document.querySelector('.scene-overlay span:first-child').textContent=monitorMode
       ?monitorOverlayText():'Blender 3D · 點擊機台物件看機內 · 拖曳旋轉 · 滾輪縮放';
-  }).catch(error=>{console.error('Blender model load failed',error);
+  }).catch(error=>{moduleEditor.unavailable();console.error('Blender model load failed',error);
     document.querySelector('.scene-overlay span:first-child').textContent='3D 模型載入失敗，顯示簡化備援模型';});
 const workpieceMeshes={};
-const wireStage = DEMO.recipe.route.findIndex(step=>step.id==='WIRE')+1;
-const edmStage = DEMO.recipe.route.findIndex(step=>step.id==='EDM')+1;
+const wireStage = config.recipe.route.findIndex(step=>step.id==='WIRE')+1;
+const edmStage = config.recipe.route.findIndex(step=>step.id==='EDM')+1;
 const sinkMarkGeometry = new THREE.PlaneGeometry(.23,.22);
 const kerfGeometry = new THREE.PlaneGeometry(1,.012);
 const kerfMaterial = new THREE.MeshBasicMaterial({color:0x343a3d});
@@ -541,16 +665,18 @@ for(let i=0;i<6;i++) {
   mesh.userData.sinkMark=mark;
   workpieceMeshes[`P${String(i+1).padStart(2,'0')}`]=mesh;
 }
-const labelPoints={...Object.fromEntries(Object.entries(DEMO.stations).map(([k,v])=>[k,[v.x,4.25,v.z]])),
-  ...Object.fromEntries(Object.entries(DEMO.stores).map(([k,v])=>[k,[v.x,1.7,v.z]]))};
-for(const id of ['R1','R2'])labelPoints[id]=[0,2,0];
-for(const id of Object.keys(labelPoints)) {const el=document.createElement('span');el.className='scene-label';
-  if(DEMO.stations[id]){
+const labelPoints={...Object.fromEntries(Object.entries(config.stations).map(([k,v])=>[k,[v.x,4.25,v.z]])),
+  ...Object.fromEntries(Object.entries(config.stores).map(([k,v])=>[k,[v.x,1.7,v.z]]))};
+for(const id of Object.keys(config.armPlacements))labelPoints[id]=[0,2,0];
+function addSceneLabel(id) {const el=document.createElement('span');el.className='scene-label';
+  if(config.armPlacements[id]){el.dataset.arm=id;el.style.borderColor=armColor(id);}
+  if(config.stations[id]){
     const dot=document.createElement('i');dot.className='machine-light off';el.append(dot);
     el.dataset.machine=id;
   }
   el.append(document.createTextNode(id));$('labels').append(el);labelPoints[id].el=el;}
-function machineNavigationEnabled(){return !monitorMode||monitorView==='outside';}
+for(const id of Object.keys(labelPoints)) addSceneLabel(id);
+function machineNavigationEnabled(){return !moduleEditor?.editing&&(!monitorMode||monitorView==='outside');}
 const machineRaycaster=new THREE.Raycaster(),machinePointer=new THREE.Vector2();
 function visibleMachinePart(mesh){
   let node=mesh;
@@ -563,7 +689,7 @@ function machineAt(event){
     -(event.clientY-bounds.top)/bounds.height*2+1);
   machineRaycaster.setFromCamera(machinePointer,camera);
   const targets=machinePickTargets.filter(mesh=>visibleMachinePart(mesh) &&
-    (!monitorMode||DEMO.stations[mesh.userData.machinePickId].zone===monitorZoneSelect.value) &&
+    (!monitorMode||config.stations[mesh.userData.machinePickId].zone===monitorZoneSelect.value) &&
     (!shellTrialView||mesh.userData.machinePickId===shellStationId));
   return machineRaycaster.intersectObjects(targets,false)[0]?.object.userData.machinePickId;
 }
@@ -580,33 +706,58 @@ canvas.addEventListener('pointerup',event=>{
 canvas.addEventListener('pointercancel',()=>{machinePointerDown=null;});
 canvas.addEventListener('pointermove',event=>{canvas.style.cursor=machineNavigationEnabled()&&machineAt(event)?'pointer':'';});
 canvas.addEventListener('pointerleave',()=>{canvas.style.cursor='';});
-function resize(){const w=canvas.clientWidth,h=canvas.clientHeight;if(canvas.width!==Math.round(w*renderer.getPixelRatio())||canvas.height!==Math.round(h*renderer.getPixelRatio())){renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}}
+function resize(){
+  const w=canvas.clientWidth,h=canvas.clientHeight;
+  if(!w||!h||canvas.width===Math.round(w*renderer.getPixelRatio())&&canvas.height===Math.round(h*renderer.getPixelRatio())) return;
+  renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
+  if(moduleEditor?.editing) moduleEditor.reframe();
+  else if(autoOverview&&!monitorMode&&!shellTrialView&&!armTrial) frameOverview();
+}
 const resizeObserver=new ResizeObserver(resize);resizeObserver.observe($('scene-wrap'));resize();
 function updateLabels(){
   const width=canvas.clientWidth,height=canvas.clientHeight;
   const exterior=monitorMode&&monitorView==='outside';
-  const areaMachines=exterior?machineIdsByArea.get(monitorZoneSelect.value):null;
-  for(const [id,p] of Object.entries(labelPoints)){
-    if(id==='R1'||id==='R2'){
+  const areaMachines=exterior?monitorAreaList.find(area=>area.id===monitorZoneSelect.value).targets:null;
+  const used=[];
+  const compact=width<500, rowHeight=compact?14:19;
+  const priority=([id,p])=>{
+    if(id===config.activeWire||id===shellStationId&&shellTrialView) return 0;
+    if(p.el.classList.contains('has-order')) return 1;
+    return armMeshes[id]?2:3;
+  };
+  for(const [id,p] of Object.entries(labelPoints).sort((a,b)=>priority(a)-priority(b))){
+    if(armMeshes[id]){
       const g=armMeshes[id].group;p[0]=g.position.x;p[2]=g.position.z;
     }
     const v=new THREE.Vector3(p[0],p[1],p[2]).multiplyScalar(modelScale).project(camera);
-    p.el.style.left=`${(v.x*.5+.5)*width}px`;
-    p.el.style.top=`${(-v.y*.5+.5)*height}px`;
     const outsideTrial = shellTrialView && id !== shellStationId && !armMeshes[id];
-    p.el.style.display=outsideTrial||(monitorMode&&!exterior)||(exterior&&!areaMachines.has(id))||v.z>1?'none':'block';
+    if(outsideTrial||(monitorMode&&!exterior)||(exterior&&!areaMachines.includes(id))||
+       Math.abs(v.x)>1||Math.abs(v.y)>1||Math.abs(v.z)>1) {p.el.hidden=true;continue;}
+    const half=(id.length*(compact?5:6.4)+(config.stations[id]?21:12))/2;
+    const x=Math.max(half+2,Math.min(width-half-2,(v.x*.5+.5)*width)), base=(-v.y*.5+.5)*height;
+    const dy=[0,-rowHeight,-2*rowHeight,rowHeight,2*rowHeight].find(offset=>{
+      const y=base+offset;
+      return y>=rowHeight && y<=height-6 &&
+        !used.some(r=>x+half>r.left && x-half<r.right && y>r.top && y-rowHeight<r.bottom);
+    });
+    if(dy===undefined) {p.el.hidden=true;continue;}
+    const y=base+dy;
+    used.push({left:x-half-2,right:x+half+2,top:y-rowHeight,bottom:y});
+    p.el.hidden=false;
+    p.el.classList.toggle('active-wire',id===config.activeWire);
+    p.el.classList.toggle('below-anchor',dy>0);
+    p.el.style.left=x+'px';p.el.style.top=y+'px';
+    p.el.style.setProperty('--leader',(dy>0?Math.max(0,dy-rowHeight):-dy)+'px');
   }
 }
 function updateScene(state){
-  for(const id of DEMO.branchOrder){
-    const rotor=turntableRotors[id];
-    if(!rotor)continue;
-    let yaw=0;
-    for(const span of turntableSpans[id]){
+  for(const [id,{rotor,baseYaw}] of turntableRotors){
+    let yaw=baseYaw;
+    for(const span of turntableSpans[id]??[]){
       if(state.tick<span.start)break;
       yaw=span.yawStart+span.yawTravel*Math.min(1,(state.tick-span.start)/(span.end-span.start));
     }
-    rotor.rotation.y=yaw;
+    rotor.rotation.y=yaw-baseYaw;
   }
   for(const [id,arm] of Object.entries(state.arms)){
     const obj=armMeshes[id];obj.group.position.set(arm.position[0],0,arm.position[1]);
@@ -624,7 +775,7 @@ function updateScene(state){
     updateMachineLamp(obj.lamps,m.status);
     if(obj.machining){
       const animation=obj.machining;
-      const frame=machiningFrame(state.tick,processSpanAt(id,state.tick),DEMO.stations[id].type,m.status);
+      const frame=machiningFrame(state.tick,processSpanAt(id,state.tick),config.stations[id].type,m.status);
       motionOffset.set(...frame.offset);
       for(const part of animation.parts){
         part.mesh.position.copy(part.position).add(motionOffset);
@@ -634,15 +785,15 @@ function updateScene(state){
           part.mesh.quaternion.multiply(spinQuaternion);
         }
       }
-      const grind = DEMO.stations[id].type==='GRIND';
-      const wire = DEMO.stations[id].type==='WIRE';
-      const edm = DEMO.stations[id].type==='EDM';
-      const cmm = DEMO.stations[id].type==='CMM';
+      const grind = config.stations[id].type==='GRIND';
+      const wire = config.stations[id].type==='WIRE';
+      const edm = config.stations[id].type==='EDM';
+      const cmm = config.stations[id].type==='CMM';
       const inView = (monitorMode&&monitorView==='inside'&&monitorTargetSelect.value===id) ||
         ((grind||wire||edm||cmm)&&shellTrialView&&shellStationId===id);
       animation.effect.visible=frame.active && inView && (!grind || wheelOnStock(frame.progress)) && (!edm || edmDischarging(frame.progress)) &&
         (!cmm || (frame.progress>=.12 && frame.progress<.88)) &&
-        (!wire || animation.contact.z+motionOffset.z >= frontFixture(DEMO.stations[id]).depth-.375);
+        (!wire || animation.contact.z+motionOffset.z >= frontFixture(config.stations[id]).depth-.375);
       if(animation.effect.visible){
         animation.effect.position.copy(animation.contact).add(motionOffset);
         if(edm){
@@ -665,7 +816,7 @@ function updateScene(state){
     label.classList.toggle('has-order',Boolean(orderId));
     if(orderId)label.style.setProperty('--order-color',orderColors[orderId]);
     else label.style.removeProperty('--order-color');
-    const statusText=machineStatusText(m.status,DEMO.stations[id].type);
+    const statusText=machineStatusText(m.status,config.stations[id].type);
     label.title=orderId?`${id} · ${orderId} · ${statusText}`:`${id} · ${statusText}`;
   }
   for(const [id,p] of Object.entries(state.pieces)){
@@ -677,29 +828,46 @@ function updateScene(state){
       if(obj.wrist){
         mesh.position.set(gripOffset.forward,gripOffset.height,0);
         obj.wrist.localToWorld(mesh.position);modelRoot.worldToLocal(mesh.position);mesh.rotation.y=armPose(state.arms[p.carriedBy],true).yaw;
-      } else {const a=obj.group.position;mesh.position.set(a.x+1.7,DEMO.railHeightM+1.5,a.z);}}
-    else if(DEMO.stations[p.location]){
-      const s=DEMO.stations[p.location];
-      const fixture=frontFixture(s);
-      mesh.position.set(s.dock[0],fixture.height,s.z+fixture.depth);
-      mesh.rotation.y=Math.PI/2;
+      } else {const a=obj.group.position;mesh.position.set(a.x+1.7,config.railHeightM+1.5,a.z);}}
+    else if(config.stations[p.location]){
+      const s=config.stations[p.location];
+      mesh.position.set(...fixturePosition(s));
+      mesh.rotation.y=(s.yaw??0)+Math.PI/2;
     }
-    else {const slot=storeSlot(DEMO.stores[p.location],id);mesh.position.set(slot.x,slot.y,slot.z);mesh.rotation.y=slot.yaw;}
-    const cutting=p.location==='WIRE-01' && processSpanAt(p.location,state.tick);
+    else {const slot=storeSlot(config.stores[p.location],id);mesh.position.set(slot.x,slot.y,slot.z);mesh.rotation.y=slot.yaw;}
+    const cutting=config.stations[p.location]?.type==='WIRE' && processSpanAt(p.location,state.tick);
     const progress=p.stage>=wireStage ? 1 : cutting ? (state.tick-cutting.start)/(cutting.end-cutting.start) : 0;
     const length=wireSlotLength(progress), kerf=mesh.userData.kerf;
     kerf.visible=length>0;
     kerf.position.set(.375-length/2,.0905,0);
     kerf.scale.x=length;
-    const sinking=p.location==='EDM-01' && processSpanAt(p.location,state.tick);
+    const sinking=config.stations[p.location]?.type==='EDM' && processSpanAt(p.location,state.tick);
     const burn=p.stage>=edmStage ? 1 : sinking ? edmSurfaceProgress((state.tick-sinking.start)/(sinking.end-sinking.start)) : 0;
     mesh.userData.sinkMark.visible=burn>0;
     mesh.userData.sinkMark.material.opacity=.72*burn;
     mesh.material.color.set(p.done?0x8bd5ad:p.stage>=2?0xc2d9ee:0xc6a982);
   }
 }
-const ganttRows=[...Object.keys(DEMO.stations),'R1','R2'];
-for(const id of ganttRows){const row=document.createElement('div');row.className='gantt-row';row.innerHTML=`<label>${id}</label><div class="gantt-track"></div>`;const track=row.querySelector('.gantt-track');const bars=id.startsWith('R')?sim.tasks.filter(t=>t.arm===id).map(t=>({start:t.accepted,end:t.finished,category:'travel',label:`${t.piece} ${t.source} → ${t.dest}`})):sim.spans.filter(s=>s.category==='process'&&s.station===id);for(const s of bars){const bar=document.createElement('i');bar.className=`gantt-bar ${s.category}`;bar.style.left=`${s.start/sim.durationTicks*100}%`;bar.style.width=`${Math.max(.3,(s.end-s.start)/sim.durationTicks*100)}%`;bar.title=`${s.label} · ${format(s.start)}–${format(s.end)}`;track.append(bar);}const cursor=document.createElement('i');cursor.className='gantt-cursor';track.append(cursor);$('gantt').append(row);}
+function drawGantt() {
+  const gantt=$('gantt');gantt.replaceChildren();
+  if(!sim.stats) {gantt.textContent=config.layoutIssues.join('、')+'。接軌後可回放工單。';return;}
+  for(const id of [...Object.keys(config.stations),...Object.keys(config.armPlacements)]){
+    const row=document.createElement('div');row.className='gantt-row';
+    const label=document.createElement('label');label.textContent=id;
+    const track=document.createElement('div');track.className='gantt-track';
+    const bars=config.armPlacements[id] ? sim.tasks.filter(t=>t.arm===id).map(t=>
+      ({start:t.accepted,end:t.finished,category:'travel',label:t.piece+' '+t.source+' → '+t.dest})) : processSpans[id];
+    for(const s of bars){
+      const bar=document.createElement('i');bar.className='gantt-bar '+s.category;
+      bar.style.left=s.start/sim.durationTicks*100+'%';
+      bar.style.width=Math.max(.3,(s.end-s.start)/sim.durationTicks*100)+'%';
+      bar.title=s.label+' · '+format(s.start)+'–'+format(s.end);track.append(bar);
+    }
+    const cursor=document.createElement('i');cursor.className='gantt-cursor';
+    track.append(cursor);row.append(label,track);gantt.append(row);
+  }
+}
+drawGantt();
 const eventName={accepted:'接單',execution_started:'放行執行',tool_changed:'工具確認',picked:'取件完成',placed:'放件確認',task_completed:'任務完成',process_started:'加工開始',process_completed:'加工完成',machine_faulted:'機台異常',machine_recovered:'異常解除'};
 let machineStatusMarkup='';
 let dashboardSignature='';
@@ -733,12 +901,13 @@ function renderProductionDashboard(state){
     if(machine.faulted)tile.classList.add('faulted');
     const name=document.createElement('strong');name.textContent=id;
     const detail=document.createElement('span');detail.textContent=orderId
-      ?`${orderId} · ${machineStatusText(machine.status,DEMO.stations[id].type)}`:machineStatusText(machine.status,DEMO.stations[id].type);
+      ?`${orderId} · ${machineStatusText(machine.status,config.stations[id].type)}`:machineStatusText(machine.status,config.stations[id].type);
     tile.title=`${id} · ${detail.textContent}`;
     tile.append(name,detail);return tile;
   });
   $('order-machine-map').replaceChildren(...tiles);
   $('fault-count').textContent=`${faults.length} 台`;
+  $('fault-list').closest('.fault-panel').dataset.fault=String(faults.length>0);
   const faultRows=faults.map(fault=>{
     const row=document.createElement('div');row.className='fault-row';
     const id=document.createElement('strong');id.textContent=fault.id;
@@ -758,16 +927,26 @@ $('machine-status-list').addEventListener('click',event=>{
 });
 function updatePanel(state){
   renderProductionDashboard(state);
-  $('clock-big').firstChild.textContent=format(state.tick);
+  drawRailMap(config,state,config.activeWire);
+  $('clock-big').textContent=format(state.tick);
   $('scene-tick').textContent=`T + ${format(state.tick)}`;
   $('time-current').textContent=format(state.tick);
   $('seek').value=String(state.tick);
-  $('metric-done').textContent=`${Object.values(state.pieces).filter(p=>p.done).length} / 6`;
-  $('metric-steps').textContent=`${sim.events.filter(e=>e.type==='process_completed'&&e.tick<=state.tick).length} / ${sim.pieces.length * DEMO.recipe.route.length}`;
+  paintRange($('seek'));
+  const percent=sim.durationTicks>0?Math.floor(state.tick*100/sim.durationTicks):null;
+  const gaugeLabel=percent===null?'—':percent+'%';
+  if(gaugeValue.textContent!==gaugeLabel){
+    gaugeValue.textContent=gaugeLabel;
+    playbackGauge.style.setProperty('--travel',(percent??0)*2.7+'deg');
+    playbackGauge.setAttribute('aria-valuenow',String(percent??0));
+    playbackGauge.setAttribute('aria-valuetext',percent===null?'等待接軌':gaugeLabel);
+  }
+  $('metric-done').textContent=Object.values(state.pieces).filter(p=>p.done).length;
+  $('metric-steps').textContent=sim.events.filter(e=>e.type==='process_completed'&&e.tick<=state.tick).length;
   $('stock-list').innerHTML=Object.entries(state.stock).map(([id,n])=>`<div class="stock-row" data-store="${id}"><div class="stock-head"><span>${id}</span><b>${n} / 6</b></div><div class="stock-cells">${Array.from({length:6},(_,i)=>`<i class="${i<n?'filled':''}"></i>`).join('')}</div></div>`).join('');
   const nextMachineStatusMarkup=Object.entries(state.machines).map(([id,m])=>{
     const lamp=machineLampState(m.status)||'off';
-    return `<button type="button" class="machine-status-row" data-machine="${id}" title="查看 ${id} 機內監視"><b>${id}</b><span class="machine-status-value"><i class="machine-light ${lamp}"></i>${machineStatusText(m.status,DEMO.stations[id].type)}</span></button>`;
+    return `<button type="button" class="machine-status-row" data-machine="${id}" title="查看 ${id} 機內監視"><b>${id}</b><span class="machine-status-value"><i class="machine-light ${lamp}"></i>${machineStatusText(m.status,config.stations[id].type)}</span></button>`;
   }).join('');
   if(nextMachineStatusMarkup!==machineStatusMarkup){
     $('machine-status-list').innerHTML=nextMachineStatusMarkup;
@@ -778,24 +957,27 @@ function updatePanel(state){
     const machine=state.machines[id];
     const cycle=monitorView==='inside'?processCycleAt(id,state.tick):null;
     const frame=cycle&&machine
-      ?machiningFrame(state.tick,cycle.span,DEMO.stations[id].type,machine.status)
+      ?machiningFrame(state.tick,cycle.span,config.stations[id].type,machine.status)
       :{active:false};
     $('machining-hud').hidden=!frame.active;
     if(frame.active){
       const titles={CNC:'主軸切削',GRIND:'砂輪研磨',WIRE:'線割加工',EDM:'放電加工',CMM:'三次元尺寸品檢'};
       const progress=Math.round((state.tick-cycle.start)/(cycle.end-cycle.start)*100);
-      $('machining-hud-title').textContent=titles[DEMO.stations[id].type];
+      $('machining-hud-title').textContent=titles[config.stations[id].type];
       $('machining-hud-progress').textContent=`${progress}%`;
       $('machining-hud-fill').style.width=`${progress}%`;
     }
-    $('monitor-feed-status').textContent=monitorView==='inside'?machineStatusText(machine.status,DEMO.stations[id].type)
+    $('monitor-feed-status').textContent=monitorView==='inside'?machineStatusText(machine.status,config.stations[id].type)
       :`${monitorAreaList.find(area=>area.id===monitorZoneSelect.value).targets.length} 個監視位置`;
   }else $('machining-hud').hidden=true;
-  $('arms-list').innerHTML=Object.values(state.arms).map(a=>`<div class="arm-card"><div class="arm-head"><b>${a.id}</b><span>${a.status}</span></div><small>${a.activeLabel||'待機'}<br>${a.tool||'未裝夾爪'}${a.task?` · ${a.task}`:''}</small></div>`).join('');
-  $('event-list').innerHTML=state.recent.slice().reverse().map(e=>`<div class="event-row"><time>${format(e.tick)}</time>${e.machine==='CMM-01'&&e.type==='process_started'?'品檢開始':e.machine==='CMM-01'&&e.type==='process_completed'?'品檢完成':eventName[e.type]||e.type} · ${e.piece||e.arm||''} ${e.machine||e.dest||e.source||e.tool||''}</div>`).join('');
+  $('arms-list').innerHTML=Object.values(state.arms).map(a=>`<div class="arm-card"><div class="arm-head"><b>${a.id}</b><span>${armStatusText[a.status]??a.status}</span></div><small>${a.activeLabel||'待機'}<br>${a.tool||'未裝夾爪'}${a.task?` · ${a.task}`:''}</small></div>`).join('');
+  $('event-list').innerHTML=state.recent.slice().reverse().map(e=>`<div class="event-row"><time>${format(e.tick)}</time>${config.stations[e.machine]?.type==='CMM'&&e.type==='process_started'?'品檢開始':config.stations[e.machine]?.type==='CMM'&&e.type==='process_completed'?'品檢完成':eventName[e.type]||e.type} · ${e.piece||e.arm||''} ${e.machine||e.dest||e.source||e.tool||''}</div>`).join('');
   for(const cursor of document.querySelectorAll('.gantt-cursor'))cursor.style.left=`${state.tick/sim.durationTicks*100}%`;
-  $('run-status').textContent=playback.playing?'模擬回放中':state.tick===sim.durationTicks?'六件完成 · 排程限制通過':state.tick===0?'排程限制通過 · 等待回放':'已暫停 · 手動繼續';
-  $('play-btn').textContent=playback.playing?'❚❚ 暫停':'▶ 繼續回放';
+  const run=moduleEditor?.editing?'editing':!sim.stats?'blocked':playback.playing?'running':
+    state.tick===sim.durationTicks?'complete':state.tick===0?'ready':'paused';
+  document.body.dataset.run=run;
+  $('run-status').textContent=run==='editing'?moduleEditor.editedId+' 擺放預覽':run==='blocked'?config.layoutIssues[0]:runText[run];
+  $('play-btn').textContent=!sim.stats?'等待接軌':playback.playing?'❚❚ 暫停':state.tick===0?'▶ 開始回放':'▶ 繼續回放';
 }
 $('play-btn').addEventListener('click',()=>{if(playback.playing)playback.pause();else {if(playback.tick>=sim.durationTicks)playback.seek(0);playback.play();}updatePanel(stateAt(sim,playback.tick));});
 $('reset-btn').addEventListener('click',()=>{demoStopTick=null;armTrial=null;playback.pause();playback.seek(0);updatePanel(stateAt(sim,0));});
@@ -844,15 +1026,100 @@ function frame(now){
   const state=stateAt(sim,playback.tick);
   updateScene(state);
   if (armTrial) {
-    const station=DEMO.stations[armTrial.station], a=state.arms[armTrial.armId];
+    const station=config.stations[armTrial.station], a=state.arms[armTrial.armId];
     const atMachine=state.tick>=armTrial.machining && state.tick<armTrial.pickup;
-    const x=atMachine?station.x:a.position[0], z=atMachine?station.z+1.6:a.position[1];
+    const [x,z]=atMachine?stationPoint(station,0,1.6):a.position;
     controls.target.set(x,1.44,z).multiplyScalar(modelScale);
-    camera.position.copy(controls.target).add(new THREE.Vector3(-6,3.8,6.4).multiplyScalar(modelScale));
+    const offset=new THREE.Vector3(-6,3.8,6.4).applyAxisAngle(spinAxis,atMachine?(station.yaw??0):0);
+    camera.position.copy(controls.target).addScaledVector(offset,modelScale);
   }
-  if(!monitorMode)controls.update();
+  if(!monitorMode&&!moduleEditor?.editing) controls.update();
   updateLabels();
   if(now-lastPanel>110){updatePanel(state);lastPanel=now;}
   renderer.render(scene,camera);
 }
+function applyModuleLayout(row,pose) {
+  const next=commitModule(layout,row,pose),nextConfig=factoryConfig(next);
+  const nextSim=prepareRun(nextConfig),index=indexRun(nextSim);
+  const clock=new PlaybackClock(nextSim.durationTicks);clock.rate=Number($('speed-select').value);
+  layout=next;config=nextConfig;sim=nextSim;playback=clock;
+  ({processSpans,turntableSpans,armTrials}=index);
+  const state=stateAt(sim,0),id=row.id,group=groupOf(row);
+  orderColors=productionStatus(sim,state).colors;
+  demoStopTick=null;trialMachiningWindow=null;armTrial=null;shellTrialView=false;
+  if(group==='machine'){
+    const station=config.stations[id];
+    if(!machineMeshes[id]){
+      mountStation(id,station,templates[catalog[row.type].model]);
+      const machine=machineMeshes[id];
+      if(station.type==='CNC'&&cadTemplate)installCadShell(machine.group,cadTemplate,machine,id);
+      labelPoints[id]=[station.x,4.25,station.z];addSceneLabel(id);
+    }else{
+      const mesh=machineMeshes[id].group;
+      mesh.position.set(station.x,0,station.z);mesh.rotation.y=station.yaw;
+      labelPoints[id][0]=station.x;labelPoints[id][2]=station.z;
+    }
+  }else if(group==='robot'&&!armMeshes[id]){
+    mountArm(id);labelPoints[id]=[pose.x,2,pose.z];addSceneLabel(id);
+  }
+  syncRails();
+  if(group==='rail')drawRailMap=createRailMap($('rail-map'),mapGuides(config.layoutRails));
+  monitorAreaList=monitorAreas(config);fillMonitorTargets();
+  dashboardSignature='';fillTrialPicker(id);drawGantt();updateRunSummary();
+  updateScene(state);updatePanel(state);updateLabels();
+  try{localStorage.setItem(factoryLayoutKey,JSON.stringify(layout));}catch{}
+}
+function frameModuleEditor(pose,wide,type) {
+  const positions=type==='wire'?[pose,...sockets.map(dockPlacement),{x:19,z:-1}]:[pose];
+  const xs=positions.map(p=>p.x),zs=positions.map(p=>p.z),pad=type==='wire'?3:7;
+  const x0=wide?-factoryFloor.width/2:Math.min(...xs)-pad,x1=wide?factoryFloor.width/2:Math.max(...xs)+pad;
+  const z0=wide?-factoryFloor.depth/2:Math.min(...zs)-pad,z1=wide?factoryFloor.depth/2:Math.max(...zs)+pad;
+  const center=new THREE.Vector3((x0+x1)/2,2,(z0+z1)/2);
+  const direction=new THREE.Vector3(0,.85,.53).normalize();
+  const up=new THREE.Vector3(0,direction.z,-direction.y);
+  const tan=Math.tan(camera.fov*Math.PI/360);
+  let distance=0;
+  for(const x of [x0,x1]) for(const y of [0,4.5]) for(const z of [z0,z1]){
+    const delta=new THREE.Vector3(x,y,z).sub(center);
+    const fit=Math.max(Math.abs(delta.x)/(tan*camera.aspect),Math.abs(delta.dot(up))/tan);
+    distance=Math.max(distance,delta.dot(direction)+fit);
+  }
+  controls.target.copy(center).multiplyScalar(modelScale);
+  camera.far=Math.max(250,(distance*1.08+45)*modelScale);camera.updateProjectionMatrix();
+  camera.position.copy(controls.target).addScaledVector(direction,distance*1.08*modelScale);
+  camera.lookAt(controls.target);camera.updateMatrixWorld();
+}
+moduleEditor=createModuleEditor({
+  canvas,camera,modelRoot,getLayout:()=>layout,getConfig:()=>config,frameEditor:frameModuleEditor,
+  getObject:id=>machineMeshes[id]?.group??armMeshes[id]?.group??railMeshes.get(id),
+  getTemplate:row=>groupOf(row)==='rail'?railTemplate(row.shape):groupOf(row)==='robot'?templates.robot:
+    machineMeshes[catalog[row.type].source].group,
+  beginEditing(pose,id,wide,type){
+    playback.pause();trialMachiningWindow=null;
+    document.querySelector('[data-focus="all"]').click();
+    autoOverview=false;scene.fog=null;frameModuleEditor(pose,wide,type);controls.enabled=false;syncPlaybackControls(true);
+    document.querySelector('.scene-overlay span:first-child').textContent=id+' · 半透明預覽';
+  },
+  endEditing(wide){
+    scene.fog=factoryFog;camera.far=250;camera.updateProjectionMatrix();
+    if(wide) document.querySelector('[data-focus="all"]').click();
+    controls.enabled=true;syncPlaybackControls(false);
+    document.querySelector('.scene-overlay span:first-child').textContent='點擊機台物件看機內 · 拖曳旋轉 · 滾輪縮放';
+    updatePanel(stateAt(sim,playback.tick));
+  },
+  commit:applyModuleLayout,
+  canTrial(row){
+    if(!sim.stats)return false;
+    if(groupOf(row)==='rail')return true;
+    if(groupOf(row)==='robot')return Boolean(armTrials[row.id]);
+    return Boolean(config.stations[row.id]?.socket);
+  },
+  trial(row){
+    if(groupOf(row)==='rail'){
+      document.querySelector('[data-focus="all"]').click();playback.seek(0);playback.play();return;
+    }
+    if(groupOf(row)==='machine'&&!processSpans[row.id]?.length)applyModuleLayout(row,row.pose);
+    trialPicker.value=row.id;syncPlaybackControls();$('cnc-shell-demo').click();
+  }
+});
 updatePanel(stateAt(sim,0));requestAnimationFrame(frame);
