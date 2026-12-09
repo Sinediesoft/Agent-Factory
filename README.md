@@ -1,6 +1,78 @@
-# Agent Factory
+# Agent Factory — 產線排程與 3D 模擬平台
 
-Agent Factory MVP 的第一個可運行版本：八設備、雙臂、六件手機外殼模具工件的事件排程與 3D 回放。所有幾何、非加工時間與工件資料都是 `synthetic_demo`。此分支在 [v1.74 企劃書](factory-agent-proposal.html)的六道流程後加入三次元品檢；交接基準見 [CODEX_HANDOFF.md](CODEX_HANDOFF.md)。原始 v1.8 企劃書保留於 [docs/archive/factory-agent-proposal-v1.8.html](docs/archive/factory-agent-proposal-v1.8.html)。
+[![Deploy](https://github.com/Sinediesoft/Agent-Factory/actions/workflows/deploy.yml/badge.svg)](https://github.com/Sinediesoft/Agent-Factory/actions/workflows/deploy.yml)
+
+> 八台機台、兩支共軌機械手臂、六件手機外殼模具工件的事件排程與 3D 回放。
+> 在瀏覽器裡拖放機台、手臂和軌道重新配置產線，排程會依新布局重算。
+
+**線上展示：<https://sinediesoft.github.io/Agent-Factory/>**（只有 3D 合成示範與回放，不含 LLM 功能）
+
+![Agent Factory 3D 產線：機台、雙臂與共用軌道](docs/visuals/agent-factory-blender-preview.png)
+
+## 它能做什麼
+
+| 功能 | 一句話說明 |
+|---|---|
+| 事件排程 | 六件工件依序走完七道工序；手臂出發前先預約軌段、轉盤與停靠位，加工與搬運可以同時進行 |
+| 3D 回放 | Three.js 場景依同一個模擬時鐘重現滑門、狀態燈、手臂關節與夾爪，可暫停、調倍率、對照甘特圖 |
+| 產線配置編輯器 | 13 種模組（7 種機台、手臂、5 種軌道）可拖放、吸附、旋轉，確認後重算排程 |
+| 監視畫面 | 全景、機外、機內三種視角；機內可看加工頭與量測測頭的動作 |
+| 需求解析（選用） | 用 OpenAI Responses API 把自然語言需求對應到版本化配方，輸出經欄位檢查，不直接產生工藝或控制命令 |
+
+## 關鍵數字（固定示範情境）
+
+| 項目 | 結果 |
+|---|---|
+| 工序完成 | **42 筆**（6 件 × 7 道），6 件全部入庫 |
+| 最後一件入庫 | **第 257.44 分鐘**（加工與品檢工作量共 300 機台分鐘，靠平行作業壓縮） |
+| 軌道路網 | 36 個模組、6 座轉盤、16 個停靠端點 |
+| 時間精度 | 0.1 模擬秒 |
+| 自動測試 | **44 項全部通過**（`npm test`） |
+
+⚠️ 機台幾何、工時與工件都是合成示範資料（`synthetic_demo`），3D 模型是概念外觀，不是原廠 CAD。
+
+## 架構
+
+```mermaid
+flowchart LR
+  editor[產線配置編輯器<br/>拖放機台・手臂・軌道] --> net[軌道路網<br/>模組・接面・停靠位]
+  cfg[合成設定與版本化配方] --> sim
+  net --> sim[事件排程核心<br/>移動・動作・資源預約]
+  llm[需求解析（選用）<br/>OpenAI Responses API] -->|只對應版本化配方| cfg
+  sim -->|事件序列| clock[回放時鐘]
+  clock --> scene[Three.js 3D 場景]
+  clock --> panel[甘特圖・產線面板・監視畫面]
+  sim --> ledger[執行帳本<br/>冪等・占用保留]
+```
+
+規格與驗收條件見 [企劃書 v1.74](factory-agent-proposal.html)，原始 v1.8 企劃書保留於 [docs/archive/](docs/archive/factory-agent-proposal-v1.8.html)。
+
+## 設計取捨
+
+- **移動前先預約整條路徑**：手臂出發前一次排入完整路徑（軌段、轉盤、停靠位），不在未定義的段界等待，避免兩臂在共用軌道上互卡。
+- **派工規則明確、結果可重現**：同一個任務依「最早能開始取放 → 較少換爪 → R1」選手臂，相同輸入永遠得到相同排程。
+- **LLM 不碰控制命令**：模型輸出只能對應到版本化配方，再經後端欄位檢查；工藝與控制命令不交給 LLM 生成。
+- **執行帳本先做到冪等**：同一個 ID 重送不會重複建立；狀態未知時保留資源占用，為日後接實機留下安全邊界。
+- **3D 只是排程的投影**：所有動畫都由同一個模擬時鐘驅動，畫面、甘特圖與事件紀錄不會對不上。
+
+## 技術棧
+
+| 類別 | 使用 |
+|---|---|
+| 前端與 3D | JavaScript（ES modules）、Three.js、Vite |
+| 3D 素材 | Blender（`bpy` 腳本建模）、ComfyUI（機台外殼生成）、Onshape |
+| LLM（選用） | OpenAI Responses API |
+| 測試與部署 | Node.js test runner、GitHub Actions → GitHub Pages |
+
+## 我的角色
+
+個人專案。我負責產品規格（設備、工序路由、派工規則與驗收條件，見企劃書 v1.74）、排程規則的取捨與驗收；實作過程與 AI coding agent（Codex）協作，交接紀錄見 [CODEX_HANDOFF.md](CODEX_HANDOFF.md)。
+
+## 發展方向（規劃中，尚未實作）
+
+- **讀 CAD 圖檔規劃製程**：OpenCASCADE 解析 STP／STL 幾何 → Jev（TypeSafe 雲端決策模型）做第一關分流與把關 → 旗艦雲端 LLM 做深度製程規劃。
+- **依製程自動排程**：取代目前固定七道工序的示範流程，讓使用者客製產線後直接模擬。
+- **監控儀表板接上實際機台資料**：目前監視畫面是模擬回放，沒有接實體攝影機或機台。
 
 ## 啟動
 
