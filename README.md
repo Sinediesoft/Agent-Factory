@@ -113,17 +113,17 @@ npm run build  # 產生 GitHub Pages 子路徑可用的 dist/
 
 公開倉庫後，在 Settings → Pages 將 Build and deployment → Source 設為 GitHub Actions。推送至 `main` 會由 `.github/workflows/deploy.yml` 執行測試、建置並發布 `dist/`。公開網址為 <https://sinediesoft.github.io/Agent-Factory/>。GitHub Pages 只提供 3D 合成示範與回放，不執行本機 LLM API。
 
-CNC 工作區的四台機台共用以 FANUC ROBODRILL α-D21MiB5 Plus 為外觀參考的 Onshape 模型，包含單扇滑門、斜紋視窗與右側操作面板。在場景上方選擇 CNC 編號後按「上下料試播」，可觀看該台首件工件從正門上料、加工到完工下料。四台共用進區軌道，並各有對準門口的專用停靠支線。[模型與重建方式](tools/onshape/README.md) · [觀看 CNC-R01、R02、L02 完整試播](docs/visuals/cnc-area-front-cycles.mp4)
+CNC 工作區的四台機台共用以 FANUC ROBODRILL α-D21MiB5 Plus 為外觀參考的 Onshape 模型，包含單扇滑門、斜紋視窗與右側操作面板。在場景上方選擇 CNC 編號後按「上下料試播」，可觀看該台首件工件從正門上料、加工到完工下料。四台共用進區軌道，並各有對準門口的專用停靠支線。[觀看 CNC-R01、R02、L02 完整試播](docs/visuals/cnc-area-front-cycles.mp4)
 
-WIRE-01 使用本機 ComfyUI 生成的 ROBOCUT 風格外殼與可升降的黃色槽門。在場景上方選「WIRE-01」後點「上下料試播」，即可觀看正面進料、關門線割與完工下料。[生成工作流程](tools/comfyui/wire/README.md) · [完整試播](docs/visuals/wire-01-full-cycle.mp4)
+WIRE-01 使用本機 ComfyUI 生成的 ROBOCUT 風格外殼與可升降的黃色槽門。在場景上方選「WIRE-01」後點「上下料試播」，即可觀看正面進料、關門線割與完工下料。[完整試播](docs/visuals/wire-01-full-cycle.mp4)
 
-EDM-01 使用本機 ComfyUI 生成的雙柱式成形放電機外殼。在場景上方選「EDM-01」後點「上下料試播」，可觀看手臂從正門上下料，以及槽門關閉後銅電極下降、放電、退回的完整循環。[生成工作流程](tools/comfyui/edm/README.md) · [26 秒試播](docs/visuals/edm-01-full-cycle.mp4)
+EDM-01 使用本機 ComfyUI 生成的雙柱式成形放電機外殼。在場景上方選「EDM-01」後點「上下料試播」，可觀看手臂從正門上下料，以及槽門關閉後銅電極下降、放電、退回的完整循環。[26 秒試播](docs/visuals/edm-01-full-cycle.mp4)
 
-GRIND-01 的外殼由本機 ComfyUI 生成，採 FANUC 控制器風格、黃色單滑門和水平主軸砂輪。選「GRIND-01」並按「上下料試播」，可觀看手臂將工件放上磁力工作台、關門研磨，以及完工後用保護夾爪取件。[生成工作流程](tools/comfyui/grind/README.md) · [26 秒試播](docs/visuals/grind-01-full-cycle.mp4)
+GRIND-01 的外殼由本機 ComfyUI 生成，採 FANUC 控制器風格、黃色單滑門和水平主軸砂輪。選「GRIND-01」並按「上下料試播」，可觀看手臂將工件放上磁力工作台、關門研磨，以及完工後用保護夾爪取件。[26 秒試播](docs/visuals/grind-01-full-cycle.mp4)
 
-CMM-01 是位於 CNC 區、最終精加工後的橋式三次元品檢機台。ComfyUI 先重建固定外殼並驗證中央進料空間，Blender 再組裝量測台、安全門與可動測頭。選「CMM-01」並按「上下料試播」，可觀看工件經正門上料、3 分鐘合成尺寸品檢、完工取件與成品入庫。[生成與測試流程](tools/comfyui/cmm/README.md) · [機台近景](docs/visuals/cmm-01-preview.png)
+CMM-01 是位於 CNC 區、最終精加工後的橋式三次元品檢機台。ComfyUI 先重建固定外殼並驗證中央進料空間，Blender 再組裝量測台、安全門與可動測頭。選「CMM-01」並按「上下料試播」，可觀看工件經正門上料、3 分鐘合成尺寸品檢、完工取件與成品入庫。[機台近景](docs/visuals/cmm-01-preview.png)
 
-兩台 FANUC 風格機械手臂共用本機 ComfyUI 生成的三段可動外殼。在場景上方選「R1 機械手臂」或「R2 機械手臂」，按「手臂試播」，可跟著同一台手臂沿軌道換爪、從正門上料，再回到機台取出完工件。R1 示範平面研磨，R2 示範線割。[40 秒雙臂試播](docs/visuals/r1-r2-full-cycle.mp4) · [重建與穿模驗證](tools/comfyui/robot/README.md)
+兩台 FANUC 風格機械手臂共用本機 ComfyUI 生成的三段可動外殼。在場景上方選「R1 機械手臂」或「R2 機械手臂」，按「手臂試播」，可跟著同一台手臂沿軌道換爪、從正門上料，再回到機台取出完工件。R1 示範平面研磨，R2 示範線割。[40 秒雙臂試播](docs/visuals/r1-r2-full-cycle.mp4)
 
 ## 已實作
 
@@ -146,7 +146,7 @@ CMM-01 是位於 CNC 區、最終精加工後的橋式三次元品檢機台。Co
 
 集中設定於 [src/config.js](src/config.js)。主環六個接點、8 個半徑 2 m 的區內環、六組支軌、16 個停靠接入段（含 B 位），軌道參考高度 0.2 m、軌距 0.58 m、枕木間距約 0.9 m，速度 0.5 m/s，轉盤半徑 1.1 m，最小時間刻度 0.1 秒。預設路網由既有軌道定義切成 36 個模組。編輯後的鋼軌外形、定位圖與路徑預約共用模組的中心線和接點。CNC 開門 / 關門各 3 秒、伸入 / 退出各 4 秒、夾爪夾緊 / 張開各 2 秒、治具夾緊 / 鬆開各 2 秒、對位 2 秒、放件 / 抽件各 3 秒。其他設備、庫存與換爪時間亦列在設定檔，沒有套用 CNC 動作鏈。
 
-Blender 可編輯場景、GLB 與重建方法見 [docs/BLENDER_MODELS.md](docs/BLENDER_MODELS.md)。本次沒有可用的 Blender MCP，因此以 Blender `bpy` 產出；模型是示範概念，並非原廠 CAD。
+Blender 可編輯場景與 GLB 見 [docs/BLENDER_MODELS.md](docs/BLENDER_MODELS.md)。本次沒有可用的 Blender MCP，因此以 Blender `bpy` 產出；模型是示範概念，並非原廠 CAD。
 
 預設六件工件均完成七道工序，共 42 筆工序完成、6 筆成品入庫確認。RAW / WIP / FG 從 `6/0/0` 變為 `0/0/6`。加工與品檢工作量為 300 機台分鐘，最後一件成品在第 257.44 分鐘入庫，兩臂在第 259.09 分鐘均已回到各自的停車位。手臂將工件放入 WIP 後會先離開共用停靠位，避免另一臂進站時與等待中的手臂相撞。
 
@@ -163,7 +163,7 @@ Blender 可編輯場景、GLB 與重建方法見 [docs/BLENDER_MODELS.md](docs/B
 | --- | --- |
 | `index.html`, `src/app.js`, `src/style.css` | 3D MVP 首頁與畫面；`app.html` 保留舊網址導向 |
 | `src/config.js` | 合成設定與版本化配方 |
-| `src/track-layout.js`, `tools/track-layout.json`, `tools/build_track.py` | 軌道路網來源與 Blender 建模 |
+| `src/track-layout.js`, `tools/track-layout.json` | 軌道路網來源與匯出快照（測試比對兩者一致） |
 | `src/factory-layout.js`, `src/module-editor.js` | 模組型錄、預覽與部署、接面檢查、布局儲存 |
 | `src/rail-modules.js`, `src/rail-model.js`, `src/rail-network.js` | 軌段定義、3D 軌道與手臂路徑 |
 | `src/sim.js` | 事件排程、移動 / 動作 / 資源預約、驗證 |

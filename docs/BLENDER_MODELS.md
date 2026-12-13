@@ -20,17 +20,14 @@
 | [`docs/visuals/agent-factory-cnc-detail.png`](visuals/agent-factory-cnc-detail.png) | 四台 CNC 的近景 |
 | [`docs/visuals/agent-factory-robot-detail.png`](visuals/agent-factory-robot-detail.png) | 雙臂的近景 |
 | [`docs/visuals/agent-factory-track-detail.png`](visuals/agent-factory-track-detail.png) | 軌道雙軌、枕木、轉盤與區內環近景 |
-| [`tools/build_blender_models.py`](../tools/build_blender_models.py) | 可重建模型的 Blender Python 腳本 |
-| [`tools/build_track.py`](../tools/build_track.py) | 依布局資料建構雙軌、枕木、轉盤與端點的腳本 |
 | [`src/track-layout.js`](../src/track-layout.js) | 網頁與 Blender 共用的合成軌道布局來源 |
-| [`tools/track-layout.json`](../tools/track-layout.json) | 從布局來源自動匯出的 Blender 輸入 |
-| [`tools/render_blender_details.py`](../tools/render_blender_details.py) | 從 `.blend` 輸出近景預覽 |
+| [`tools/track-layout.json`](../tools/track-layout.json) | 從布局來源匯出的軌道快照，測試會比對兩者一致 |
 
-網頁用 `GLTFLoader` 載入 GLB，並沿用原本的模擬事件。CNC 外殼提供 `SlidingDoor`、`StackRed`、`StackOrange`、`StackGreen`。WIRE-01 與 EDM-01 都使用 `TankGate` 和資產的 `stroke` 行程驅動升降槽門。WIRE-01 移動線導頭，EDM-01 則沿垂直軸移動滑枕及銅電極。[WIRE-01 生成與驗證](../tools/comfyui/wire/README.md) · [EDM-01 生成與驗證](../tools/comfyui/edm/README.md)
+網頁用 `GLTFLoader` 載入 GLB，並沿用原本的模擬事件。CNC 外殼提供 `SlidingDoor`、`StackRed`、`StackOrange`、`StackGreen`。WIRE-01 與 EDM-01 都使用 `TankGate` 和資產的 `stroke` 行程驅動升降槽門。WIRE-01 移動線導頭，EDM-01 則沿垂直軸移動滑枕及銅電極。
 
-GRIND-01 使用 `SlidingDoor` 與資產的 `stroke` 水平開門。水平主軸帶動砂輪旋轉，研磨頭在工件上方往復掃過五道。研磨機面板參考 FANUC CNC 研磨應用，機身尺寸依示範場景設計。[FANUC 研磨應用](https://www.fanuc.eu/eu-en/application/cnc-grinding) · [GRIND-01 生成與驗證](../tools/comfyui/grind/README.md)
+GRIND-01 使用 `SlidingDoor` 與資產的 `stroke` 水平開門。水平主軸帶動砂輪旋轉，研磨頭在工件上方往復掃過五道。研磨機面板參考 FANUC CNC 研磨應用，機身尺寸依示範場景設計。[FANUC 研磨應用](https://www.fanuc.eu/eu-en/application/cnc-grinding)
 
-CMM-01 使用經 ComfyUI 驗證淨空的 `cmm-depth-enclosure` 固定外殼、可滑動的 `SlidingDoor`，以及 `probe-carriage`、`probe-quill`、`probe-stylus`、`probe-tip` 四個可動節點。品檢前後測頭停在工件上方，量測時依模擬 tick 沿工件表面往復掃描。這是示範量測動作，尚未定義公差與判定。[CMM-01 生成與測試](../tools/comfyui/cmm/README.md)
+CMM-01 使用經 ComfyUI 驗證淨空的 `cmm-depth-enclosure` 固定外殼、可滑動的 `SlidingDoor`，以及 `probe-carriage`、`probe-quill`、`probe-stylus`、`probe-tip` 四個可動節點。品檢前後測頭停在工件上方，量測時依模擬 tick 沿工件表面往復掃描。這是示範量測動作，尚未定義公差與判定。
 
 手臂模型提供 `Shoulder`、`Elbow`、`Wrist`、`ToolRough`、`ToolProtect` 節點。軌道模型提供 `Rotor_CNC` 等六個轉盤節點與 15 個 `Dock_*` 停靠端點，轉盤角度跟隨預約時段回放。模型載入失敗時保留簡化備援模型，畫面會顯示載入失敗訊息。
 
@@ -42,16 +39,10 @@ CMM-01 使用經 ComfyUI 驗證淨空的 `cmm-depth-enclosure` 固定外殼、�
 
 ## 重建
 
-已安裝 Blender 4.5 LTS 且可呼叫 `blender` 時：
-
-```sh
-blender --background --python tools/build_blender_models.py
-```
-
-本次環境使用 PyPI 的 `bpy==4.5.16`，執行腳本的 Python 為 3.11。`bpy` 須能在 Blender 的環境或支援的 Python 環境載入，並需有 Node.js 以匯出最新軌道布局。腳本會覆寫同名的六個 GLB、`.blend` 和預覽 PNG。
+原本放在 `tools/` 的 Blender、ComfyUI 與 Onshape 建模腳本已從 repo 移除。目前以 repo 內的 `agent-factory-scene.blend` 與 `public/models/*.glb` 為準。
 
 ## 建模依據與界線
 
 四台 CNC 參考 [FANUC ROBODRILL 官方系列介紹](https://www.fanuc.eu/eu-en/robodrill-compact-cnc-machining-centers) 的封閉式機台、黃色門框與控制面板方向；線割參考 [FANUC ROBOCUT 官方介紹](https://www.fanuc.eu/uk-en/robocut-wire-cut-edm-machines)；手臂參考 [FANUC M-10 系列](https://www.fanucamerica.com/products/series/m-10) 的黃色關節形式。這些是視覺參考，**沒有指定真實機型**。研磨與放電機採合成示範外觀；企劃書的 FANUC 控制器方向不等於這兩台設備已選定 FANUC 製造機型。
 
-模型尺寸採現有公尺制示範布局，外部停靠位對準各機台正門。軌道接點、環路閉合與停靠端點均有測試。雙臂使用匯出後的幾何，每 0.1 秒檢查一次預設六件工件的沿軌移動、換爪、正門上下料與回程。連續掃掠碰撞及實機可達性需要另外驗證。[手臂建模與驗證範圍](../tools/comfyui/robot/README.md)
+模型尺寸採現有公尺制示範布局，外部停靠位對準各機台正門。軌道接點、環路閉合與停靠端點均有測試。雙臂使用匯出後的幾何，每 0.1 秒檢查一次預設六件工件的沿軌移動、換爪、正門上下料與回程。連續掃掠碰撞及實機可達性需要另外驗證。
