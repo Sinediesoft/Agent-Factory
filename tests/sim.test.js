@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { DEMO, secondsToTicks, pointFor } from '../src/config.js';
 import { ResourceCalendar, routePhases, buildSimulation, validateSimulation } from '../src/sim.js';
 import { stateAt, PlaybackClock } from '../src/playback.js';
-import { interpretRequest } from '../src/agent-server.js';
 import { readFileSync } from 'node:fs';
 import { makeTrackLayout, validateTrackLayout } from '../src/track-layout.js';
 import { machineLampState, machineStatusText } from '../src/machine-status.js';
@@ -194,14 +193,6 @@ test('time quantum and invalid quantity are hard constraints', () => {
   assert.equal(secondsToTicks(3, DEMO), 30);
   assert.throws(() => buildSimulation(DEMO, { quantity: 7 }), /RAW/);
   assert.notDeepEqual(pointFor('CNC-L01'), [DEMO.stations['CNC-L01'].x, DEMO.stations['CNC-L01'].z]);
-});
-
-test('LLM path requires key and validates model output before recipe matching', async () => {
-  await assert.rejects(() => interpretRequest('六件模具'), /OPENAI_API_KEY/);
-  const fetchFn = async () => ({ ok: true, json: async () => ({ output: [{ content: [{ type: 'output_text', text: JSON.stringify({ recipeId: 'UNAPPROVED', quantity: 7, dueMinutes: -1, notes: 'unknown' }) }] }] }) });
-  assert.deepEqual(await interpretRequest('六件模具', { apiKey: 'fake-test-key', fetchFn }), {
-    recipeId: null, quantity: null, dueMinutes: null, notes: 'unknown', source: 'openai_responses_api',
-  });
 });
 
 test('adapter ledger is idempotent and retains unknown occupancy until clear confirmation', async () => {

@@ -378,7 +378,7 @@ input[type="range"]:disabled { cursor: not-allowed; opacity: .65; }
 .mission-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
 .card-title b { color: #3b694b; font: 11px var(--mono); }
 .order-card > strong { font: 700 26px/1.1 var(--display); letter-spacing: .04em; }
-.intro, .helper, .request-result, .order-row, .route-list { color: var(--body); font-size: 12px; }
+.intro, .helper, .order-row, .route-list { color: var(--body); font-size: 12px; }
 .intro, .helper { margin-block: 8px 12px; }
 .order-row { padding-block: 8px; border-top: 1px solid var(--edge); }
 .order-row b { color: var(--ink); }
@@ -388,7 +388,6 @@ input[type="range"]:disabled { cursor: not-allowed; opacity: .65; }
 .route-list b { margin-right: 7px; color: var(--ink); font: 650 11px var(--mono); }
 textarea { width: 100%; min-height: 58px; resize: vertical; padding: 8px; color: var(--ink); background: #f6f8fa; font-size: 12px; border: 1px solid #a8acb0; border-radius: 3px; }
 .full { width: 100%; margin: 6px 0; }
-.request-result { border-left: 2px solid var(--seam); padding: 6px 8px; }
 .footnote { margin-block: 20px; color: var(--muted); font-size: 11px; }
 
 @media (max-width: 970px) {
