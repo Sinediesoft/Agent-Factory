@@ -1,7 +1,9 @@
 import { defineConfig } from 'vite';
 import { resolve } from 'node:path';
+import { hermesServerPlugin } from './src/hermes-server.js';
 export default defineConfig(({ mode }) => ({
   base: mode === 'production' ? '/Agent-Factory/' : '/',
+  plugins: [hermesServerPlugin()],
   build: { rollupOptions: { input: {
     index: resolve(import.meta.dirname, 'index.html'),
     app: resolve(import.meta.dirname, 'app.html'),
