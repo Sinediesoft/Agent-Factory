@@ -249,14 +249,16 @@ function trialOf(draft, option) {
   const stock = { ...draft.resources.stock };
   for (const p of purchase) stock[p.type] += p.quantity;
   let trial = { ...draft, resources: purchase.length ? { ...draft.resources, stock } : draft.resources };
+  const newDocks = []; // place_tracks 新接的停靠位代號，Hermes 下一次比較才放得了機台
   for (const [i, edit] of list(option.edits ?? [{ name: 'run_simulation' }], 'edits', 20).entries()) {
     if (edit?.name === 'run_simulation') continue;
     if (!WRITE_TOOLS.has(edit?.name)) fail(`第 ${i + 1} 個改動：${edit?.name} 不是寫入工具`);
     const step = runTool(edit.name, trial, edit.arguments ?? {});
     if (!step.ok) fail(`第 ${i + 1} 個改動 ${edit.name} 失敗：${step.data.items?.filter(x => !x.ok).map(x => x.error).join('、') ?? step.text}`);
     trial = { ...trial, layout: step.change.layout };
+    for (const item of step.data.items) newDocks.push(...(item.docks ?? []));
   }
-  return { trial, purchase };
+  return { trial, purchase, newDocks };
 }
 function measure(base, trial) {
   const was = placedCounts(base), now = placedCounts(trial.layout), diff = layoutDiff(base, trial.layout);
@@ -276,9 +278,9 @@ function compareOptions(draft, { options } = {}) {
     const out = { index, label: typeof option?.label === 'string' && option.label ? option.label : `方案 ${index + 1}`,
       plan_id: `${planId(draft)}#${index + 1}` };
     try {
-      const { trial, purchase } = trialOf(draft, option ?? {}), problem = restricted(trial.layout);
+      const { trial, purchase, newDocks } = trialOf(draft, option ?? {}), problem = restricted(trial.layout);
       if (problem) return infeasible(out, [problem]);
-      return { ...out, ok: true, ...measure(base, trial), purchase, purchaseTotal: purchase.reduce((a, p) => a + p.subtotal, 0),
+      return { ...out, ok: true, ...measure(base, trial), newDocks, purchase, purchaseTotal: purchase.reduce((a, p) => a + p.subtotal, 0),
         ...simulate(trial), trial: { layout: trial.layout, ...(purchase.length && { resources: trial.resources }) },
         current: !purchase.length && sameLayout(trial.layout, draft.layout) };
     } catch (error) {
@@ -297,7 +299,7 @@ function compareOptions(draft, { options } = {}) {
   const sent = ranked.map(({ trial, current, ...row }) => row); // 試算布局只給方案表
   const data = { draft_revision: draft.revision, priceNote: '示範單價（萬元），只供模擬估價', recommendation, options: sent };
   const lines = order.map(i => ranked[i]).map(r => `${r.recommended ? '★' : ''}${r.rank ?? '－'}. ${r.label}：${r.completedMinutes != null
-    ? `完工 ${r.completedMinutes} 分鐘${r.lateMinutes ? `、晚交 ${r.lateMinutes}` : '、準時'}、改動 ${r.changes} 處${r.purchase.length ? `、增購估價 ${r.purchaseTotal} 萬元` : ''}`
+    ? `完工 ${r.completedMinutes} 分鐘${r.lateMinutes ? `、晚交 ${r.lateMinutes}` : '、準時'}、改動 ${r.changes} 處${r.purchase.length ? `、增購估價 ${r.purchaseTotal} 萬元` : ''}${r.newDocks?.length ? `、新停靠位 ${r.newDocks.join('、')}` : ''}`
     : `不可行（${r.problems.join('、')}）`}`);
   const text = `比較 ${rows.length} 個方案（草稿沒有改動，★ 是推薦；使用者在畫面的方案表選用）：\n${lines.join('\n')}\n${recommendation.text}`;
   return { ok: true, data, text: withJson(text, data), comparison: { planId: planId(draft), order, recommendation, rows: ranked } };

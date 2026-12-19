@@ -92,6 +92,15 @@ test('when every in-stock option is late the fastest one and the purchase option
   assert.match(pickOption(after.draft, out.comparison, row.index).error, /已經失效/);
 });
 
+test('an option that lays a new spur reports the spur code, so Hermes can place a machine on it in the next comparison', () => {
+  const p = plan(priced({ feature: 100, dock: 50 }));
+  const spur = { label: '接一段停靠支軌', purchase: { dock: 1 },
+    edits: [{ name: 'place_tracks', arguments: { pieces: [{ shape: 'dock', attach: { rail: 'RING-EDM', port: 2 } }] } }] };
+  const out = compare(forHermes(p), [spur]);
+  assert.deepEqual(byLabel(out, spur.label).newDocks, ['SPUR-01']);
+  assert.match(out.text, /接一段停靠支軌：[^\n]*新停靠位 SPUR-01/);
+});
+
 test('with a required machine missing from stock the gap is listed without a finish time', () => {
   const start = plan();
   const resources = { ...start.draft.resources, stock: { ...start.draft.resources.stock, grind: 0 } };
