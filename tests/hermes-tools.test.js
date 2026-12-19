@@ -130,3 +130,17 @@ test('a result above 64 KB is replaced by a small explicit error instead of a cu
   assert.match(sent[0].text, /超過 64 KB/);
   assert.ok(JSON.stringify(sent[0]).length < 1024);
 });
+
+test('compare_options hands its trials to the option table once, keeps the layouts out of the result and leaves the draft alone', async () => {
+  const { runner, scene, sent, commits } = setup(), shown = [];
+  scene.compared = comparison => shown.push(comparison);
+  const compare = call({ name: 'compare_options', arguments: { options: [{ label: '不加' }] } });
+  await runner.handle(compare, env(), scene).sent;
+  await runner.handle(compare, env(), scene).sent; // 重播只送存好的結果
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0].planId, 'draft-1@3');
+  assert.ok(shown[0].rows[0].trial.layout.modules.length);
+  assert.equal(sent[0].body.result_revision, 3);
+  assert.equal(JSON.stringify(sent[0].body.data).includes('"trial"'), false);
+  assert.deepEqual(commits, []);
+});

@@ -413,6 +413,27 @@ input[type="range"]:disabled { cursor: not-allowed; opacity: .65; }
 .resource-group th { padding-top: 10px; color: var(--action-ink); font: 650 11px var(--sans); letter-spacing: .06em; }
 .resource-table tr[data-over="true"] td, .resource-table tr[data-over="true"] th { color: #b3192f; font-weight: 650; }
 .resource-issues { margin: 10px 0 0; color: #b3192f; font-size: 12px; font-weight: 650; }
+.option-panel { grid-column: 1 / -1; }
+.option-status { margin: 10px 0 4px; color: var(--body); font-size: 12px; }
+.option-advice { margin: 0 0 8px; color: var(--ink); font-size: 12px; font-weight: 650; }
+.option-panel[data-empty="true"] :is(.option-table, .option-advice) { display: none; }
+.option-table { width: 100%; border-collapse: collapse; color: var(--body); font-size: 12px; }
+.option-table th, .option-table td { padding: 5px 8px; border-top: 1px solid #c1c5c9; text-align: left; vertical-align: top; font-weight: 400; }
+.option-table thead th { color: var(--muted); font-size: 11px; border-top: 0; }
+.option-table td { font-family: var(--mono); }
+.option-table tbody th { color: var(--ink); }
+.option-table tr[data-recommended="true"] { background: #fdf0d8; }
+.option-table tr[data-recommended="true"] :is(td:first-child, th) { color: #8a4a12; font-weight: 750; }
+.option-table td span, .option-table td b { display: block; white-space: nowrap; }
+.option-table td b { color: var(--ink); font-weight: 650; }
+.option-late { color: #b3192f; }
+.option-gap { color: #b3192f; font-family: var(--sans) !important; }
+.option-table :is(thead th, td:first-child, td:nth-child(n+4):nth-child(-n+6)) { white-space: nowrap; }
+.option-table button { padding: 3px 10px; white-space: nowrap; }
+.option-confirm { margin-top: 10px; padding: 10px 12px; border: 1px solid #c3832f; border-left: 4px solid #e0a526; border-radius: 3px; background: #fdf4e2; color: var(--ink); font-size: 12px; }
+.option-confirm ul { margin: 6px 0; padding-left: 18px; font-family: var(--mono); }
+.option-confirm p { margin: 6px 0; color: var(--body); }
+.option-confirm div { display: flex; justify-content: flex-end; gap: 8px; }
 .hermes-link { display: inline-flex; align-items: center; gap: 6px; color: var(--body); font: 650 11px var(--sans); }
 .hermes-link::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #9da1a5; box-shadow: 0 0 0 2px #fff8; }
 [data-link="online"] .hermes-link::before { background: #34a867; }

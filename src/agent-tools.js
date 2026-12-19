@@ -2,7 +2,9 @@
 // 不碰畫面、storage 或 Hermes 的上下文；去重、版號與送回在 hermes-tools.js。
 //
 // draft：plan-state.js 的 Draft { id, revision, orderId, layout, resources }，這裡不改它。
-// runTool 回 Outcome { ok, text, data, change? }。change 是 editDraft 的參數，只有成功的寫入工具會給。
+// runTool 回 Outcome { ok, text, data, change?, comparison? }。change 是 editDraft 的參數，只有成功的寫入工具會給；
+// comparison 是 compare_options 給方案表的試算（含每個方案的布局），不送給 Hermes。
+// draft.base（選填）：規劃起點的布局，compare_options 的改動數以它為基準。
 // 寫入工具在草稿副本上逐項做，全部成功才給 change；任一項失敗就不給，data.items 列出每一項的結果。
 // 參數一律用停靠位代碼、模組 ID 與軌道接面（get_layout 的 openPorts），不收座標。
 import { ORDERS } from './config.js';
@@ -10,6 +12,8 @@ import {
   catalog, dockPose, factoryConfig, fixedRailIds, groupOf, inspectModule, layoutSnapshot, nextModule,
   placedCounts, railJoint, railPosesAt, resourceIssues, unitLabel,
 } from './factory-layout.js';
+import { layoutDiff } from './layout-diff.js';
+import { planId, rankOptions } from './plan-options.js';
 import { runLayout } from './plan-state.js';
 import { initialRails } from './rail-modules.js';
 
@@ -221,7 +225,6 @@ function simulate(draftLike) {
     machineUtilization: share(Object.keys(run.config.stations).filter(id => run.config.stations[id].socket)),
     armUtilization: share(Object.keys(run.config.armStart)) };
 }
-const planId = draft => `${draft.id}@${draft.revision}`;
 function runSimulation(draft) {
   const result = simulate(draft), data = { plan_id: planId(draft), orderId: draft.orderId, ...result };
   const text = result.problems.length ? `無法模擬：${result.problems.join('、')}。`
@@ -230,49 +233,67 @@ function runSimulation(draft) {
   return { ok: true, data, text: withJson(text, data) };
 }
 
-// ── 比較方案：各自從目前草稿複製一份試算，不改草稿、不改庫存。排序先看完工分鐘（P2-7 換正式規則）──
+// ── 比較方案（P2-7）：各自從目前草稿複製一份試算，不改草稿、不改庫存。排名與推薦在 plan-options.js ──
+// 改動數與設備差異以規劃起點（draft.base，正式布局）為基準；沒給 base 時用草稿本身。
+// Hermes 沒給零改動的方案時，自動加一列「不改動」試算規劃起點，現有配置已準時就不會被漏掉。
+
+function trialOf(draft, option) {
+  const purchase = Object.entries(option.purchase ?? {}).map(([type, n]) => {
+    if (!Object.hasOwn(catalog, type)) fail(`purchase 沒有 ${type} 這一型`);
+    if (!Number.isInteger(n) || n < 1) fail(`purchase.${type} 要是正整數`);
+    const price = draft.resources.prices[type];
+    return { type, label: label(type), quantity: n, price, subtotal: n * price };
+  });
+  const stock = { ...draft.resources.stock };
+  for (const p of purchase) stock[p.type] += p.quantity;
+  let trial = { ...draft, resources: purchase.length ? { ...draft.resources, stock } : draft.resources };
+  for (const [i, edit] of list(option.edits ?? [{ name: 'run_simulation' }], 'edits', 20).entries()) {
+    if (edit?.name === 'run_simulation') continue;
+    if (!WRITE_TOOLS.has(edit?.name)) fail(`第 ${i + 1} 個改動：${edit?.name} 不是寫入工具`);
+    const step = runTool(edit.name, trial, edit.arguments ?? {});
+    if (!step.ok) fail(`第 ${i + 1} 個改動 ${edit.name} 失敗：${step.data.items?.filter(x => !x.ok).map(x => x.error).join('、') ?? step.text}`);
+    trial = { ...trial, layout: step.change.layout };
+  }
+  return { trial, purchase };
+}
+function measure(base, trial) {
+  const was = placedCounts(base), now = placedCounts(trial.layout), diff = layoutDiff(base, trial.layout);
+  return { changes: diff.entries.filter(e => e.kind !== 'kept').length,
+    equipment: Object.keys(catalog).filter(t => now[t] !== was[t]).map(t => ({ type: t, label: label(t), change: now[t] - was[t] })) };
+}
+const sameLayout = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 function compareOptions(draft, { options } = {}) {
   list(options, 'options', 10);
-  const base = placedCounts(draft.layout);
+  const base = draft.base ?? draft.layout;
   const rows = options.map((option, index) => {
-    const name = typeof option?.label === 'string' && option.label ? option.label : `方案 ${index + 1}`;
-    const out = { index, label: name, plan_id: `${planId(draft)}#${index + 1}` };
+    const out = { index, label: typeof option?.label === 'string' && option.label ? option.label : `方案 ${index + 1}`,
+      plan_id: `${planId(draft)}#${index + 1}` };
     try {
-      const purchase = Object.entries(option.purchase ?? {}).map(([type, n]) => {
-        if (!Object.hasOwn(catalog, type)) fail(`purchase 沒有 ${type} 這一型`);
-        if (!Number.isInteger(n) || n < 1) fail(`purchase.${type} 要是正整數`);
-        const price = draft.resources.prices[type];
-        return { type, label: label(type), quantity: n, price, subtotal: n * price };
-      });
-      const stock = { ...draft.resources.stock };
-      for (const p of purchase) stock[p.type] += p.quantity;
-      let trial = { ...draft, resources: { ...draft.resources, stock } };
-      for (const [i, edit] of list(option.edits ?? [{ name: 'run_simulation' }], 'edits', 20).entries()) {
-        if (edit?.name === 'run_simulation') continue;
-        if (!WRITE_TOOLS.has(edit?.name)) fail(`第 ${i + 1} 個改動：${edit?.name} 不是寫入工具`);
-        const step = runTool(edit.name, trial, edit.arguments ?? {});
-        if (!step.ok) fail(`第 ${i + 1} 個改動 ${edit.name} 失敗：${step.data.items?.filter(x => !x.ok).map(x => x.error).join('、') ?? step.text}`);
-        trial = { ...trial, layout: step.change.layout };
-      }
-      const after = placedCounts(trial.layout);
-      const equipment = Object.keys(catalog).filter(t => after[t] !== base[t]).map(t => ({ type: t, label: label(t), change: after[t] - base[t] }));
-      const before = new Map(draft.layout.modules.map(r => [r.id, JSON.stringify(r)]));
-      const now = new Map(trial.layout.modules.map(r => [r.id, JSON.stringify(r)]));
-      const changes = new Set([...before.keys(), ...now.keys()].filter(id => before.get(id) !== now.get(id))).size;
-      return { ...out, ok: true, changes, equipment, purchase, purchaseTotal: purchase.reduce((a, p) => a + p.subtotal, 0), ...simulate(trial) };
+      const { trial, purchase } = trialOf(draft, option ?? {});
+      return { ...out, ok: true, ...measure(base, trial), purchase, purchaseTotal: purchase.reduce((a, p) => a + p.subtotal, 0),
+        ...simulate(trial), trial: { layout: trial.layout, ...(purchase.length && { resources: trial.resources }) },
+        current: !purchase.length && sameLayout(trial.layout, draft.layout) };
     } catch (error) {
       if (!(error instanceof ToolInputError)) throw error;
-      return { ...out, ok: false, problems: [error.message], completedMinutes: null, lateMinutes: null };
+      return { ...out, ok: false, changes: null, equipment: [], purchase: [], purchaseTotal: 0, problems: [error.message],
+        completedMinutes: null, lateMinutes: null, trial: null, current: false };
     }
   });
-  const ranked = [...rows].sort((a, b) => (a.completedMinutes ?? Infinity) - (b.completedMinutes ?? Infinity) || a.index - b.index);
-  ranked.forEach((row, i) => { row.rank = row.completedMinutes == null ? null : i + 1; });
-  const data = { draft_revision: draft.revision, priceNote: '示範單價（萬元），只供模擬估價', options: rows };
-  const lines = ranked.map(r => `${r.rank ?? '－'}. ${r.label}：${r.completedMinutes != null
+  if (!rows.some(r => r.ok && !r.purchase.length && r.changes === 0)) {
+    const trial = { ...draft, layout: base };
+    rows.push({ index: rows.length, label: '不改動（沿用正式布局）', plan_id: `${planId(draft)}#0`, ok: true, implicit: true,
+      changes: 0, equipment: [], purchase: [], purchaseTotal: 0, ...simulate(trial), trial: { layout: base },
+      current: sameLayout(base, draft.layout) });
+  }
+  const { rows: ranked, order, recommendation } = rankOptions(rows);
+  const sent = ranked.map(({ trial, current, ...row }) => row); // 試算布局只給方案表
+  const data = { draft_revision: draft.revision, priceNote: '示範單價（萬元），只供模擬估價', recommendation, options: sent };
+  const lines = order.map(i => ranked[i]).map(r => `${r.recommended ? '★' : ''}${r.rank ?? '－'}. ${r.label}：${r.completedMinutes != null
     ? `完工 ${r.completedMinutes} 分鐘${r.lateMinutes ? `、晚交 ${r.lateMinutes}` : '、準時'}、改動 ${r.changes} 處${r.purchase.length ? `、增購估價 ${r.purchaseTotal} 萬元` : ''}`
     : `不可行（${r.problems.join('、')}）`}`);
-  return { ok: true, data, text: withJson(`比較 ${rows.length} 個方案（草稿沒有改動）：\n${lines.join('\n')}`, data) };
+  const text = `比較 ${rows.length} 個方案（草稿沒有改動，★ 是推薦；使用者在畫面的方案表選用）：\n${lines.join('\n')}\n${recommendation.text}`;
+  return { ok: true, data, text: withJson(text, data), comparison: { planId: planId(draft), order, recommendation, rows: ranked } };
 }
 
 // ── 工具表 ──

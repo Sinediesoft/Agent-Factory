@@ -79,9 +79,10 @@ const seg = encodeURIComponent; // 路徑段的 ID 來自伺服器與 Hermes，�
 const errorOf = async res => { try { return (await res.json()).error ?? `HTTP ${res.status}`; } catch { return `HTTP ${res.status}`; } };
 
 // draft()：目前的草稿（plan-state.js 的 Draft），工具讀它。commit(change)：寫入工具成功時把改動寫回草稿（editDraft）。
+// compared(comparison)：compare_options 的試算交給方案表。
 // clock：單調時鐘，記時間點用；重新整理後 performance.now() 歸零，所以加上 timeOrigin。
 export function createHermesSession({
-  draft, commit, storage, onChange = () => {},
+  draft, commit, compared = () => {}, storage, onChange = () => {},
   fetch: fetchFn = (...args) => fetch(...args),
   wait = ms => new Promise(resolve => setTimeout(resolve, ms)),
   now = Date.now,
@@ -132,7 +133,7 @@ export function createHermesSession({
     const run = state.run;
     at('tool_received', run.request, call.id);
     const env = { runId: run.id, stopped: run.phase === 'stopping', context: draftContext(draft()), now: now() };
-    const { record, skipped, sent } = runner.handle(call, env, { draft, commit });
+    const { record, skipped, sent } = runner.handle(call, env, { draft, commit, compared });
     if (skipped) return setCard(run.id, call.id, { status: skipped });
     setCard(run.id, call.id, cardPatch(record));
     sent.then(done => delivered(call.run_id, run.request, call.id, done));

@@ -191,6 +191,22 @@
             </div>
           </form>
         </section>
+        <section class="panel option-panel" id="option-panel" aria-labelledby="option-title" data-empty="true">
+          <div class="dashboard-heading"><h3 id="option-title">方案比較</h3><span class="dashboard-count">模擬估價 · 示範單價，不是報價</span></div>
+          <p class="option-status" id="option-status" role="status"></p>
+          <p class="option-advice" id="option-advice"></p>
+          <table class="option-table">
+            <thead><tr><th scope="col">名次</th><th scope="col">方案</th><th scope="col">設備差異</th><th scope="col">改動</th><th scope="col">完工（分）</th><th scope="col">晚交（分）</th><th scope="col">增購明細（萬元）</th><th scope="col" aria-label="選用"></th></tr></thead>
+            <tbody id="option-rows"></tbody>
+          </table>
+          <div class="option-confirm" id="option-confirm" role="alertdialog" aria-labelledby="option-confirm-title" hidden>
+            <b id="option-confirm-title">確認模擬庫存變更</b>
+            <ul id="option-confirm-lines"></ul>
+            <p>確認後草稿的庫存加上這些數量、布局換成這個方案，再按「儲存套用」驗證。</p>
+            <div><button type="button" id="option-confirm-no">取消</button><button type="button" id="option-confirm-yes" class="primary">確認變更庫存並選用</button></div>
+          </div>
+          <p class="helper">名次先看準時，準時的取改動最少；現有庫存都晚交時，並列最快的現有方案與增購方案。價格不影響名次。</p>
+        </section>
         <section class="panel resource-panel" aria-labelledby="resource-title">
           <div class="dashboard-heading"><h3 id="resource-title">場地與庫存</h3><span class="dashboard-count">草稿 · 改動要儲存套用才生效</span></div>
           <div class="resource-floor">

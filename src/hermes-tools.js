@@ -27,7 +27,8 @@ export function refusal(call, { runId, stopped = false, context, now }) {
 const failure = (call, text) =>
   ({ ok: false, text, context: call.context, result_revision: call.context.draft_revision, data: {} });
 
-// 回 { body, change }：change 只在寫入工具成功時有，存好結果後才交給 scene.commit
+// 回 { body, change, comparison }：change 只在寫入工具成功時有，存好結果後才交給 scene.commit；
+// comparison 是 compare_options 給方案表的試算，結果送得出去才交給 scene.compared
 function execute(call, scene) {
   let out;
   try {
@@ -40,10 +41,10 @@ function execute(call, scene) {
   const body = { ok: true, text: out.text, context: call.context, result_revision: revision, data: out.data };
   return new TextEncoder().encode(JSON.stringify(body)).length > BODY_LIMIT
     ? { body: failure(call, `${call.name} 的結果超過 64 KB，沒有送出${out.change ? '，也沒有寫入草稿' : ''}。請改問較小的範圍。`) }
-    : { body, change: out.change };
+    : { body, change: out.change, comparison: out.comparison };
 }
 
-// scene：{ draft()：目前的草稿, commit(change)：editDraft 寫回草稿並重畫 }。storage：sessionStorage 介面。send(runId, callId, body) 回 { status, error }，網路錯誤時丟例外（之後重送）。
+// scene：{ draft()：目前的草稿, commit(change)：editDraft 寫回草稿並重畫, compared?(comparison)：方案表顯示試算 }。storage：sessionStorage 介面。send(runId, callId, body) 回 { status, error }，網路錯誤時丟例外（之後重送）。
 // 呼叫紀錄 state：pending（存了，還沒收據）、delivered（收據 accepted）、rejected（409/404，不再送）。
 export function createToolRunner({ storage, send }) {
   const inflight = new Map();
@@ -70,12 +71,13 @@ export function createToolRunner({ storage, send }) {
       if (saved) return { record: saved, sent: deliver(call.run_id, call.id, saved) };
       const reason = refusal(call, env);
       if (reason && reason !== 'changed') return { skipped: reason };
-      const { body, change } = reason === 'changed'
+      const { body, change, comparison } = reason === 'changed'
         ? { body: failure(call, `布局在這次規劃開始後改了（草稿版號 ${call.context.draft_revision} → ${env.context.draft_revision}），`
           + '這個呼叫的結果已經不準。請重新規劃，不要沿用之前讀到的布局。') }
         : execute(call, scene);
       const record = save(key, { name: call.name, callId: call.id, state: 'pending', body });
       if (change) scene.commit(change);
+      if (comparison) scene.compared?.(comparison);
       return { record, sent: deliver(call.run_id, call.id, record) };
     },
     // 重連或重新整理後：把這次執行存著、還沒收到收據的結果再送一次。回傳每個呼叫的紀錄（含 callId）

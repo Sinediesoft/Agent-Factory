@@ -23,6 +23,7 @@ import { mapGuides, railModel } from './rail-model.js';
 import { armColor, createRailMap, lightTrack, makeFactoryFloor } from './factory-display.js';
 import { mountHermesPanel } from './hermes-panel.js';
 import { runTool } from './agent-tools.js';
+import { mountOptionTable } from './option-table.js';
 import { mountResourcePanel } from './resource-panel.js';
 
 const $ = id => document.getElementById(id);
@@ -76,7 +77,7 @@ showDraft();
 let {processSpans,turntableSpans,armTrials}=indexRun(sim);
 let playback=new PlaybackClock(sim.durationTicks);
 let orderColors=productionStatus(sim,stateAt(sim,0)).colors;
-let moduleEditor=null, modelsReady=false, cncShellReady=false;
+let moduleEditor=null, optionTable=null, modelsReady=false, cncShellReady=false;
 const processSpanAt=(id,tick)=>processSpans[id]?.find(span=>span.start<=tick&&tick<span.end);
 const processCycleAt=(id,tick)=>machiningCycle(processSpans[id]||[],tick);
 let demoStopTick=null;
@@ -1081,7 +1082,7 @@ function redraw(focusId=trialPicker.value){
   syncFloor();syncModules();syncRails();markDiff();
   drawRailMap=createRailMap($('rail-map'),mapGuides(config.layoutRails));
   monitorAreaList=monitorAreas(config);fillMonitorTargets();
-  dashboardSignature='';fillTrialPicker(focusId);drawGantt();updateRunSummary();updateDraftBar();resourcePanel.sync();
+  dashboardSignature='';fillTrialPicker(focusId);drawGantt();updateRunSummary();updateDraftBar();resourcePanel.sync();optionTable?.sync();
   updateScene(state);updatePanel(state);updateLabels();syncPlaybackControls();moduleEditor.sync();
 }
 // 場景裡的機台與手臂跟著草稿：草稿沒有的拿掉，新的裝上，搬過的移到新位置
@@ -1210,6 +1211,11 @@ function editByHermes(change){
   plan=editDraft(plan,change);applyProblems=[];savePlan();
   if(change.layout&&modelsReady)layoutPreview.play(layoutDiff(before,plan.draft.layout),()=>redraw());else redraw();
 }
-mountHermesPanel({enabled:import.meta.env.DEV,draft:()=>plan.draft,commit:editByHermes});
+// 工具讀的草稿帶著規劃起點（正式布局），compare_options 的改動數以它為基準（P2-7）
+const toolDraft=()=>({...plan.draft,base:plan.applied.layout});
+// 方案表：選用的方案跟 Hermes 的寫入一樣播動畫、版號加一；有增購的方案在表上先確認庫存變更
+optionTable=mountOptionTable({getDraft:()=>plan.draft,onPick:editByHermes});
+mountHermesPanel({enabled:import.meta.env.DEV,draft:toolDraft,commit:editByHermes,compared:optionTable.show});
 // 開發用：不經 Hermes，用同一條寫回路徑跑工具腳本（P2-6 錄動畫、P2-8 代替 Hermes 跑三單）
-if(import.meta.env.DEV)window.agentFactory={tool(name,args={}){const out=runTool(name,plan.draft,args);if(out.change)editByHermes(out.change);return out;}};
+if(import.meta.env.DEV)window.agentFactory={tool(name,args={}){const out=runTool(name,toolDraft(),args);
+  if(out.change)editByHermes(out.change);if(out.comparison)optionTable.show(out.comparison);return out;}};
