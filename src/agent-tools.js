@@ -5,8 +5,10 @@
 // runTool 回 Outcome { ok, text, data, change?, comparison? }。change 是 editDraft 的參數，只有成功的寫入工具會給；
 // comparison 是 compare_options 給方案表的試算（含每個方案的布局），不送給 Hermes。
 // draft.base（選填）：規劃起點的布局，compare_options 的改動數以它為基準。
+// draft.showcase（選填）：三單連續展示中。compare_options 先剔掉場上留著當單用不到機型的方案（展示限定），再排序。
 // 寫入工具在草稿副本上逐項做，全部成功才給 change；任一項失敗就不給，data.items 列出每一項的結果。
 // 參數一律用停靠位代碼、模組 ID 與軌道接面（get_layout 的 openPorts），不收座標。
+import { showcaseProblem } from './changeover.js';
 import { ORDERS } from './config.js';
 import {
   catalog, dockPose, factoryConfig, fixedRailIds, groupOf, inspectModule, layoutSnapshot, nextModule,
@@ -263,26 +265,31 @@ function measure(base, trial) {
 }
 const sameLayout = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+const infeasible = (out, problems) => ({ ...out, ok: false, changes: null, equipment: [], purchase: [], purchaseTotal: 0, problems,
+  completedMinutes: null, lateMinutes: null, trial: null, current: false });
+
 function compareOptions(draft, { options } = {}) {
   list(options, 'options', 10);
   const base = draft.base ?? draft.layout;
+  const restricted = layout => draft.showcase ? showcaseProblem(layout, draft.orderId) : null;
   const rows = options.map((option, index) => {
     const out = { index, label: typeof option?.label === 'string' && option.label ? option.label : `方案 ${index + 1}`,
       plan_id: `${planId(draft)}#${index + 1}` };
     try {
-      const { trial, purchase } = trialOf(draft, option ?? {});
+      const { trial, purchase } = trialOf(draft, option ?? {}), problem = restricted(trial.layout);
+      if (problem) return infeasible(out, [problem]);
       return { ...out, ok: true, ...measure(base, trial), purchase, purchaseTotal: purchase.reduce((a, p) => a + p.subtotal, 0),
         ...simulate(trial), trial: { layout: trial.layout, ...(purchase.length && { resources: trial.resources }) },
         current: !purchase.length && sameLayout(trial.layout, draft.layout) };
     } catch (error) {
       if (!(error instanceof ToolInputError)) throw error;
-      return { ...out, ok: false, changes: null, equipment: [], purchase: [], purchaseTotal: 0, problems: [error.message],
-        completedMinutes: null, lateMinutes: null, trial: null, current: false };
+      return infeasible(out, [error.message]);
     }
   });
   if (!rows.some(r => r.ok && !r.purchase.length && r.changes === 0)) {
-    const trial = { ...draft, layout: base };
-    rows.push({ index: rows.length, label: '不改動（沿用正式布局）', plan_id: `${planId(draft)}#0`, ok: true, implicit: true,
+    const trial = { ...draft, layout: base }, out = { index: rows.length, label: '不改動（沿用正式布局）', plan_id: `${planId(draft)}#0`, implicit: true };
+    const problem = restricted(base);
+    rows.push(problem ? infeasible(out, [problem]) : { ...out, ok: true,
       changes: 0, equipment: [], purchase: [], purchaseTotal: 0, ...simulate(trial), trial: { layout: base },
       current: sameLayout(base, draft.layout) });
   }

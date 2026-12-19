@@ -20,11 +20,13 @@ export function mountOptionTable({ getDraft, onPick, storage = sessionStorage })
     sync();
   }
 
+  // 回錯誤字串；選用成功或等待確認增購時回 null
   function choose(row) {
     const out = pickOption(getDraft(), comparison, row.index);
-    if (out.error) { status.textContent = out.error; return; }
-    if (out.purchase.length) { pending = { row, ...out }; return sync(); }
+    if (out.error) { status.textContent = out.error; return out.error; }
+    if (out.purchase.length) { pending = { row, ...out }; sync(); return null; }
     commit(row, out.change);
+    return null;
   }
   function commit(row, change) {
     picked = row.label; pending = null;
@@ -69,7 +71,7 @@ export function mountOptionTable({ getDraft, onPick, storage = sessionStorage })
     const rows = comparison.order.map(i => comparison.rows.find(r => r.index === i));
     body.replaceChildren(...rows.map(row => cells(row, fresh)));
     advice.textContent = comparison.recommendation.text;
-    status.textContent = picked ? `已選用「${picked}」，檢查草稿後按「儲存套用」。`
+    status.textContent = picked ? `已選用「${picked}」，檢查草稿後按 3D 畫面上的套用按鈕。`
       : fresh ? `比較的是草稿 r${draft.revision}。★ 是推薦。` : '草稿在比較之後改過了，這份比較已經失效，請重新比較。';
     confirmBox.hidden = !pending;
     if (pending) {
@@ -80,5 +82,7 @@ export function mountOptionTable({ getDraft, onPick, storage = sessionStorage })
     }
   }
   sync();
-  return { show, sync };
+  // pick(index)：三單連續展示預選推薦方案，跟使用者按「選用」走同一條路
+  return { show, sync, get comparison() { return comparison; },
+    pick: index => { const row = comparison?.rows.find(r => r.index === index); return row ? choose(row) : '方案表沒有這一列'; } };
 }

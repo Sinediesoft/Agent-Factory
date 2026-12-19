@@ -136,7 +136,7 @@ function setup(t, over = {}) {
 // 送一則訊息，等到 session 拿到 run_id 並接上串流
 async function ask(world, text) {
   const { session, fake } = world;
-  assert.equal(session.send(text), true);
+  assert.equal(session.send(text), session.state.outbox.id);
   await until(() => session.state.run?.request && !session.state.outbox && fake.connected(session.state.run.id), `${text} 接上串流`);
   return session.state.run.id;
 }
@@ -242,7 +242,7 @@ test('stop, timeout, a lost cursor, a reused request id and a refused result eac
   await until(() => !session.active());
 
   // 同一個 client_request_id 換了內容：409，留在送出失敗，不開新執行
-  assert.equal(session.send('換一題'), true);
+  assert.ok(session.send('換一題'));
   await until(() => session.state.outbox?.failed);
   assert.match(session.state.outbox.failed, /內容不同/);
   assert.equal(fake.runs.size, 1);
@@ -311,7 +311,8 @@ test('production events keep their own state while Hermes queues, drops or stops
 
 test('the plan timeline keeps its start through reconnects and a second tool call', async t => {
   let now = 0;
-  const world = setup(t, { clock: () => now }), { session, fake } = world;
+  const settled = [];
+  const world = setup(t, { clock: () => now, onSettled: e => settled.push(e) }), { session, fake } = world;
   await session.start();
   const runId = await ask(world, '規劃 SO-001'); // 送出在 0
   const request = session.state.run.request;
@@ -331,9 +332,13 @@ test('the plan timeline keeps its start through reconnects and a second tool cal
   await until(() => cardOf(session, runId, second)?.status === 'sent');
   now = 5000; fake.finish(runId);
   await until(() => !session.active());
+  assert.deepEqual(settled, [{ request, phase: 'done', error: undefined }]); // 斷線兩次也只通知一次
+  assert.deepEqual(session.outcome(request), { request, phase: 'done', error: undefined });
+  now = 6200; session.markReady(request); // 改動動畫播完、方案可確認
+  now = 7000; session.markReady(request);
 
   assert.deepEqual(planTimes(session.state.timeline, request), {
-    start: 1500, queued: 1000, plan: 5000,
+    start: 1500, queued: 1000, done: 5000, plan: 6200,
     tools: [{ call: first, received: 2000, round: 0 }, { call: second, received: 3000, round: 1000 }],
   });
 });

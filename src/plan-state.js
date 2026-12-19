@@ -36,7 +36,7 @@ const readResources = data => data === undefined ? defaultResources() : parseRes
 export function restorePlan(raw, { legacyLayout = null, oldWire = null, newId = () => crypto.randomUUID(), now = new Date() } = {}) {
   if (raw) try {
     const data = JSON.parse(raw), { draft, applied } = data;
-    if (!Object.hasOwn(ORDERS, applied.orderId) || draft.orderId !== applied.orderId) throw Error();
+    if (!Object.hasOwn(ORDERS, applied.orderId) || !Object.hasOwn(ORDERS, draft.orderId)) throw Error();
     if (typeof draft.id !== 'string' || !Number.isInteger(draft.revision) || draft.revision < 0) throw Error();
     return {
       draft: { id: draft.id, revision: draft.revision, orderId: draft.orderId,
@@ -49,12 +49,17 @@ export function restorePlan(raw, { legacyLayout = null, oldWire = null, newId = 
   return { draft: freshDraft(applied, newId), applied };
 }
 
+// 換單（P2-8）：新的草稿 ID，布局從正式布局（規劃起點）出發，訂單換成 orderId。
+// resources 預設沿用正式布局的資源；三單連續展示開頭傳入固定的預設資源。正式布局要等套用才換訂單。
+export const switchOrder = (plan, orderId, { resources = plan.applied.resources, newId = () => crypto.randomUUID() } = {}) =>
+  ({ ...plan, draft: { id: newId(), revision: 0, orderId, layout: plan.applied.layout, resources } });
+
 // change：{ layout }、{ resources } 或兩者
 export const editDraft = (plan, change) =>
   ({ ...plan, draft: { ...plan.draft, ...change, revision: plan.draft.revision + 1 } });
 
 const resourceParts = { floor: '場地', stock: '庫存', prices: '單價' };
-// 草稿和正式布局不同的模組 ID：新增、移除、移動，以及優先機台換人的兩台；資源有改的部分接在後面
+// 草稿和正式布局不同的模組 ID：新增、移除、移動，以及優先機台換人的兩台；資源有改的部分與換了訂單接在後面
 export function draftChanges(plan) {
   const before = new Map(plan.applied.layout.modules.map(r => [r.id, JSON.stringify(r)]));
   const after = new Map(plan.draft.layout.modules.map(r => [r.id, JSON.stringify(r)]));
@@ -65,7 +70,8 @@ export function draftChanges(plan) {
   }
   const resources = Object.entries(resourceParts)
     .filter(([key]) => JSON.stringify(plan.applied.resources[key]) !== JSON.stringify(plan.draft.resources[key])).map(([, label]) => label);
-  return [...[...ids].sort(), ...resources];
+  const order = plan.draft.orderId !== plan.applied.orderId ? [`訂單 ${plan.applied.orderId} → ${plan.draft.orderId}`] : [];
+  return [...[...ids].sort(), ...resources, ...order];
 }
 
 // 套用：檢查布局、建時刻表、驗證模擬，全過才換正式布局。失敗時 plan 原封不動，problems 是原因。

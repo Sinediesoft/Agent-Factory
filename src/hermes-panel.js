@@ -7,13 +7,14 @@ const CARD_TEXT = {
   rejected: '伺服器拒收', expired: '已逾時，沒有執行', stopped: '已停止，沒有執行', stale: '舊的執行，沒有執行',
 };
 
-export function mountHermesPanel({ enabled, draft, commit, compared, storage = sessionStorage }) {
+// 回 session（三單連續展示用它送規劃要求與記方案可確認）；靜態版沒有連線，回 null
+export function mountHermesPanel({ enabled, draft, commit, compared, onSettled, storage = sessionStorage }) {
   const $ = id => document.getElementById(id);
   const root = $('hermes-panel'), log = $('hermes-log'), input = $('hermes-input'), form = $('hermes-form');
   const sendBtn = $('hermes-send'), stopBtn = $('hermes-stop'), demo = $('hermes-demo'), conn = $('hermes-conn');
   const queueLine = $('hermes-queue'), retryBtn = $('hermes-retry');
   let painted = false;
-  const session = createHermesSession({ draft, commit, compared, storage, onChange: () => render() });
+  const session = createHermesSession({ draft, commit, compared, onSettled, storage, onChange: () => render() });
 
   function render() {
     const { state } = session, link = enabled ? session.link : { status: 'disabled', text: '靜態版停用' };
@@ -71,7 +72,8 @@ export function mountHermesPanel({ enabled, draft, commit, compared, storage = s
 
   if (!enabled) {
     form.addEventListener('submit', event => event.preventDefault());
-    return render();
+    render();
+    return null;
   }
 
   form.addEventListener('submit', event => {
@@ -89,4 +91,5 @@ export function mountHermesPanel({ enabled, draft, commit, compared, storage = s
 
   render();
   session.start();
+  return session;
 }

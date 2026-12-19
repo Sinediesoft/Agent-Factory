@@ -26,9 +26,14 @@
     <section class="centerpanel" id="command" aria-labelledby="command-title">
       <header class="scene-header">
         <div class="command-title">
-          <a class="work-order-link" href="#mission"><span>工單</span> PHONE-MOLD-6 ↘</a>
+          <a class="work-order-link" href="#mission"><span>工單</span> <b id="work-order-id">PHONE-MOLD-6</b> ↘</a>
           <h1 id="command-title">產線控制台</h1>
           <div class="plant-meta"><span id="scene-machine-count">8 台設備</span><i></i><span id="arm-count">2 支手臂</span><i></i><span id="rail-count">共軌路網</span></div>
+          <div class="order-controls">
+            <label for="order-select">規劃訂單</label><select id="order-select"></select>
+            <button type="button" id="showcase-start">▶ 三單連續展示</button>
+            <select id="showcase-planner" aria-label="由誰規劃" hidden><option value="hermes">由 Hermes 規劃</option><option value="script">工具腳本代替 Hermes（開發）</option></select>
+          </div>
         </div>
         <img class="arm-elevation" src="./arm-elevation.webp" width="1000" height="380" alt="共軌機械手臂側視圖">
         <div class="scoreboard" aria-label="工單回放儀表">
@@ -71,6 +76,13 @@
                 <label for="monitor-size">監視畫面</label><input id="monitor-size" type="range" min="65" max="100" step="5" value="85">
                 <output id="monitor-size-value" for="monitor-size">85%</output>
               </div>
+            </div>
+            <div class="showcase-bar" id="showcase-bar" role="region" aria-label="三單連續展示" hidden>
+              <ol class="showcase-steps" id="showcase-steps"></ol>
+              <p class="showcase-text" role="status"><b id="showcase-phase">規劃中</b><span id="showcase-detail"></span></p>
+              <div class="showcase-timer"><span id="showcase-timer-label">換線計時</span><strong id="showcase-timer">00:00</strong><small id="showcase-timer-note"></small></div>
+              <button type="button" id="showcase-retry" hidden>重新規劃</button>
+              <button type="button" id="showcase-stop">結束展示</button>
             </div>
             <div class="scene-well">
               <div class="scene-wrap" id="scene-wrap">
@@ -169,10 +181,16 @@
     <section id="mission" class="data-section leftpanel" aria-labelledby="mission-title">
       <header class="section-heading"><h2 id="mission-title">工單配方</h2><span aria-hidden="true"></span></header>
       <div class="mission-grid">
+        <section class="panel changeover-panel" id="changeover-panel" aria-labelledby="changeover-title" hidden>
+          <div class="dashboard-heading"><h3 id="changeover-title">換線紀錄</h3><span class="dashboard-count" id="changeover-summary"></span></div>
+          <div class="changeover-list" id="changeover-list"></div>
+          <p class="helper">計時用瀏覽器單調時鐘：前批回放完成到方案可確認是自動規劃；等你按確認的時間另列、不計入換線總耗時。P3 之前用回放完成代替生產完成，套用成功就算可生產。</p>
+        </section>
         <section class="panel order-card">
-          <div class="card-title"><h3>手機外殼模具工件</h3><b>v1.74 + 品檢</b></div>
-          <strong>PHONE-MOLD-6</strong><p class="intro">手臂沿共用軌道搬運六件工件，以 0.1 秒為單位排程。</p>
-          <div class="order-row"><span>工單數量</span><b>6 件</b></div>
+          <div class="card-title"><h3 id="order-title">手機外殼模具工件</h3><b id="order-version">v1.74-cmm-synthetic</b></div>
+          <strong id="order-code">PHONE-MOLD-6</strong><p class="intro">手臂沿共用軌道搬運工件，以 0.1 秒為單位排程。正式布局目前跑 <b id="order-id">SO-001</b>。</p>
+          <div class="order-row"><span>工單數量</span><b id="order-quantity">6 件</b></div>
+          <div class="order-row"><span>交期</span><b id="order-due">240 分鐘</b></div>
           <div class="order-row"><span>加工與品檢工作量</span><b id="net-process-time">—</b></div>
           <div class="order-row"><span>預計完工</span><b id="completion-time">—</b></div>
         </section>

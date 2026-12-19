@@ -1,0 +1,203 @@
+// P2-8：三單連續展示與換線紀錄。用工具腳本代替 Hermes，在 Node 裡跑完三單（真的 Hermes 在 P2-live）。
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { runTool } from '../src/agent-tools.js';
+import { SHOWCASE_SCRIPTS, changeoverTimes, createShowcase, planningMessage } from '../src/changeover.js';
+import { defaultResources } from '../src/factory-layout.js';
+import { mark } from '../src/hermes-timing.js';
+import { pickOption, planId } from '../src/plan-options.js';
+import { applyDraft, discardDraft, draftChanges, editDraft, restorePlan, runLayout, switchOrder } from '../src/plan-state.js';
+import { MemoryStorage } from './memory-storage.js';
+
+// app.js 的替身：草稿、方案表、回放與規劃者都用 plan-state 與 agent-tools 的真東西，只是沒有畫面
+function world({ storage = new MemoryStorage(), plan: start } = {}) {
+  let n = 0, now = 0;
+  const w = { plan: start ?? restorePlan(null, { newId: () => `draft-${++n}`, now: new Date(0) }),
+    comparison: null, playbackDone: false, asked: [], ready: [], storage };
+  const newId = () => `draft-${++n}`;
+  w.host = {
+    beginOrder(orderId, { reset }) {
+      w.plan = switchOrder(w.plan, orderId, { resources: reset ? defaultResources() : w.plan.applied.resources, newId });
+      w.playbackDone = false;
+    },
+    ask(orderId) { const request = `req-${w.asked.length + 1}`; w.asked.push({ orderId, request }); return { request }; },
+    pick(index) {
+      const out = pickOption(w.plan.draft, w.comparison, index);
+      if (out.error) return out.error;
+      w.plan = editDraft(w.plan, out.change);
+      return null;
+    },
+    status() {
+      const dirty = draftChanges(w.plan).length > 0;
+      return { dirty, busy: false, appliedOrder: w.plan.applied.orderId, playbackDone: w.playbackDone,
+        problems: dirty ? runLayout(w.plan.draft.layout, w.plan.draft.orderId, w.plan.draft.resources).problems : [],
+        comparison: w.comparison && { ...w.comparison, fresh: w.comparison.planId === planId(w.plan.draft) } };
+    },
+    play() { w.playbackDone = false; },
+    ready(request) { w.ready.push(request); },
+  };
+  w.setClock = t => { now = t; };
+  w.showcase = createShowcase({ storage, host: w.host, clock: () => now, newId: () => 'show-1' });
+  // 規劃者：照工具腳本呼叫工具，寫入走 editDraft，比較交給方案表，最後回報答完
+  w.plan_ = (outcome = { phase: 'done' }) => {
+    const { orderId, request } = w.asked.at(-1);
+    for (const [name, args] of SHOWCASE_SCRIPTS[orderId]) {
+      const out = runTool(name, { ...w.plan.draft, base: w.plan.applied.layout, showcase: true }, args);
+      assert.ok(out.ok, `${name}：${out.text.split('\n')[0]}`);
+      if (out.change) w.plan = editDraft(w.plan, out.change);
+      if (out.comparison) w.comparison = out.comparison;
+    }
+    w.showcase.settled(request, outcome);
+  };
+  w.apply = () => {
+    const before = w.plan.applied, out = applyDraft(w.plan);
+    assert.equal(out.problems, undefined, String(out.problems));
+    w.plan = out.plan;
+    w.showcase.applied(before, w.plan.applied, out.result.run.stats);
+    return out.result;
+  };
+  return w;
+}
+
+test('the tool scripts plan, apply and replay the three orders with one confirmation each', () => {
+  const w = world(), { showcase } = w;
+  w.setClock(1000); showcase.start();
+  assert.deepEqual(w.asked, [{ orderId: 'SO-001', request: 'req-1' }]);
+  assert.match(planningMessage(0), /SO-001 手機外殼模具工件 6 件，交期 240 分鐘.*先 clear_layout/);
+  assert.equal(w.plan.draft.orderId, 'SO-001');
+
+  w.setClock(4000); w.plan_();
+  assert.equal(showcase.state.phase, 'confirm'); // 推薦就是建好的草稿：不用預選
+  assert.deepEqual(w.ready, ['req-1']);
+  w.setClock(5000);
+  const first = w.apply();
+  assert.deepEqual([first.run.stats.piecesDone, first.run.stats.processCompletions, first.run.stats.completedAtMinutes.toFixed(1)], [6, 42, '242.6']);
+  assert.equal(showcase.state.phase, 'producing');
+
+  // 回放完成才帶下一單
+  showcase.tick();
+  assert.equal(w.asked.length, 1);
+  w.setClock(9000); w.playbackDone = true; showcase.tick();
+  assert.deepEqual(w.asked.at(-1), { orderId: 'SO-002', request: 'req-2' });
+  assert.deepEqual([w.plan.draft.orderId, w.plan.applied.orderId], ['SO-002', 'SO-001']);
+  assert.match(planningMessage(1), /前一批 SO-001 已經完成，請換線/);
+
+  // SO-002：展示限定剔掉只退回兩台與不改動的方案，預選退回四台專用機
+  w.setClock(12000); w.plan_();
+  const rows = Object.fromEntries(w.comparison.rows.map(r => [r.label, r]));
+  assert.equal(rows['退回線割、特徵加工、放電、精加工'].recommended, true);
+  assert.match(rows['只退回線割與放電'].problems[0], /展示限定：SO-002 用不到CNC 特徵加工、CNC 精加工/);
+  assert.match(rows['不改動（沿用正式布局）'].problems[0], /展示限定/);
+  assert.equal(showcase.state.phase, 'planning'); // 選用的方案播完動畫才算可確認
+  w.setClock(12500); showcase.tick();
+  assert.equal(showcase.state.phase, 'confirm');
+  w.setClock(14000);
+  const second = w.apply();
+  assert.deepEqual([second.run.stats.piecesDone, second.run.stats.processCompletions], [6, 18]);
+
+  w.setClock(20000); w.playbackDone = true; showcase.tick();
+  w.setClock(21000); w.plan_(); showcase.tick();
+  assert.equal(showcase.state.phase, 'confirm');
+  w.setClock(21500);
+  const third = w.apply();
+  assert.deepEqual([third.run.stats.piecesDone, third.run.stats.processCompletions], [4, 24]);
+  w.setClock(25000); w.playbackDone = true; showcase.tick();
+  assert.equal(showcase.state.phase, 'finished');
+  assert.deepEqual(w.asked.map(a => a.orderId), ['SO-001', 'SO-002', 'SO-003']); // 每單一個新的請求
+
+  // 換線紀錄：首段退回 4 類專用機，次段調回 3 類，共用站沿用 3/3，庫存總數不變
+  const [, toSimple, toCore] = showcase.state.records;
+  assert.deepEqual(toSimple.returned.map(r => r.type).sort(), ['edm', 'feature', 'finish', 'wire']);
+  assert.deepEqual(toSimple.deployed, []);
+  assert.deepEqual(toSimple.retention, { kept: 3, of: 7 });
+  assert.deepEqual(toSimple.shared, ['rough', 'grind', 'cmm']);
+  assert.deepEqual(toSimple.ids.removed.sort(), ['CNC-FEAT-01', 'CNC-FIN-01', 'EDM-01', 'WIRE-01']);
+  assert.deepEqual(toCore.deployed.map(r => r.type).sort(), ['edm', 'finish', 'wire']);
+  assert.deepEqual(toCore.returned, []);
+  assert.deepEqual(toCore.retention, { kept: 3, of: 3 });
+  assert.deepEqual(toCore.shared, ['rough', 'grind', 'cmm']);
+  assert.deepEqual([toSimple.stockDelta, toCore.stockDelta], [[], []]);
+  assert.ok(toSimple.motionSeconds > 0 && toSimple.motionSeconds <= 15);
+  assert.deepEqual(showcase.state.records.map(r => [r.to, r.batch.pieces, r.batch.operations]),
+    [['SO-001', 6, 42], ['SO-002', 6, 18], ['SO-003', 4, 24]]);
+
+  // 計時：前批完成到方案可確認，等使用者確認的時間另列、不計入總耗時
+  assert.deepEqual(showcase.times(1), { planning: 3500, waiting: 1500, applying: 0, total: 3500, gross: 5000, done: true });
+  assert.deepEqual(showcase.times(2), { planning: 1000, waiting: 500, applying: 0, total: 1000, gross: 1500, done: true });
+  assert.equal(showcase.times(0).planning, 3000); // 初次建線從按下開始算
+});
+
+test('the changeover timer keeps its start through a reload, a repeated settle and later tool calls', () => {
+  const storage = new MemoryStorage(), w = world({ storage });
+  w.setClock(1000); w.showcase.start();
+  w.setClock(2000); w.plan_(); w.setClock(2500); w.apply();
+  w.setClock(10000); w.playbackDone = true; w.showcase.tick(); // 前批完成在 10000
+
+  // 重新整理：同一個 storage 開新的控制器，計時接著算
+  const reloaded = createShowcase({ storage, host: w.host, clock: () => 13000 });
+  assert.equal(reloaded.state.phase, 'planning');
+  assert.equal(reloaded.times(1, 13000).planning, 3000);
+  // 下一個工具呼叫的時間點不會把起點往後推
+  mark(reloaded.state.timeline, 'tool_received', reloaded.key(1), 12500, 'call-2');
+  reloaded.tick();
+  assert.equal(reloaded.times(1, 14000).planning, 4000);
+  assert.deepEqual(changeoverTimes(reloaded.state.timeline, reloaded.key(1)),
+    { planning: null, waiting: null, applying: null, total: null, gross: null, done: false });
+
+  // 重整前 Hermes 已經答完：resume 補看結果，同一個結果報兩次只算一次
+  w.showcase = reloaded;
+  const { orderId, request } = w.asked.at(-1);
+  for (const [name, args] of SHOWCASE_SCRIPTS[orderId]) {
+    const out = runTool(name, { ...w.plan.draft, base: w.plan.applied.layout, showcase: true }, args);
+    if (out.comparison) w.comparison = out.comparison;
+  }
+  reloaded.resume({ request, phase: 'done' });
+  reloaded.settled(request, { phase: 'done' });
+  reloaded.tick();
+  assert.equal(reloaded.state.phase, 'confirm');
+  assert.deepEqual(w.ready, ['req-1', 'req-2']);
+});
+
+test('a failed plan or a discarded draft pauses the showcase with the reason; retry starts the order again from the applied layout', () => {
+  const w = world(), { showcase } = w;
+  w.setClock(0); showcase.start();
+  w.setClock(2000); w.showcase.settled('req-1', { phase: 'error', error: 'model timeout' });
+  assert.deepEqual([showcase.state.phase, showcase.state.reason], ['paused', 'Hermes 沒有完成規劃（出錯：model timeout）']);
+  showcase.tick();
+  assert.equal(w.asked.length, 1); // 暫停時不自動跳單或重送
+
+  w.setClock(5000); showcase.retry();
+  assert.deepEqual(w.asked.at(-1), { orderId: 'SO-001', request: 'req-2' });
+  w.showcase.settled('req-1', { phase: 'done' }); // 舊請求遲到的結果不算
+  assert.equal(showcase.state.phase, 'planning');
+  w.setClock(7000); w.plan_();
+  assert.equal(showcase.state.phase, 'confirm');
+  assert.equal(showcase.times(0).planning, 7000); // 暫停與重新規劃都算在這次換線裡，起點不變
+  w.plan = discardDraft(w.plan, () => 'draft-x');
+  showcase.discarded();
+  assert.match(showcase.state.reason, /方案已捨棄/);
+
+  // Hermes 答完卻沒改草稿：說沒給方案
+  showcase.retry();
+  w.showcase.settled('req-3', { phase: 'done' });
+  assert.deepEqual([showcase.state.phase, showcase.state.reason], ['paused', 'Hermes 沒有給方案：草稿和正式布局相同']);
+  // 驗證失敗：草稿接不起來時說原因，不給確認
+  showcase.retry();
+  const noGrinder = w.plan.draft.layout.modules.filter(r => r.id !== 'GRIND-01');
+  w.plan = editDraft(w.plan, { layout: { ...w.plan.draft.layout, modules: noGrinder } });
+  w.showcase.settled('req-4', { phase: 'done' });
+  assert.match(showcase.state.reason, /^驗證失敗：.*平面研磨/);
+});
+
+test('switching the order makes a new draft from the applied layout; applying moves the applied order, discarding keeps it', () => {
+  const start = restorePlan(null, { newId: () => 'draft-1', now: new Date(0) });
+  const next = switchOrder(start, 'SO-002', { newId: () => 'draft-2' });
+  assert.deepEqual([next.draft.id, next.draft.revision, next.draft.orderId, next.applied.orderId], ['draft-2', 0, 'SO-002', 'SO-001']);
+  assert.deepEqual(draftChanges(next), ['訂單 SO-001 → SO-002']);
+  assert.deepEqual(restorePlan(JSON.stringify(next)), next); // 重新整理還在
+  assert.equal(discardDraft(next, () => 'draft-3').draft.orderId, 'SO-001');
+  const { plan } = applyDraft(next, { now: new Date(0) });
+  assert.deepEqual([plan.applied.orderId, plan.applied.recipeVersion], ['SO-002', '1.0-synthetic']);
+  assert.deepEqual(draftChanges(plan), []);
+  assert.deepEqual(restorePlan(JSON.stringify(plan)).applied.orderId, 'SO-002');
+});

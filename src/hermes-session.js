@@ -80,9 +80,10 @@ const errorOf = async res => { try { return (await res.json()).error ?? `HTTP ${
 
 // draft()：目前的草稿（plan-state.js 的 Draft），工具讀它。commit(change)：寫入工具成功時把改動寫回草稿（editDraft）。
 // compared(comparison)：compare_options 的試算交給方案表。
+// onSettled({ request, phase, error })：一次請求結束（done、stopped、error、lost，或送不出去的 failed），三單連續展示靠它接下一步。
 // clock：單調時鐘，記時間點用；重新整理後 performance.now() 歸零，所以加上 timeOrigin。
 export function createHermesSession({
-  draft, commit, compared = () => {}, storage, onChange = () => {},
+  draft, commit, compared = () => {}, storage, onChange = () => {}, onSettled = () => {},
   fetch: fetchFn = (...args) => fetch(...args),
   wait = ms => new Promise(resolve => setTimeout(resolve, ms)),
   now = Date.now,
@@ -97,6 +98,7 @@ export function createHermesSession({
     try { storage.setItem(STATE_KEY, JSON.stringify(state)); } catch { /* 存不下就只留在記憶體 */ }
   };
   const changed = () => onChange();
+  const settle = (request, phase, error) => onSettled({ request, phase, error });
   const setLink = (status, text) => { link = { status, text }; changed(); };
   const active = () => Boolean(state.run && ACTIVE.has(state.run.phase));
   const at = (point, request, call) => mark(state.timeline, point, request, clock(), call);
@@ -155,11 +157,12 @@ export function createHermesSession({
     const request = state.run.request;
     if (frame.event === 'queued') at('queued', request);
     if (frame.event === 'started') at('started', request);
-    if (frame.event === 'run_done' && data.status === 'done') at('plan_ready', request);
+    if (frame.event === 'run_done' && data.status === 'done') at('run_done', request);
     if (frame.event === 'tool_call') runTool(data);
     state.run.cursor = seq;
     if (!active()) runner.forget(runId);
     save(); changed();
+    if (!active()) settle(request, state.run.phase, state.run.error);
     return !active();
   }
 
@@ -180,7 +183,7 @@ export function createHermesSession({
       if (res.status === 404 || res.status === 409) { // 續傳不了：停在這裡，不自動重送新任務
         Object.assign(state.run, { phase: 'lost', error: await errorOf(res) });
         Object.assign(state.turns.findLast(t => t.runId === runId) ?? {}, { end: 'lost', error: state.run.error });
-        runner.forget(runId); save(); changed(); return;
+        runner.forget(runId); save(); changed(); settle(state.run.request, 'lost', state.run.error); return;
       }
       if (!res.ok) { setLink('reconnecting', `Hermes 暫時連不上（${await errorOf(res)}），重新連線中…`); continue; }
       attempt = 0;
@@ -193,18 +196,20 @@ export function createHermesSession({
     }
   }
 
+  function failed(box) { save(); changed(); settle(box.id, 'failed', box.failed); }
+
   // 用 outbox 的 client_request_id 送出；網路或 Hermes 暫時不通時重試，伺服器回原本的 run_id
   async function post() {
     const box = state.outbox;
     delete box.failed;
     changed();
     for (let attempt = 0; state.outbox === box; attempt++) {
-      if (attempt >= RETRY_MS.length) { box.failed = '送不出去，Hermes 一直沒有回應。'; save(); return changed(); }
+      if (attempt >= RETRY_MS.length) { box.failed = '送不出去，Hermes 一直沒有回應。'; return failed(box); }
       if (attempt) await wait(RETRY_MS[attempt - 1]);
       try {
         if (!state.conversationId) {
           const res = await api('POST', '/conversations', {});
-          if (res.status !== 201) { if (res.status >= 500) continue; box.failed = await errorOf(res); save(); return changed(); }
+          if (res.status !== 201) { if (res.status >= 500) continue; box.failed = await errorOf(res); return failed(box); }
           state.conversationId = (await res.json()).id; save();
         }
         const res = await api('POST', `/conversations/${seg(state.conversationId)}/messages`,
@@ -218,7 +223,7 @@ export function createHermesSession({
         }
         if (res.status === 404) { state.conversationId = null; continue; } // 對話不見了：開新的，同一個 ID 再送
         if (res.status >= 500) { setLink('reconnecting', `Hermes 暫時連不上（${await errorOf(res)}）`); continue; }
-        box.failed = await errorOf(res); save(); return changed(); // 400、409、413、422：重送也不會過
+        box.failed = await errorOf(res); return failed(box); // 400、409、413、422：重送也不會過
       } catch {
         setLink('reconnecting', '送出時斷線，重試中…');
       }
@@ -248,15 +253,23 @@ export function createHermesSession({
       if (state.outbox && !state.outbox.failed) return post();
       if (active()) return follow(state.run.id); // 接上後會補送
     },
-    // 回傳是否送出；有執行在跑或訊息還沒送出時不收新的
+    // 回傳這次請求的 client_request_id；有執行在跑或訊息還沒送出時不收新的，回 null
     send(text) {
-      if (!text || active() || (state.outbox && !state.outbox.failed)) return false;
+      if (!text || active() || (state.outbox && !state.outbox.failed)) return null;
       if (state.outbox?.failed) state.turns.push({ user: state.outbox.text, failed: state.outbox.failed });
       state.outbox = { id: newId(), text, context: draftContext(draft()) };
       at('sent', state.outbox.id);
       save(); post();
-      return true;
+      return state.outbox.id;
     },
+    // 一次請求的結果：還在進行或不認得時回 null（重新整理後，三單連續展示用它補看重整前已經結束的請求）
+    outcome(request) {
+      if (state.outbox?.id === request) return state.outbox.failed ? { request, phase: 'failed', error: state.outbox.failed } : null;
+      if (state.run?.request !== request || active()) return null;
+      return { request, phase: state.run.phase, error: state.run.error };
+    },
+    // 方案可確認：畫面上的改動播完、草稿通過檢查，「確認套用」可以按了。同一個請求只記第一次
+    markReady(request) { at('plan_ready', request); save(); },
     async stop() {
       if (!active()) return;
       state.run.phase = 'stopping'; save(); changed();

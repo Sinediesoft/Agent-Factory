@@ -575,3 +575,32 @@ textarea { width: 100%; min-height: 58px; resize: vertical; padding: 8px; color:
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
 }
+
+/* 三單連續展示（P2-8） */
+.order-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.order-controls select { max-width: 260px; font-size: 12px; }
+.order-controls button { font-size: 12px; }
+.showcase-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; padding: 8px 12px; color: #e5e7e9; background: #2c3034; border-bottom: 2px solid var(--gold); font-size: 12px; }
+.showcase-bar[hidden] { display: none; }
+.showcase-bar[data-phase="paused"] { border-bottom-color: var(--red); }
+.showcase-bar[data-phase="finished"] { border-bottom-color: var(--green); }
+.showcase-steps { display: flex; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.showcase-steps li { padding: 2px 8px; border: 1px solid #5c6064; border-radius: 3px; color: #aeb2b6; white-space: nowrap; }
+.showcase-steps li[data-state="current"] { color: #24282c; background: var(--gold); border-color: var(--gold); font-weight: 750; }
+.showcase-steps li[data-state="done"] { color: var(--green); border-color: #3f7a57; }
+.showcase-text { display: grid; gap: 1px; min-width: 200px; flex: 1; margin: 0; }
+.showcase-text b { color: var(--gold); }
+.showcase-bar[data-phase="paused"] .showcase-text b { color: var(--red); }
+.showcase-bar[data-phase="finished"] .showcase-text b { color: var(--green); }
+.showcase-text span { color: #c9cdd1; }
+.showcase-timer { display: grid; justify-items: end; line-height: 1.2; }
+.showcase-timer span, .showcase-timer small { color: #aeb2b6; font-size: 11px; }
+.showcase-timer strong { font: 700 20px var(--mono); }
+.changeover-panel { grid-column: 1 / -1; }
+.changeover-panel[hidden] { display: none; }
+.changeover-list { display: grid; grid-template-columns: repeat(auto-fill,minmax(300px,1fr)); gap: 10px; margin-top: 10px; }
+.changeover-card { padding: 8px 10px; border: 1px solid #c1c5c9; border-radius: 3px; background: #fff8; }
+.changeover-card h4 { margin: 0 0 6px; color: var(--ink); font-size: 13px; }
+.changeover-card dl { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 3px 10px; margin: 0; font-size: 12px; }
+.changeover-card dt { color: var(--muted); white-space: nowrap; }
+.changeover-card dd { margin: 0; color: var(--ink); font-family: var(--mono); overflow-wrap: anywhere; }

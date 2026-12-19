@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { ticksToSeconds } from './config.js';
+import { ORDERS, ticksToSeconds } from './config.js';
 import { stateAt, PlaybackClock } from './playback.js';
 import { machineLampState, machineStatusText, updateMachineLamp } from './machine-status.js';
 import { productionStatus } from './production-status.js';
@@ -13,10 +13,14 @@ import { frontStation, poseFrontRobot, poseMachineDoor, gripOffset, frontFixture
 import {armPose,toolSeat,storeSlot,robotTrial} from './robot-motion.js';
 
 import { wireLayoutKey, moduleBase, sockets, dockPlacement } from './wire-layout.js';
-import { catalog, commitModule, factoryLayoutKey, groupOf, unitLabel } from './factory-layout.js';
+import { catalog, commitModule, defaultResources, factoryLayoutKey, groupOf, unitLabel } from './factory-layout.js';
 import { KINDS, layoutDiff } from './layout-diff.js';
 import { createLayoutPreview, kindColors, kindLabels } from './layout-preview.js';
-import { applyDraft, discardDraft, draftChanges, editDraft, planKey, restorePlan, runLayout } from './plan-state.js';
+import { applyDraft, discardDraft, draftChanges, editDraft, planKey, restorePlan, runLayout, switchOrder } from './plan-state.js';
+import { SHOWCASE_SCRIPTS, createShowcase, planningMessage } from './changeover.js';
+import { planTimes } from './hermes-timing.js';
+import { planId } from './plan-options.js';
+import { mountShowcasePanel } from './showcase-panel.js';
 import { createModuleEditor } from './module-editor.js';
 import { fixtureModel, handoffTopY } from './fixture-model.js';
 import { mapGuides, railModel } from './rail-model.js';
@@ -67,6 +71,10 @@ let plan=restorePlan(readLayout(planKey),{legacyLayout:readLayout(factoryLayoutK
 const savePlan=()=>{try{localStorage.setItem(planKey,JSON.stringify(plan));}catch{}};
 savePlan();
 let live=runLayout(plan.applied.layout,plan.applied.orderId,plan.applied.resources);
+// 訂單選單選的是草稿要規劃的訂單；正式布局要等套用才換訂單（P2-8）
+const orderSelect=$('order-select');
+orderSelect.replaceChildren(...Object.values(ORDERS).map(o=>new Option(`${o.id} ${o.recipe.title} · ${o.quantity} 件 · 交期 ${o.dueMinutes} 分`,o.id)));
+orderSelect.value=plan.draft.orderId;
 let layout,config,sim,preview,changes,applyProblems=[];
 function showDraft(){
   layout=plan.draft.layout;changes=draftChanges(plan);
@@ -77,7 +85,7 @@ showDraft();
 let {processSpans,turntableSpans,armTrials}=indexRun(sim);
 let playback=new PlaybackClock(sim.durationTicks);
 let orderColors=productionStatus(sim,stateAt(sim,0)).colors;
-let moduleEditor=null, optionTable=null, modelsReady=false, cncShellReady=false;
+let moduleEditor=null, optionTable=null, modelsReady=false, cncShellReady=false, showcase=null, showcasePanel=null, hermes=null;
 const processSpanAt=(id,tick)=>processSpans[id]?.find(span=>span.start<=tick&&tick<span.end);
 const processCycleAt=(id,tick)=>machiningCycle(processSpans[id]||[],tick);
 let demoStopTick=null;
@@ -97,7 +105,11 @@ function updateRunSummary() {
     dot.className=id.toLowerCase();dot.style.backgroundColor=armColor(id);
     badge.append(dot,id);return badge;
   }));
-  const {recipe}=live.config,{stats}=live.run;
+  const {recipe,order}=live.config,{stats}=live.run;
+  // 工單跟著正式布局：換單套用後，看板、甘特圖與這裡一起換成新訂單
+  $('work-order-id').textContent=recipe.id;$('order-title').textContent=recipe.title;$('order-version').textContent='v'+recipe.version;
+  $('order-code').textContent=recipe.id;$('order-id').textContent=order.id;
+  $('order-quantity').textContent=recipe.quantity+' 件';$('order-due').textContent=order.dueMinutes==null?'未訂':order.dueMinutes+' 分鐘';
   $('piece-goal').textContent=recipe.quantity;
   $('step-goal').textContent=recipe.quantity*recipe.route.length;
   $('completion-time').textContent=stats ? stats.completedAtMinutes.toFixed(2)+' 分鐘' : '等待接軌';
@@ -663,8 +675,13 @@ Promise.all([...Object.values(modelFiles),'robot','track'].map(name=>loadModel(m
   }).catch(error=>{moduleEditor.unavailable();console.error('Blender model load failed',error);
     document.querySelector('.scene-overlay span:first-child').textContent='3D 模型載入失敗，顯示簡化備援模型';});
 const workpieceMeshes={};
-const wireStage = config.recipe.route.findIndex(step=>step.id==='WIRE')+1;
-const edmStage = config.recipe.route.findIndex(step=>step.id==='EDM')+1;
+// 工件做完線割、放電之後要一直帶著切痕；配方沒有這道工序（SO-002）時永遠不畫。換單重畫時重算
+let wireStage, edmStage;
+function syncStages(){
+  const after=id=>{const i=config.recipe.route.findIndex(step=>step.id===id);return i<0?Infinity:i+1;};
+  wireStage=after('WIRE');edmStage=after('EDM');
+}
+syncStages();
 const sinkMarkGeometry = new THREE.PlaneGeometry(.23,.22);
 const kerfGeometry = new THREE.PlaneGeometry(1,.012);
 const kerfMaterial = new THREE.MeshBasicMaterial({color:0x343a3d});
@@ -1045,7 +1062,7 @@ function frame(now){
   }
   if(!monitorMode&&!moduleEditor?.editing) controls.update();
   updateLabels();
-  if(now-lastPanel>110){updatePanel(state);lastPanel=now;}
+  if(now-lastPanel>110){updatePanel(state);lastPanel=now;showcase?.tick();showcasePanel?.render();}
   renderer.render(scene,camera);
 }
 // 編輯器確定部署只改草稿；套用通過檢查與模擬才換正式布局；捨棄讓草稿回到正式布局。
@@ -1055,14 +1072,15 @@ function editModule(row,pose){
 }
 function applyPlan(){
   moduleEditor.cancel();layoutPreview.finish();
-  const out=applyDraft(plan);
+  const before=plan.applied,out=applyDraft(plan);
   if(out.problems){applyProblems=out.problems;updateDraftBar();return;}
   plan=out.plan;live=out.result;applyProblems=[];savePlan();redraw();setEditMode(false);
+  showcase?.applied(before,plan.applied,live.run.stats);
 }
 // 資源面板改的是草稿的場地、庫存與單價，跟拖模組一樣讓版號加一、試算重跑
 function editResources(resources){plan=editDraft(plan,{resources});applyProblems=[];savePlan();redraw();}
 const resourcePanel=mountResourcePanel({getDraft:()=>plan.draft,onChange:editResources});
-function discardPlan(){moduleEditor.cancel();layoutPreview.finish();plan=discardDraft(plan);applyProblems=[];savePlan();redraw();setEditMode(false);}
+function discardPlan(){moduleEditor.cancel();layoutPreview.finish();plan=discardDraft(plan);applyProblems=[];savePlan();redraw();setEditMode(false);showcase?.discarded();}
 // 「編輯」開關：按下才進入產線佈置，並切到全局檢視。儲存套用或捨棄後自動關掉。
 const editButton=$('edit-mode-btn');
 let editMode=false;
@@ -1082,7 +1100,8 @@ function redraw(focusId=trialPicker.value){
   syncFloor();syncModules();syncRails();markDiff();
   drawRailMap=createRailMap($('rail-map'),mapGuides(config.layoutRails));
   monitorAreaList=monitorAreas(config);fillMonitorTargets();
-  dashboardSignature='';fillTrialPicker(focusId);drawGantt();updateRunSummary();updateDraftBar();resourcePanel.sync();optionTable?.sync();
+  dashboardSignature='';syncStages();fillTrialPicker(focusId);drawGantt();updateRunSummary();updateDraftBar();resourcePanel.sync();optionTable?.sync();
+  orderSelect.value=plan.draft.orderId;
   updateScene(state);updatePanel(state);updateLabels();syncPlaybackControls();moduleEditor.sync();
 }
 // 場景裡的機台與手臂跟著草稿：草稿沒有的拿掉，新的裝上，搬過的移到新位置
@@ -1127,6 +1146,7 @@ function updateDraftBar(){
   $('draft-actions').hidden=!modelsReady||!dirty||Boolean(moduleEditor?.editing);
   // 動畫播完才算方案可確認
   $('draft-apply').disabled=problems.length>0||layoutPreview.busy;
+  $('draft-apply').textContent=showcase?.state?.phase==='confirm'?'確認套用':'儲存套用';
   $('draft-apply').title=layoutPreview.busy?'改動動畫播完才能套用':'';
 }
 // 草稿和正式布局（規劃起點）的差異：3D 地面標色，草稿列列出各類數量與庫存變動，滑過看起訖位置
@@ -1212,10 +1232,89 @@ function editByHermes(change){
   if(change.layout&&modelsReady)layoutPreview.play(layoutDiff(before,plan.draft.layout),()=>redraw());else redraw();
 }
 // 工具讀的草稿帶著規劃起點（正式布局），compare_options 的改動數以它為基準（P2-7）
-const toolDraft=()=>({...plan.draft,base:plan.applied.layout});
+// 三單連續展示中多帶 showcase：compare_options 先剔掉留著當單用不到機型的方案（展示限定）
+const toolDraft=()=>({...plan.draft,base:plan.applied.layout,...(showcase?.running()&&{showcase:true})});
 // 方案表：選用的方案跟 Hermes 的寫入一樣播動畫、版號加一；有增購的方案在表上先確認庫存變更
 optionTable=mountOptionTable({getDraft:()=>plan.draft,onPick:editByHermes});
-mountHermesPanel({enabled:import.meta.env.DEV,draft:toolDraft,commit:editByHermes,compared:optionTable.show});
-// 開發用：不經 Hermes，用同一條寫回路徑跑工具腳本（P2-6 錄動畫、P2-8 代替 Hermes 跑三單）
-if(import.meta.env.DEV)window.agentFactory={tool(name,args={}){const out=runTool(name,toolDraft(),args);
-  if(out.change)editByHermes(out.change);if(out.comparison)optionTable.show(out.comparison);return out;}};
+hermes=mountHermesPanel({enabled:import.meta.env.DEV,draft:toolDraft,commit:editByHermes,compared:optionTable.show,
+  onSettled:outcome=>showcase?.settled(outcome.request,outcome)});
+// 開發用：不經 Hermes，用同一條寫回路徑跑工具（P2-6 錄動畫、P2-8 代替 Hermes 跑三單）
+function agentTool(name,args={}){const out=runTool(name,toolDraft(),args);
+  if(out.change)editByHermes(out.change);if(out.comparison)optionTable.show(out.comparison);return out;}
+if(import.meta.env.DEV)window.agentFactory={tool:agentTool};
+
+// 三單連續展示（P2-8）：流程與計時在 changeover.js，這裡接上草稿、方案表、回放與規劃者
+const plannerSelect=$('showcase-planner'),PLANNER_KEY='agentFactory.planner.v1';
+plannerSelect.hidden=!import.meta.env.DEV;
+try{plannerSelect.value=sessionStorage.getItem(PLANNER_KEY)||'hermes';}catch{}
+const plannerKind=()=>import.meta.env.DEV?plannerSelect.value:'hermes';
+const plannerName=()=>plannerKind()==='script'?'工具腳本':'Hermes ';
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+// 工具腳本代替 Hermes：依序呼叫工具（每個間隔一下，看得到逐步改動），跑完回報答完
+function runScript(orderId){
+  const request='script-'+crypto.randomUUID();
+  (async()=>{
+    for(const [name,args] of SHOWCASE_SCRIPTS[orderId]){
+      await sleep(700);
+      if(showcase.state?.request!==request)return;
+      const out=agentTool(name,args);
+      if(!out.ok)return showcase.settled(request,{phase:'error',error:out.text.split('\n')[0]});
+    }
+    showcase.settled(request,{phase:'done'});
+  })();
+  return {request};
+}
+function askHermes(index){
+  if(!hermes)return {error:'靜態版沒有 Hermes 連線，三單連續展示要在本機用 npm run dev 開啟'};
+  const request=hermes.send(planningMessage(index));
+  return request?{request}:{error:'Hermes 還在處理上一個請求，等它結束（或按 Hermes 面板的停止）再按「重新規劃」'};
+}
+const showcaseHost={
+  beginOrder(orderId,{reset}){
+    moduleEditor.cancel();layoutPreview.finish();
+    plan=switchOrder(plan,orderId,reset?{resources:defaultResources()}:{});applyProblems=[];savePlan();redraw();setEditMode(false);
+  },
+  ask:(orderId,index)=>plannerKind()==='script'?runScript(orderId):askHermes(index),
+  pick:index=>optionTable.pick(index),
+  status(){
+    const comparison=optionTable.comparison;
+    return {dirty:changes.length>0,problems:applyProblems.length?applyProblems:changes.length?preview.problems:[],
+      busy:layoutPreview.busy||Boolean(moduleEditor?.editing),appliedOrder:plan.applied.orderId,
+      playbackDone:!changes.length&&Boolean(sim.stats)&&playback.tick>=sim.durationTicks,
+      comparison:comparison&&{...comparison,fresh:comparison.planId===planId(plan.draft)}};
+  },
+  play(){playback.seek(0);playback.play();},
+  ready(request){if(!request.startsWith('script-'))hermes?.markReady(request);},
+};
+showcase=createShowcase({storage:sessionStorage,host:showcaseHost,onChange:()=>{syncShowcaseControls();updateDraftBar();showcasePanel?.render();}});
+showcasePanel=mountShowcasePanel({showcase,planner:plannerName,
+  hermesTimes:request=>hermes&&!request.startsWith('script-')?planTimes(hermes.state.timeline,request):null});
+function syncShowcaseControls(){
+  const running=showcase.running();
+  orderSelect.disabled=running;plannerSelect.disabled=running;
+  $('showcase-start').disabled=running||(!import.meta.env.DEV);
+  $('showcase-start').title=import.meta.env.DEV?'':'靜態版沒有 Hermes 連線';
+}
+$('showcase-start').addEventListener('click',()=>{
+  if(changes.length&&!confirm('草稿還有未套用的改動，開始展示會捨棄它們。要開始嗎？'))return;
+  showcase.start();
+});
+$('showcase-retry').addEventListener('click',()=>showcase.retry());
+$('showcase-stop').addEventListener('click',()=>showcase.stop());
+plannerSelect.addEventListener('change',()=>{try{sessionStorage.setItem(PLANNER_KEY,plannerSelect.value);}catch{}});
+orderSelect.addEventListener('change',()=>{
+  const edited=draftChanges(plan).some(c=>!c.startsWith('訂單 '));
+  if(edited&&!confirm('草稿還有未套用的改動，換單會捨棄它們。要換嗎？')){orderSelect.value=plan.draft.orderId;return;}
+  moduleEditor.cancel();layoutPreview.finish();
+  plan=switchOrder(plan,orderSelect.value);applyProblems=[];savePlan();redraw();setEditMode(false);
+});
+syncShowcaseControls();
+// 重新整理後接回展示：Hermes 的請求在重整前就結束了就補看結果；工具腳本會被重整打斷，暫停讓使用者重來
+{
+  const st=showcase.state;
+  if(st?.phase==='planning'&&!st.settled){
+    if(st.request?.startsWith('script-'))showcase.pause('重新整理打斷了工具腳本，按「重新規劃」重來這一單');
+    else showcase.resume(hermes?.outcome(st.request)??null);
+  }
+  showcasePanel.render();
+}
