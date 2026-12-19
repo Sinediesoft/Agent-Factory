@@ -266,6 +266,9 @@ body[data-run="blocked"] .live-dot { border-radius: 0; }
 #draft-note { font-size: 11px; color: #c9cdd1; }
 #draft-note[data-tone="preview"] { color: var(--gold); }
 #draft-note[data-tone="blocked"] { color: var(--red); }
+.draft-diff { display: flex; flex-wrap: wrap; gap: 2px 9px; font-size: 11px; color: #c9cdd1; }
+.draft-diff[hidden] { display: none; }
+.draft-diff span::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 50%; background: var(--kind); }
 .draft-actions button { flex: none; }
 .edit-icon { font-size: 13px; line-height: 1; }
 .wire-decide small { margin-right: auto; }

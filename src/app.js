@@ -13,13 +13,16 @@ import { frontStation, poseFrontRobot, poseMachineDoor, gripOffset, frontFixture
 import {armPose,toolSeat,storeSlot,robotTrial} from './robot-motion.js';
 
 import { wireLayoutKey, moduleBase, sockets, dockPlacement } from './wire-layout.js';
-import { catalog, commitModule, factoryLayoutKey, groupOf } from './factory-layout.js';
+import { catalog, commitModule, factoryLayoutKey, groupOf, unitLabel } from './factory-layout.js';
+import { KINDS, layoutDiff } from './layout-diff.js';
+import { createLayoutPreview, kindColors, kindLabels } from './layout-preview.js';
 import { applyDraft, discardDraft, draftChanges, editDraft, planKey, restorePlan, runLayout } from './plan-state.js';
 import { createModuleEditor } from './module-editor.js';
 import { fixtureModel, handoffTopY } from './fixture-model.js';
 import { mapGuides, railModel } from './rail-model.js';
 import { armColor, createRailMap, lightTrack, makeFactoryFloor } from './factory-display.js';
 import { mountHermesPanel } from './hermes-panel.js';
+import { runTool } from './agent-tools.js';
 import { mountResourcePanel } from './resource-panel.js';
 
 const $ = id => document.getElementById(id);
@@ -1030,6 +1033,7 @@ function frame(now){
   }
   const state=stateAt(sim,playback.tick);
   updateScene(state);
+  layoutPreview.update(now);
   if (armTrial) {
     const station=config.stations[armTrial.station], a=state.arms[armTrial.armId];
     const atMachine=state.tick>=armTrial.machining && state.tick<armTrial.pickup;
@@ -1045,10 +1049,11 @@ function frame(now){
 }
 // 編輯器確定部署只改草稿；套用通過檢查與模擬才換正式布局；捨棄讓草稿回到正式布局。
 function editModule(row,pose){
+  layoutPreview.finish();
   plan=editDraft(plan,{layout:commitModule(layout,row,pose,plan.draft.resources.floor)});applyProblems=[];savePlan();redraw(row.id);
 }
 function applyPlan(){
-  moduleEditor.cancel();
+  moduleEditor.cancel();layoutPreview.finish();
   const out=applyDraft(plan);
   if(out.problems){applyProblems=out.problems;updateDraftBar();return;}
   plan=out.plan;live=out.result;applyProblems=[];savePlan();redraw();setEditMode(false);
@@ -1056,7 +1061,7 @@ function applyPlan(){
 // 資源面板改的是草稿的場地、庫存與單價，跟拖模組一樣讓版號加一、試算重跑
 function editResources(resources){plan=editDraft(plan,{resources});applyProblems=[];savePlan();redraw();}
 const resourcePanel=mountResourcePanel({getDraft:()=>plan.draft,onChange:editResources});
-function discardPlan(){moduleEditor.cancel();plan=discardDraft(plan);applyProblems=[];savePlan();redraw();setEditMode(false);}
+function discardPlan(){moduleEditor.cancel();layoutPreview.finish();plan=discardDraft(plan);applyProblems=[];savePlan();redraw();setEditMode(false);}
 // 「編輯」開關：按下才進入產線佈置，並切到全局檢視。儲存套用或捨棄後自動關掉。
 const editButton=$('edit-mode-btn');
 let editMode=false;
@@ -1073,7 +1078,7 @@ function redraw(focusId=trialPicker.value){
   const state=stateAt(sim,0);
   orderColors=productionStatus(sim,state).colors;
   demoStopTick=null;trialMachiningWindow=null;armTrial=null;shellTrialView=false;
-  syncFloor();syncModules();syncRails();
+  syncFloor();syncModules();syncRails();markDiff();
   drawRailMap=createRailMap($('rail-map'),mapGuides(config.layoutRails));
   monitorAreaList=monitorAreas(config);fillMonitorTargets();
   dashboardSignature='';fillTrialPicker(focusId);drawGantt();updateRunSummary();updateDraftBar();resourcePanel.sync();
@@ -1119,8 +1124,25 @@ function updateDraftBar(){
   $('draft-note').dataset.tone=problems.length?'blocked':dirty?'preview':'';
   // 部署完成（草稿有改動、沒有正在擺放的模組）才在 3D 畫面跳出儲存套用與捨棄
   $('draft-actions').hidden=!modelsReady||!dirty||Boolean(moduleEditor?.editing);
-  $('draft-apply').disabled=problems.length>0;
+  // 動畫播完才算方案可確認
+  $('draft-apply').disabled=problems.length>0||layoutPreview.busy;
+  $('draft-apply').title=layoutPreview.busy?'改動動畫播完才能套用':'';
 }
+// 草稿和正式布局（規劃起點）的差異：3D 地面標色，草稿列列出各類數量與庫存變動，滑過看起訖位置
+const spotText=s=>s.dock??`(${s.x}, ${s.z})`;
+function markDiff(){
+  const diff=changes.length?layoutDiff(plan.applied.layout,layout):null;
+  layoutPreview.mark(diff,plan.applied.layout,layout);
+  const line=$('draft-diff');line.hidden=!diff;if(!diff)return;
+  const stock=Object.entries(diff.stock).map(([t,n])=>`${catalog[t].label} ${n>0?'調出':'退回'} ${Math.abs(n)} ${unitLabel(t)}`);
+  line.replaceChildren(...KINDS.map(k=>{
+    const item=document.createElement('span');item.style.setProperty('--kind','#'+kindColors[k].toString(16).padStart(6,'0'));
+    item.textContent=`${kindLabels[k]} ${diff.counts[k]}`;return item;
+  }),`庫存：${stock.join('、')||'不變'}`);
+  line.title=diff.entries.filter(e=>e.kind!=='kept').map(e=>`${kindLabels[e.kind]} ${e.id}：`
+    +(e.kind==='added'?spotText(e.after):e.kind==='removed'?spotText(e.before)+' → 料區':spotText(e.before)+' → '+spotText(e.after))).join('\n');
+}
+
 $('draft-apply').addEventListener('click',applyPlan);
 $('draft-discard').addEventListener('click',discardPlan);
 function frameModuleEditor(pose,wide,type) {
@@ -1144,9 +1166,13 @@ function frameModuleEditor(pose,wide,type) {
   camera.position.copy(controls.target).addScaledVector(direction,distance*1.08*modelScale);
   camera.lookAt(controls.target);camera.updateMatrixWorld();
 }
+const objectOf=id=>machineMeshes[id]?.group??armMeshes[id]?.group??fixtureMeshes[id]??railMeshes.get(id);
+// 料區：場地南側中間，Hermes 新增的模組從這裡飛到停靠位，退回的飛回這裡
+const layoutPreview=createLayoutPreview({modelRoot,getObject:objectOf,
+  staging:()=>({x:2,z:plan.draft.resources.floor.depth/2-2}),onIdle:updateDraftBar});
 moduleEditor=createModuleEditor({
   canvas,camera,modelRoot,getLayout:()=>layout,getFloor:()=>plan.draft.resources.floor,getConfig:()=>config,frameEditor:frameModuleEditor,
-  getObject:id=>machineMeshes[id]?.group??armMeshes[id]?.group??fixtureMeshes[id]??railMeshes.get(id),
+  getObject:objectOf,
   getTemplate:row=>groupOf(row)==='rail'?railTemplate(row.shape):groupOf(row)==='robot'?templates.robot:
     groupOf(row)==='fixture'?fixtureTemplate(row.type):machineMeshes[catalog[row.type].source].group,
   beginEditing(pose,id,wide,type){
@@ -1176,7 +1202,14 @@ moduleEditor=createModuleEditor({
     trialPicker.value=row.id;syncPlaybackControls();$('cnc-shell-demo').click();
   }
 });
-updateDraftBar();updatePanel(stateAt(sim,0));openMonitor('outside');requestAnimationFrame(frame);
-// Hermes 的寫入工具（P2-4）跟資源面板一樣只改草稿，版號加一；套用仍由使用者按
-function editByHermes(change){plan=editDraft(plan,change);applyProblems=[];savePlan();redraw();}
+markDiff();updateDraftBar();updatePanel(stateAt(sim,0));openMonitor('outside');requestAnimationFrame(frame);
+// Hermes 的寫入工具（P2-4）跟資源面板一樣只改草稿，版號加一；套用仍由使用者按。
+// 布局改動排進動畫隊伍：工具結果已經送回，畫面依序播出每個模組的改動（P2-6）
+function editByHermes(change){
+  const before=plan.draft.layout;
+  plan=editDraft(plan,change);applyProblems=[];savePlan();
+  if(change.layout&&modelsReady)layoutPreview.play(layoutDiff(before,plan.draft.layout),()=>redraw());else redraw();
+}
 mountHermesPanel({enabled:import.meta.env.DEV,draft:()=>plan.draft,commit:editByHermes});
+// 開發用：不經 Hermes，用同一條寫回路徑跑工具腳本（P2-6 錄動畫、P2-8 代替 Hermes 跑三單）
+if(import.meta.env.DEV)window.agentFactory={tool(name,args={}){const out=runTool(name,plan.draft,args);if(out.change)editByHermes(out.change);return out;}};
