@@ -386,6 +386,32 @@ input[type="range"]:disabled { cursor: not-allowed; opacity: .65; }
 .route-list li { padding: 3px 0 3px 4px; }
 .route-list li::marker { color: var(--action-ink); font: 11px var(--mono); }
 .route-list b { margin-right: 7px; color: var(--ink); font: 650 11px var(--mono); }
+.agent-panel { display: flex; flex-direction: column; }
+.hermes-link { display: inline-flex; align-items: center; gap: 6px; color: var(--body); font: 650 11px var(--sans); }
+.hermes-link::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #9da1a5; box-shadow: 0 0 0 2px #fff8; }
+[data-link="online"] .hermes-link::before { background: #34a867; }
+[data-link="reconnecting"] .hermes-link::before, [data-link="checking"] .hermes-link::before { background: #e0a526; }
+[data-link="offline"] .hermes-link::before { background: #cf4655; }
+.hermes-log { display: flex; flex-direction: column; gap: 8px; min-height: 120px; max-height: 340px; overflow-y: auto; padding: 8px; background: #f6f8fa; border: 1px solid #b9bdc1; border-radius: 3px; }
+.hermes-user { align-self: flex-end; max-width: 88%; padding: 6px 9px; color: var(--ink); background: #ffe1cf; border: 1px solid #e3a37f; border-radius: 6px 6px 1px 6px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.hermes-failed { display: block; margin-top: 3px; color: #892733; font-size: 11px; }
+.hermes-reply { display: grid; gap: 6px; max-width: 96%; }
+.hermes-text { color: var(--ink); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.hermes-note { color: var(--muted); font-size: 12px; }
+.hermes-end { color: #892733; }
+.hermes-card { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: baseline; padding: 6px 8px; border: 1px solid #a9b8b6; border-left: 3px solid #398780; border-radius: 3px; background: #e7efee; }
+.hermes-card code { color: #245e56; font: 650 11px var(--mono); }
+.hermes-card-status { justify-self: end; color: var(--body); font-size: 11px; }
+.hermes-card small { grid-column: 1 / -1; color: var(--body); font-size: 11px; overflow-wrap: anywhere; }
+.hermes-card:is([data-status="error"],[data-status="rejected"],[data-status="expired"],[data-status="stale"],[data-status="stopped"]) { border-left-color: #ba4450; background: #f5e4e2; }
+.hermes-card:is([data-status="running"],[data-status="sending"]) { border-left-color: #e0a526; }
+.hermes-queue { margin-top: 8px; padding: 5px 8px; color: #6b4a12; background: #fff1cc; border: 1px solid #e3c77a; border-radius: 3px; font-size: 12px; }
+.hermes-form { margin-top: 10px; }
+.hermes-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.hermes-demo { display: inline-flex; align-items: center; gap: 5px; margin-right: auto; color: var(--body); font-size: 12px; }
+#hermes-send { min-width: 96px; }
+#hermes-send:disabled { color: #63676b; background: #d4d6d8; border-color: #a4a8ac; box-shadow: none; }
+#hermes-send:disabled kbd { color: inherit; background: transparent; }
 textarea { width: 100%; min-height: 58px; resize: vertical; padding: 8px; color: var(--ink); background: #f6f8fa; font-size: 12px; border: 1px solid #a8acb0; border-radius: 3px; }
 .full { width: 100%; margin: 6px 0; }
 .footnote { margin-block: 20px; color: var(--muted); font-size: 11px; }

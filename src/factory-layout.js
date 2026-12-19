@@ -339,3 +339,21 @@ export function factoryConfig(layout){
   return {...DEMO,stations,recipe:{...DEMO.recipe,route},service,armStart,armPlacements,armToolDock,
     ...(!legacy&&{railNetwork:net,railLocations}),layoutRails:ctx.rails,activeWire:activeId,layoutIssues:issues};
 }
+
+// Hermes 的 get_layout 讀這份（P1-5）：每個模組的穩定 ID、機型、位置與連接，空停靠位，布局問題。
+// 只讀不寫。位置四捨五入到公分，朝向用度數。
+const cm=n=>Math.round(n*100)/100;
+export function layoutSnapshot(layout){
+  const ctx=context(layout,null),links=new Map();
+  for(const sharing of ctx.joints.values())for(const a of sharing)for(const b of sharing){
+    if(a.id!==b.id)(links.get(a.id)??links.set(a.id,new Set()).get(a.id)).add(b.id);
+  }
+  const modules=layout.modules.map(r=>{
+    const spec=catalog[r.type],row={id:r.id,type:r.type,label:spec.label,group:spec.group,x:cm(r.pose.x),z:cm(r.pose.z),turn:r.pose.turn*90};
+    if(spec.group==='rail')return {...row,links:[...(links.get(r.id)??[])].sort()};
+    return {...row,dock:alignedStop(r,ctx.stops)?.code??null};
+  });
+  const emptyDocks=ctx.stops.filter(s=>s.use!=='fixed'&&!ctx.taken.has(s.rail))
+    .map(s=>({code:s.code,x:cm(s.p[0]),z:cm(s.p[1]),accepts:s.use==='bay'?['machine','robot']:['robot']}));
+  return {modules,emptyDocks,issues:factoryConfig(layout).layoutIssues};
+}

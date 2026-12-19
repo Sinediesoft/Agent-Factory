@@ -26,7 +26,7 @@
 | 最後一件入庫 | **第 257.44 分鐘**（加工與品檢工作量共 300 機台分鐘，靠平行作業壓縮） |
 | 軌道路網 | 36 個模組、6 座轉盤、16 個停靠端點 |
 | 時間精度 | 0.1 模擬秒 |
-| 自動測試 | **52 項全部通過**（`npm test`） |
+| 自動測試 | **61 項全部通過**（`npm test`） |
 
 ⚠️ 機台幾何、工時與工件都是合成示範資料（`synthetic_demo`），3D 模型是概念外觀，不是原廠 CAD。
 
@@ -84,6 +84,8 @@ npm run dev
 開啟 `http://127.0.0.1:5173/` 查看 3D 模擬。舊網址 `/app.html` 會導向首頁；v1.74 企劃書與舊 2D 原型位於 `/factory-agent-proposal.html`。
 
 要連 Hermes 時，在 Mail-Agent 執行 `infra/vps/fetch-factory-secret.sh`，把 `HERMES_FACTORY_URL` 與 `HERMES_FACTORY_SECRET` 寫進 `.env.local`（格式見 `.env.example`）。dev server 把 `/hermes/*` 簽章後轉到 Mail-Agent 的 `/factory/*`，沒設定時回 503。build 不讀這兩個值。
+
+「工單配方」區的 Hermes 面板經這條路對話。Hermes 呼叫 `get_layout` 時，面板讀目前的草稿布局送回去。GitHub Pages 的靜態版沒有這條路，面板顯示停用。
 
 ```sh
 npm test       # 新模擬核心與舊 2D 原型
@@ -169,6 +171,7 @@ Blender 可編輯場景與 GLB 見 [docs/BLENDER_MODELS.md](docs/BLENDER_MODELS.
 | `src/machining-animation.js` | 隨模擬 tick 重現的加工動作與連續工序範圍 |
 | `src/execution-ledger.js` | 執行確認與占用保留契約 |
 | `src/hermes-server.js` | dev server 的 `/hermes/*` 中介：白名單、簽章、SSE 轉送 |
+| `src/hermes-panel.js`, `src/hermes-tools.js` | Hermes 面板：串流、續傳、排隊順位；工具執行器：草稿版號檢查、同一呼叫只執行一次 |
 | `tests/sim.test.js` | 新模擬核心測試 |
 | `factory-agent-proposal.html`, `test-demo.cjs` | v1.74 企劃書與舊 2D 原型 |
 

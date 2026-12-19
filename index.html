@@ -172,9 +172,19 @@
           <div class="order-row"><span>預計完工</span><b id="completion-time">—</b></div>
         </section>
         <section class="panel"><h3>工序路由</h3><ol class="route-list" id="route-list"></ol></section>
-        <section class="panel agent-panel">
-          <h3>Hermes</h3>
-          <p class="helper">Hermes 面板建置中。</p>
+        <section class="panel agent-panel" id="hermes-panel" aria-labelledby="hermes-title" data-link="checking">
+          <div class="dashboard-heading"><h3 id="hermes-title">Hermes 產線助理</h3><span class="hermes-link" id="hermes-conn" role="status">檢查連線…</span></div>
+          <div class="hermes-log" id="hermes-log" aria-live="polite" aria-label="與 Hermes 的對話"></div>
+          <p class="hermes-queue" id="hermes-queue" role="status" hidden></p>
+          <form class="hermes-form" id="hermes-form">
+            <textarea id="hermes-input" rows="2" aria-label="問 Hermes" placeholder="場上有幾台模組？"></textarea>
+            <div class="hermes-actions">
+              <label class="hermes-demo" title="Hermes 忙時，工廠對話排在郵件前面"><input type="checkbox" id="hermes-demo" disabled> 展示模式</label>
+              <button type="button" id="hermes-retry" hidden>重新連線</button>
+              <button type="button" id="hermes-stop" hidden>■ 停止</button>
+              <button type="submit" id="hermes-send" class="primary" disabled>送出 <kbd>⌘↵</kbd></button>
+            </div>
+          </form>
         </section>
       </div>
     </section>

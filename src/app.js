@@ -19,6 +19,8 @@ import { catalog, commitModule, factoryConfig, factoryLayoutKey, groupOf, restor
 import { createModuleEditor } from './module-editor.js';
 import { mapGuides, railModel } from './rail-model.js';
 import { armColor, createRailMap, lightTrack, makeFactoryFloor } from './factory-display.js';
+import { restoreDraft, reviseDraft } from './hermes-tools.js';
+import { mountHermesPanel } from './hermes-panel.js';
 
 const $ = id => document.getElementById(id);
 const playbackGauge=$('playback-gauge'), gaugeValue=$('gauge-value');
@@ -70,6 +72,11 @@ function indexRun(run) {
 }
 function readLayout(key){try{return localStorage.getItem(key);}catch{return null;}}
 let layout=restoreFactoryLayout(readLayout(factoryLayoutKey),readLayout(wireLayoutKey));
+// Hermes 規劃針對的草稿：布局沒變就沿用上次的 ID 與版號，每次套用模組版號加一
+const draftKey='agentFactory.hermes-draft.v1';
+const saveDraft=()=>{try{localStorage.setItem(draftKey,JSON.stringify(draft));}catch{}};
+let draft=(()=>{try{return restoreDraft(JSON.parse(readLayout(draftKey)),layout);}catch{return restoreDraft(null,layout);}})();
+saveDraft();
 let config=factoryConfig(layout), sim=prepareRun(config);
 let {processSpans,turntableSpans,armTrials}=indexRun(sim);
 let playback=new PlaybackClock(sim.durationTicks);
@@ -1027,6 +1034,7 @@ function applyModuleLayout(row,pose) {
   const nextSim=prepareRun(nextConfig),index=indexRun(nextSim);
   const clock=new PlaybackClock(nextSim.durationTicks);clock.rate=Number($('speed-select').value);
   layout=next;config=nextConfig;sim=nextSim;playback=clock;
+  draft=reviseDraft(draft,next);saveDraft();
   ({processSpans,turntableSpans,armTrials}=index);
   const state=stateAt(sim,0),id=row.id,group=groupOf(row);
   orderColors=productionStatus(sim,state).colors;
@@ -1107,3 +1115,4 @@ moduleEditor=createModuleEditor({
   }
 });
 updatePanel(stateAt(sim,0));requestAnimationFrame(frame);
+mountHermesPanel({enabled:import.meta.env.DEV,layout:()=>layout,draft:()=>draft});
