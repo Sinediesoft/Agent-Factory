@@ -281,7 +281,7 @@ test('production events keep their own state while Hermes queues, drops or stops
   const world = setup(t), { session, fake } = world;
   const op = { id: 'P03-ROUGH-01', piece: 'P03', step: 'ROUGH', index: 1, station: 'CNC-L01', start: 10, end: 20 };
   const batch = { id: 'prod-002', orderId: 'SO-002', revisions: [{ revision: 1, operations: [op], durationTicks: 30 }] };
-  const event = (seq, type, over = {}) => ({ ...makeEvent(batch, seq, type, { sim_tick: 10, operation_id: op.id, attempt: 1, result: 'match' }), ...over });
+  const event = (seq, type, over = {}) => ({ ...makeEvent(batch, seq, type, { sim_tick: 10, operation_id: op.id, station: op.station, attempt: 1, result: 'match' }), ...over });
   await session.start();
   const runId = await ask(world, '規劃 SO-003');
   fake.emit(runId, 'queued', { ahead: 1 });

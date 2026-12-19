@@ -91,21 +91,22 @@ test('folding ignores arrival order and repeated events', () => {
 
 test('only the current batch and schedule revision move progress, once per event id', () => {
   const run = runOf('SO-002', BASELINE, 'prod-002'), op = run.revisions[0].operations[0];
-  const ev = (seq, type, over = {}) => ({ ...makeEvent(run, seq, type, { sim_tick: op.start, operation_id: op.id, attempt: 1, result: 'match' }, now), ...over });
+  const ev = (seq, type, over = {}) => ({ ...makeEvent(run, seq, type, { sim_tick: op.start, operation_id: op.id, station: op.station, attempt: 1, result: 'match' }, now), ...over });
   const events = [
-    ev(1, 'production.started', { operation_id: undefined }),
+    ev(1, 'production.started', { operation_id: undefined, sim_tick: 0 }),
     ev(2, 'recognition.completed'),
     ev(3, 'recognition.completed', { order_id: 'SO-001', production_run_id: 'prod-001', event_id: 'prod-001:x' }), // 前批 P03 的辨識
-    ev(4, 'mes.track_in'),
-    ev(4, 'mes.track_in'), // 同次報工重送
+    ev(3, 'mes.track_in'),
+    ev(3, 'mes.track_in'), // 同次報工重送
     ev(5, 'mes.track_out', { production_run_id: 'prod-001' }), // 前批延遲的報工
-    ev(6, 'mes.track_out', { schedule_revision: 0 }), // 舊版排程
-    ev(7, 'mes.track_out', { schedule_revision: 2 }),
+    ev(4, 'mes.track_out', { schedule_revision: 0 }), // 舊版排程
+    ev(5, 'mes.track_out', { schedule_revision: 2, event_id: 'prod-002:later' }),
   ];
   const state = foldRun(run, events);
   assert.deepEqual(state.ignored, { duplicate: 1, other_batch: 2, other_revision: 2 });
   assert.deepEqual({ ...state.operations[op.id], recognitions: state.operations[op.id].recognitions.length },
     { recognitions: 1, trackIn: true, trackOut: false });
+  assert.equal(state.fault, null);
 });
 
 test('an uncertain reading is reread until it matches, and stops the line once rereads run out', () => {
@@ -197,4 +198,60 @@ test('gates at the same tick are all read before any report, and one abnormal re
   const { events, state } = drive(run(swap));
   assert.equal(state.status, 'stopped');
   assert.equal(events.filter(e => e.type === 'mes.track_in').length, 0);
+});
+
+// CR-02：事件完整、轉移合法才推進。SO-002 第一道工序之前的事件：開始、辨識一致、進站
+function firstGate() {
+  const run = runOf('SO-002'), { events } = drive(run), ops = run.revisions[0].operations;
+  const first = Math.min(...ops.map(o => o.start)), op = ops.find(o => o.start === first);
+  const at = type => events.find(e => e.type === type && e.operation_id === op.id);
+  return { run, events, op, ops, start: events[0], read: at('recognition.completed'), enter: at('mes.track_in'), leave: at('mes.track_out') };
+}
+const renumber = list => list.map((e, i) => ({ ...e, seq: i + 1 }));
+const faultOf = (run, list) => foldRun(run, list).fault?.reason ?? null;
+
+test('a gap in the sequence stops replay at the gap; once filled the result equals the full log', () => {
+  const { run, events, start, enter } = firstGate();
+  const gap = foldRun(run, [start, enter]);
+  assert.deepEqual(gap.fault, { event_id: enter.event_id, seq: 3, reason: 'missing_seq' });
+  assert.equal(gap.counts.trackIn, 0);
+  assert.equal(nextAction(run, gap), null);
+  const without = events.filter((_, i) => i !== 10);
+  assert.equal(faultOf(run, without), 'missing_seq');
+  assert.equal(foldRun(run, without).fault.seq, 12);
+  assert.deepEqual(foldRun(run, [...without].reverse().concat(events[10])), foldRun(run, events));
+  assert.equal(check(run, foldRun(run, [start]), { ...enter, seq: 1 }), 'seq_taken');
+});
+
+test('a report is legal only at its gate, at its station, after a matching reading and in order', () => {
+  const { run, start, read, enter, leave, op, ops } = firstGate();
+  assert.equal(faultOf(run, renumber([start, enter])), 'not_matched', '連號但沒有辨識就進站');
+  for (const result of ['unreadable', 'low_confidence', 'mismatch'])
+    assert.equal(faultOf(run, renumber([start, { ...read, result }, enter])), 'not_matched', result);
+  assert.equal(faultOf(run, renumber([start, read, { ...enter, station: 'GRIND-01' }])), 'wrong_station');
+  assert.equal(faultOf(run, renumber([start, read, { ...read, event_id: `${run.id}:x`, attempt: 3 }])), 'wrong_attempt');
+  assert.equal(faultOf(run, renumber([start, read, enter, { ...enter, event_id: `${run.id}:again` }])), 'repeat');
+  // 未進站直接出站；出站點還沒到就出站
+  const later = ops.reduce((a, b) => b.start > a.start ? b : a); // 最後一道，不是下一個關卡
+  assert.equal(faultOf(run, renumber([start, read, { ...leave, sim_tick: op.start }])), 'not_tracked_in');
+  assert.equal(faultOf(run, renumber([start, read, enter, { ...read, operation_id: later.id, station: later.station, sim_tick: later.start,
+    event_id: `${run.id}:${later.id}:recognition:1` }])), 'not_at_gate', '關卡還沒到就讀下一道');
+  // 時鐘不倒退、不跨過還沒過的關卡
+  assert.equal(faultOf(run, renumber([start, read, enter, { ...start, type: 'interlock.raised', event_id: 'i', sim_tick: op.start - 1 }])), 'time_backwards');
+  assert.equal(faultOf(run, renumber([start, { ...start, type: 'production.terminated', event_id: 't', sim_tick: op.start + 1 }])), 'past_gate');
+  assert.equal(faultOf(run, renumber([start, read, enter])), null);
+});
+
+test('at a shared tick every reading must match before any station reports', () => {
+  const op = (piece, station) => ({ id: `${piece}-ROUGH-01`, piece, step: 'ROUGH', index: 1, station, start: 10, end: 50 });
+  const run = { id: 'prod-x', orderId: 'SO-002', recipeCode: 'SP3', date: '20261219', scenario: BASELINE, settings: DEFAULT_SETTINGS,
+    revisions: [{ revision: 1, operations: [op('P01', 'CNC-L01'), op('P02', 'CNC-R01')], durationTicks: 60 }] };
+  const e = (seq, type, fields) => makeEvent(run, seq, type, { sim_tick: 10, ...fields }, now);
+  const read = (seq, piece, result) => e(seq, 'recognition.completed', { operation_id: `${piece}-ROUGH-01`, attempt: 1, result,
+    station: piece === 'P01' ? 'CNC-L01' : 'CNC-R01' });
+  const enter = seq => e(seq, 'mes.track_in', { operation_id: 'P01-ROUGH-01', station: 'CNC-L01' });
+  const started = e(1, 'production.started', { sim_tick: 0 });
+  assert.equal(faultOf(run, [started, read(2, 'P01', 'match'), enter(3)]), 'gate_unconfirmed', 'P02 還沒讀');
+  assert.equal(faultOf(run, [started, read(2, 'P01', 'match'), read(3, 'P02', 'mismatch'), enter(4)]), 'gate_unconfirmed', 'P02 錯件');
+  assert.equal(faultOf(run, [started, read(2, 'P01', 'match'), read(3, 'P02', 'match'), enter(4)]), null);
 });
