@@ -5,7 +5,7 @@ import {yawOf,quarter} from './rail-modules.js';
 const $=id=>document.getElementById(id);
 const dragType='application/x-agent-factory-module';
 const tones={blocked:0xff758a,ready:0x74edaa,preview:0xffcb56};
-const familyNames={machine:'FANUC',robot:'FANUC',rail:'共軌組件'};
+const familyNames={machine:'FANUC',robot:'FANUC',rail:'共軌組件',fixture:'共軌設備'};
 
 function cardFor(type,spec){
   const card=document.createElement('button');card.type='button';card.className='module-card';
@@ -78,7 +78,7 @@ export function createModuleEditor({canvas,camera,modelRoot,getLayout,getFloor,g
       const attached=c.layoutRails.find(r=>r.id===unit.id);
       message(unit.id+' 已部署 · '+(attached?.stop?'停靠位 '+attached.stop.code:'軌道組件')+(c.layoutIssues.length?'。'+c.layoutIssues.join('、'):'。'),'ready');
     }else{
-      const socket=spec.group==='robot'?c.armPlacements[unit.id]?.socket:c.stations[unit.id]?.socket;
+      const socket=spec.group==='robot'?c.armPlacements[unit.id]?.socket:spec.group==='fixture'?c.fixtures[unit.id]?.docks.join(' 與 '):c.stations[unit.id]?.socket;
       const state=socket?'停靠位 '+socket:'尚未接軌';
       const detail=spec.group==='robot'&&!c.armStart[unit.id]?' · 手臂待接軌':type==='wire'&&c.activeWire?' · 工單線割站為 '+c.activeWire:'';
       message(unit.id+' 已部署 · '+state+detail+'。',socket?'ready':'');

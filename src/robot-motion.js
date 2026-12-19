@@ -8,11 +8,12 @@ function smooth(value) {
 
 const mix = (from, to, fraction) => from + (to - from) * fraction;
 const carryPose = { ...retractedPose, jaw: 0 };
-const dockYaw = dock => dock === 'T1' ? Math.PI / 2 : -Math.PI / 2;
+// 換爪架（P2-3）記著自己面向台座的方向；固定換爪站 T1 朝北、T2 朝南
+const dockYaw = (config, dock) => config.service[dock].yaw ?? (dock === 'T1' ? Math.PI / 2 : -Math.PI / 2);
 
 export function toolSeat(config, dock, kind) {
   const base = config.service[dock];
-  const yaw = dockYaw(dock) + (kind === 'ROUGH' ? -.29 : .29);
+  const yaw = dockYaw(config, dock) + (kind === 'ROUGH' ? -.29 : .29);
   const radius = 2.10;
   const y = 1.26;
   return {
@@ -32,7 +33,7 @@ export function exchangePose(config, span, fraction) {
   return {
     reach: mix(carryPose.reach, seat.reach, stroke),
     height: mix(carryPose.height, seat.height, stroke),
-    yaw: mix(dockYaw(span.station), seat.yaw, swivel),
+    yaw: mix(dockYaw(config, span.station), seat.yaw, swivel),
     jaw: 1,
   };
 }

@@ -18,6 +18,9 @@ export function stateAt(sim, tick) {
     position: config.armPlacements?.[id]?.position??pointFor(config.armStart[id],config), mountedTool:null,
     railYaw:sim.parkYaw?.[id]??config.armPlacements?.[id]?.yaw??0, task:null, status:config.armStart[id]?'idle':'offline' }]));
   const stock = { RAW: quantity, WIP: 0, FG: 0 };
+  // 交接台上的工件（P2-3）。事件寫的是進料面（XFER-01@A），持有者是交接台本身
+  const handoffs = Object.fromEntries((config.handoffs ?? []).map(h => [h.id, null]));
+  const handoffOf = location => config.handoffFaces?.[location];
   const recent = [];
   for (const event of sim.events) {
     if (event.tick > tick) break;
@@ -29,11 +32,13 @@ export function stateAt(sim, tick) {
       const p = piece[event.piece];
       p.location = null; p.carriedBy = event.arm;
       if (machines[event.source]) { machines[event.source].piece = null; machines[event.source].status = 'idle'; }
+      else if (handoffOf(event.source)) handoffs[handoffOf(event.source)] = null;
       else stock[event.source]--;
     } else if (event.type === 'placed') {
       const p = piece[event.piece];
-      p.location = event.dest; p.carriedBy = null; p.done = Boolean(event.done);
+      p.location = handoffOf(event.dest) ?? event.dest; p.carriedBy = null; p.done = Boolean(event.done);
       if (machines[event.dest]) machines[event.dest].piece = p.id;
+      else if (handoffOf(event.dest)) handoffs[p.location] = p.id;
       else stock[event.dest]++;
     } else if (event.type === 'process_started') {
       machines[event.machine].status = 'processing'; machines[event.machine].piece = event.piece;
@@ -100,7 +105,7 @@ export function stateAt(sim, tick) {
     }
   }
   for (const machine of Object.values(machines)) if (machine.faulted) machine.status = 'fault';
-  return { tick, pieces: piece, machines, arms, stock, recent: recent.slice(-12) };
+  return { tick, pieces: piece, machines, arms, stock, handoffs, recent: recent.slice(-12) };
 }
 
 export class PlaybackClock {

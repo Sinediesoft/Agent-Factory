@@ -16,6 +16,7 @@ import { wireLayoutKey, moduleBase, sockets, dockPlacement } from './wire-layout
 import { catalog, commitModule, factoryLayoutKey, groupOf } from './factory-layout.js';
 import { applyDraft, discardDraft, draftChanges, editDraft, planKey, restorePlan, runLayout } from './plan-state.js';
 import { createModuleEditor } from './module-editor.js';
+import { fixtureModel, handoffTopY } from './fixture-model.js';
 import { mapGuides, railModel } from './rail-model.js';
 import { armColor, createRailMap, lightTrack, makeFactoryFloor } from './factory-display.js';
 import { mountHermesPanel } from './hermes-panel.js';
@@ -426,7 +427,8 @@ for(const [id,s] of Object.entries(config.stores)) {
   box(3.9,.45,.86,0x6a8799,s.x,.965,s.z+.52);
 }
 const dockTools={};
-for (const tool of config.tools) {
+// 固定換爪站 T1、T2 的夾爪。換爪架的夾爪畫在架子模型上（fixture-model.js）
+for (const tool of config.tools.filter(t=>['T1','T2'].includes(t.dock))) {
     const seat=toolSeat(config,tool.dock,tool.kind);
     const x=seat.x+.12*Math.cos(seat.yaw), z=seat.z-.12*Math.sin(seat.yaw);
     box(.46,.20,.46,0x394651,x,.10,z);
@@ -435,7 +437,8 @@ for (const tool of config.tools) {
     cradle.rotation.y=seat.yaw;
     dockTools[tool.id]={seat};
 }
-const armMeshes={};
+const armMeshes={},fixtureMeshes={},fixtureTemplates={};
+const fixtureTemplate=type=>fixtureTemplates[type]??=fixtureModel(type);
 for(const id of Object.keys(config.armPlacements)) {
   const color=armColor(id);
   const group=new THREE.Group(); modelRoot.add(group);
@@ -848,6 +851,9 @@ function updateScene(state){
       mesh.position.set(...fixturePosition(s));
       mesh.rotation.y=(s.yaw??0)+Math.PI/2;
     }
+    else if(config.fixtures[p.location]){
+      const f=config.fixtures[p.location];mesh.position.set(f.x,handoffTopY+.09,f.z);mesh.rotation.y=f.yaw;
+    }
     else {const slot=storeSlot(config.stores[p.location],id);mesh.position.set(slot.x,slot.y,slot.z);mesh.rotation.y=slot.yaw;}
     const cutting=config.stations[p.location]?.type==='WIRE' && processSpanAt(p.location,state.tick);
     const progress=p.stage>=wireStage ? 1 : cutting ? (state.tick-cutting.start)/(cutting.end-cutting.start) : 0;
@@ -1080,7 +1086,16 @@ function unmount(id){
   for(let i=machinePickTargets.length-1;i>=0;i--)if(machinePickTargets[i].userData.machinePickId===id)machinePickTargets.splice(i,1);
   labelPoints[id]?.el.remove();delete labelPoints[id];delete machineMeshes[id];delete armMeshes[id];
 }
+function syncFixtures(){
+  for(const [id,group] of Object.entries(fixtureMeshes))if(!config.fixtures[id]){group.removeFromParent();delete fixtureMeshes[id];}
+  for(const [id,f] of Object.entries(config.fixtures)){
+    if(!fixtureMeshes[id]){fixtureMeshes[id]=fixtureTemplate(f.type).clone(true);modelRoot.add(fixtureMeshes[id]);}
+    fixtureMeshes[id].position.set(f.x,0,f.z);fixtureMeshes[id].rotation.y=f.yaw;
+  }
+}
+syncFixtures();
 function syncModules(){
+  syncFixtures();
   for(const id of Object.keys(machineMeshes))if(!config.stations[id])unmount(id);
   for(const id of Object.keys(armMeshes))if(!config.armPlacements[id])unmount(id);
   for(const [id,station] of Object.entries(config.stations)){
@@ -1131,9 +1146,9 @@ function frameModuleEditor(pose,wide,type) {
 }
 moduleEditor=createModuleEditor({
   canvas,camera,modelRoot,getLayout:()=>layout,getFloor:()=>plan.draft.resources.floor,getConfig:()=>config,frameEditor:frameModuleEditor,
-  getObject:id=>machineMeshes[id]?.group??armMeshes[id]?.group??railMeshes.get(id),
+  getObject:id=>machineMeshes[id]?.group??armMeshes[id]?.group??fixtureMeshes[id]??railMeshes.get(id),
   getTemplate:row=>groupOf(row)==='rail'?railTemplate(row.shape):groupOf(row)==='robot'?templates.robot:
-    machineMeshes[catalog[row.type].source].group,
+    groupOf(row)==='fixture'?fixtureTemplate(row.type):machineMeshes[catalog[row.type].source].group,
   beginEditing(pose,id,wide,type){
     playback.pause();trialMachiningWindow=null;
     enterGlobalView();

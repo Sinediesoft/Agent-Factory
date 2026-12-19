@@ -29,7 +29,7 @@ test('every installed machine, arm and rail has an editable placement and the or
   const layout=restoreFactoryLayout(), config=factoryConfig(layout);
   assert.equal(layout.modules.length,46);
   assert.equal(config.layoutRails.length,36);
-  assert.equal(new Set(Object.values(catalog).map(s=>s.key)).size,13);
+  assert.equal(new Set(Object.values(catalog).map(s=>s.key)).size,15);
   for(const row of layout.modules){
     const result=inspectModule(layout,row,row.pose);
     assert.ok(result.valid,row.id+' '+result.message);

@@ -187,7 +187,7 @@ body[data-run="blocked"] .live-dot { border-radius: 0; }
 .palette-heading h2, .wire-heading h2, .panel h3 { font-size: 15px; line-height: 1.4; font-weight: 780; }
 .palette-heading::after { content: ""; flex: 1; height: 6px; margin-left: 4px; background: repeating-linear-gradient(115deg,transparent 0 3px,#7f8387 3px 5px, #f6f8fa 5px 6px); }
 .catalog-icon { width: 13px; height: 13px; border: 2px solid #54585c; border-radius: 2px; box-shadow: inset 0 -3px #54585c; }
-.catalog-groups { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 3px; margin: 9px 0 5px; }
+.catalog-groups { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 3px; margin: 9px 0 5px; }
 .catalog-groups button { min-width: 0; padding: 4px 1px; font-size: 12px; line-height: 1.5; }
 .catalog-groups button[aria-pressed="true"] { color: #f7fafb; background: #34484b; border-color: #2c393a; }
 .catalog-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px; max-height: clamp(244px,35vh,338px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 3px; background: #a6adb1; }

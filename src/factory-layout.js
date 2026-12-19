@@ -16,7 +16,10 @@ export const catalog={
   cmm:station('三次元量測機','M','CMM-01','CMM','CMM-','cmm'),
   robot:{group:'robot',label:'共軌搬運手臂',key:'H',prefix:'R',model:'robot'},
   straight:rail('直軌','1','LINE-'),curve:rail('90° 彎軌','2','ARC-'),
-  ring:rail('區內環軌','3','LOOP-'),junction:rail('分歧轉盤','4','JCT-'),dock:rail('停靠支軌','5','SPUR-')
+  ring:rail('區內環軌','3','LOOP-'),junction:rail('分歧轉盤','4','JCT-'),dock:rail('停靠支軌','5','SPUR-'),
+  // 交接台（D4）跨在兩組軌道的停靠位之間；換爪架（D5）放在停靠位上，附粗加工爪與保護爪各一
+  handoff:{group:'fixture',label:'交接台',key:'X',prefix:'XFER-',model:'handoff'},
+  toolrack:{group:'fixture',label:'換爪架',key:'K',prefix:'RACK-',model:'toolrack'}
 };
 export const groupOf=row=>catalog[row.type].group;
 const fixedStops=initialRails.map(placedRail).map(r=>r.stop).filter(s=>s&&s.use!=='bay');
@@ -48,7 +51,18 @@ const clone=()=>({version:2,modules:defaults.map(r=>({...r,pose:{...r.pose}})),p
 const same=(a,b)=>a.turn===b.turn&&Math.hypot(a.x-b.x,a.z-b.z)<.0001;
 const goodPose=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.z)&&Number.isInteger(p.turn)&&p.turn>=0&&p.turn<4;
 const limit=(p,floor,margin=0)=>Math.abs(p[0])+margin<=floor.width/2+.0001&&Math.abs(p[1])+margin<=floor.depth/2+.0001;
-const offset=type=>{const s=DEMO.stations[catalog[type].source];return [s.dock[0]-s.x,s.dock[1]-s.z];};
+// 台座的進料面在中心前方 2 m（交接台背面還有一面），台面 1.4 × 0.9 m：停靠支軌末端與台座之間留得下滑座
+export const fixtureFaceM=2;
+const fixtureSize={width:1.4,depth:.9};
+const offset=type=>{
+  if(catalog[type].group==='fixture')return [0,fixtureFaceM];
+  const s=DEMO.stations[catalog[type].source];return [s.dock[0]-s.x,s.dock[1]-s.z];
+};
+export function unitBox(type,pose){
+  if(catalog[type].group!=='fixture')return wireBounds(pose);
+  const [w,d]=pose.turn%2?[fixtureSize.depth,fixtureSize.width]:[fixtureSize.width,fixtureSize.depth];
+  return {left:pose.x-w/2,right:pose.x+w/2,back:pose.z-d/2,front:pose.z+d/2};
+}
 const origin=p=>[p.x,p.z];
 const typeMemo=new WeakMap();
 const carriageBounds=([x,z])=>({left:x-.73,right:x+.73,back:z-.73,front:z+.73});
@@ -59,7 +73,8 @@ function context(layout,exclude){
   const rows=layout.modules.filter(r=>r.id!==exclude),rails=rows.filter(r=>groupOf(r)==='rail').map(railInFactory);
   const stops=rails.map(r=>r.stop).filter(Boolean),units=rows.filter(r=>groupOf(r)!=='rail');
   const machines=units.filter(r=>groupOf(r)==='machine').map(r=>({id:r.id,...r.pose,offset:offset(r.type)}));
-  const obstacles=[...fixedEquipment,...machines.map(m=>({id:m.id,box:wireBounds(m)}))];
+  const fixtures=units.filter(r=>groupOf(r)==='fixture').map(r=>({id:r.id,box:unitBox(r.type,r.pose)}));
+  const obstacles=[...fixedEquipment,...machines.map(m=>({id:m.id,box:wireBounds(m)})),...fixtures];
   const joints=new Map(),legs=[];
   for(const r of rails){
     for(const port of r.ports){
@@ -71,10 +86,7 @@ function context(layout,exclude){
       left:Math.min(a[0],b[0]),right:Math.max(a[0],b[0]),back:Math.min(a[1],b[1]),front:Math.max(a[1],b[1])});
   }
   const taken=new Map();
-  for(const row of units){
-    const s=alignedStop(row,stops);
-    if(s)taken.set(s.rail,row.id);
-  }
+  for(const row of units)for(const s of unitStops(row,stops))taken.set(s.rail,row.id);
   const carriages=units.filter(r=>groupOf(r)==='robot').map(r=>({id:r.id,box:carriageBounds(origin(r.pose)),p:origin(r.pose)}));
   const ctx={rails,stops,units,machines,obstacles,legs,taken,joints,carriages};
   cache.set(exclude,ctx);return ctx;
@@ -99,6 +111,18 @@ function stopTarget(row,s,turn=row.pose.turn){
 }
 function alignedStop(row,stops){
   return stops.find(s=>allowedStop(row,s)&&same(row.pose,stopTarget(row,s)));
+}
+// 交接台背面那一面的停靠位：位置在中心後方 2 m，朝向與正面相反
+function backFace(row,stops){
+  const p=at(row.pose,[0,-fixtureFaceM]),dir=rotate([0,1],row.pose.turn);
+  return stops.find(s=>s.use==='bay'&&dist(s.p,p)<.001&&sameDirection(s.dir,dir));
+}
+// 模組占用的停靠位：交接台兩面都接軌時是兩個，其他模組最多一個
+function unitStops(row,stops){
+  const front=alignedStop(row,stops);
+  if(!front)return [];
+  const back=row.type==='handoff'&&backFace(row,stops);
+  return back?[front,back]:[front];
 }
 const outside=(pose,floor)=>!limit(origin(pose),floor);
 const bad=(pose,message)=>({pose,message,kind:'invalid',valid:false});
@@ -134,9 +158,12 @@ function railTargets(row,ctx,turn,near){
       choices.push({id,label:id+' 停靠面',pose,joint:p});seen.add(tag);
     };
     for(const unit of ctx.units){
-      if(occupied.has(unit.id)||!allowedStop(unit,shape.stop))continue;
+      if(!allowedStop(unit,shape.stop))continue;
       const p=groupOf(unit)==='robot'?origin(unit.pose):at(unit.pose,offset(unit.type));
-      if(same(unit.pose,stopTarget(unit,{p,dir})))addSeat(unit.id,p);
+      if(!occupied.has(unit.id)&&same(unit.pose,stopTarget(unit,{p,dir})))addSeat(unit.id,p);
+      // 交接台正面已接軌時，背面也可以接一段停靠支軌
+      if(unit.type==='handoff'&&sameDirection(dir,rotate([0,1],unit.pose.turn))&&!backFace(unit,ctx.stops))
+        addSeat(unit.id+' 背面',at(unit.pose,[0,-fixtureFaceM]));
     }
     for(const seat of fixedStops){
       if(sameDirection(dir,seat.dir)&&!ctx.stops.some(s=>s.code===seat.code))addSeat(seat.code,seat.p);
@@ -219,6 +246,8 @@ export function inspectModule(layout,row,point,floor=factoryFloor){
     const {s,pose}=target,other=ctx.taken.get(s.rail);
     if(other)return bad(pose,'停靠位 '+s.code+' 已由 '+other+' 使用');
     if(point.turn!==pose.turn)return bad(point,'停靠位 '+s.code+' 需要 '+pose.turn*90+'°，請調整朝向');
+    const back=row.type==='handoff'&&backFace({...row,pose},ctx.stops),busy=back&&ctx.taken.get(back.rail);
+    if(busy)return bad(pose,'停靠位 '+back.code+' 已由 '+busy+' 使用');
     if(group==='robot'){
       const body=carriageBounds(s.p);
       const hit=[...ctx.obstacles,...ctx.carriages].find(o=>o.id!==s.code&&overlaps(body,o.box));
@@ -226,15 +255,19 @@ export function inspectModule(layout,row,point,floor=factoryFloor){
       return good(pose,'dock','滑座已對齊停靠位 '+s.code,{socket:s});
     }
   }else if(group==='robot')return bad(point,'請將滑座對準空閒停靠位');
-  const side=atStop?null:nearestSide(point,ctx.machines,.65);
+  const fixture=group==='fixture',side=atStop||fixture?null:nearestSide(point,ctx.machines,.65);
   const pose=atStop?target.pose:{x:side?.x??point.x,z:side?.z??point.z,turn:point.turn};
-  const box=wireBounds(pose),lane=loadingLane({...pose,offset:offset(row.type)});
-  if(!limit([box.left,box.back],floor)||!limit([box.right,box.front],floor))return bad(pose,'機台超出地板範圍');
+  const box=unitBox(row.type,pose),lane=fixture?box:loadingLane({...pose,offset:offset(row.type)});
+  if(!limit([box.left,box.back],floor)||!limit([box.right,box.front],floor))return bad(pose,(fixture?catalog[row.type].label:'機台')+'超出地板範圍');
   const hit=[...ctx.obstacles,...ctx.carriages].find(o=>overlaps(box,o.box)||overlaps(lane,o.box));
   if(hit)return bad(pose,'機台或進料面與 '+hit.id+' 重疊');
   const door=ctx.machines.find(m=>overlaps(box,loadingLane(m)));
   if(door)return bad(pose,'占用 '+door.id+' 的上下料空間');
   if(ctx.legs.some(l=>railCrosses(box,l.a,l.b)))return bad(pose,'機台占用軌道或滑座通道');
+  if(atStop&&row.type==='handoff'){
+    const back=backFace({...row,pose},ctx.stops);
+    return good(pose,'dock','已對齊停靠位 '+target.s.code+(back?' 與 '+back.code:'，背面尚未接軌'),{socket:target.s});
+  }
   if(atStop)return good(pose,'dock','已對齊停靠位 '+target.s.code+' 的進料接面',{socket:target.s});
   if(side)return good(pose,'side','已對齊 '+side.contact.instance+' 的底座側面，尚未接軌',{contact:side.contact});
   return good(pose,'free','空地可部署，接上停靠位後可執行工單');
@@ -300,13 +333,13 @@ export function parseResources(data){
   return {floor:{width:floor.width,depth:floor.depth},
     stock:Object.fromEntries(types.map(t=>[t,stock[t]])),prices:Object.fromEntries(types.map(t=>[t,prices[t]]))};
 }
-const unitOf={machine:'台',robot:'支',rail:'段'};
+const unitOf={machine:'台',robot:'支',rail:'段',fixture:'座'};
 export const unitLabel=type=>unitOf[catalog[type].group];
 function insideFloor(row,floor){
   const group=groupOf(row);
   if(group==='rail')return railLegs(placedRail(row),true).every(([a,b])=>limit(a,floor,.45)&&limit(b,floor,.45));
   if(group==='robot')return limit(origin(row.pose),floor);
-  const box=wireBounds(row.pose);
+  const box=unitBox(row.type,row.pose);
   return limit([box.left,box.back],floor)&&limit([box.right,box.front],floor);
 }
 // 超量與出界：擋套用，不擋草稿編輯（使用者可能先縮場地再搬設備）
@@ -330,60 +363,133 @@ export function restoreFactoryLayout(raw,oldWire){
   return initial;
 }
 
+// 軌道組（P2-3）：互相到得了的停靠位是一組。料倉 RAW 所在的組是主網 NET-1，其他組依布局順序編號。
+function railGroups(net,stops){
+  const of=new Map(),raw=stops.find(s=>s.code==='RAW');
+  let n=0;
+  for(const s of raw?[raw,...stops]:stops){
+    if(of.has(s.rail))continue;
+    const id='NET-'+ ++n,forward=net.reachable(s.p),back=net.reachable(s.p,true);
+    for(const t of stops)if(!of.has(t.rail)&&forward.has(pointKey(t.p))&&back.has(pointKey(t.p)))of.set(t.rail,id);
+  }
+  return of;
+}
+const gripName={ROUGH:'粗加工爪',PROTECT:'保護爪'};
+const faceLocation=(id,stop)=>id+'@'+stop.code;
+// 每組到其他組的下一個交接台：handoffRoute[from][to]，沿最少交接次數
+function handoffRoutes(links,ids){
+  const route={};
+  for(const from of ids){
+    route[from]={};
+    const queue=[from],first=new Map([[from,null]]);
+    for(let i=0;i<queue.length;i++)for(const l of links){
+      const here=queue[i],next=l.a===here?l.b:l.b===here?l.a:null;
+      if(!next||first.has(next))continue;
+      first.set(next,first.get(here)??l.id);queue.push(next);route[from][next]=first.get(next);
+    }
+  }
+  return route;
+}
+
 // order 決定要檢查與模擬哪些工序；場上用不到的機台不算問題。
 export function factoryConfig(layout,order=ORDERS['SO-001']){
   const recipe=order.recipe;
   const ctx=context(layout,null),net=buildRailNetwork(ctx.rails);
-  const stations={},armStart={},armPlacements={},armToolDock={},railLocations={},service={...DEMO.service};
-  const issues=[],occupied=new Set();
-  const fixedPort=(id,p)=>ctx.stops.find(s=>s.code===id&&dist(s.p,p)<.001);
-  for(const [id,s] of Object.entries(DEMO.stores)){
-    if(fixedPort(id,s.dock))railLocations[id]=s.dock;
-  }
-  for(const [id,s] of Object.entries(DEMO.service)){
-    if(fixedPort(id,[s.x,s.z]))railLocations[id]=[s.x,s.z];
-  }
-  const raw=DEMO.stores.RAW.dock,forward=net.reachable(raw),back=net.reachable(raw,true);
-  const reachable=p=>p&&forward.has(pointKey(p))&&back.has(pointKey(p));
-  for(const id of Object.keys(DEMO.stores))if(!reachable(railLocations[id]))issues.push(id+' 料倉未接軌');
-  const available={};
+  const stations={},armStart={},armPlacements={},armToolDock={},armNetwork={},railLocations={},service={...DEMO.service};
+  const issues=[],occupied=new Set(),group=railGroups(net,ctx.stops),locationNetwork={};
+  const locate=(id,stop)=>{railLocations[id]=stop.p;locationNetwork[id]=group.get(stop.rail);};
+  const fixedStop=(id,p)=>ctx.stops.find(s=>s.code===id&&dist(s.p,p)<.001);
+  for(const [id,s] of Object.entries(DEMO.stores)){const stop=fixedStop(id,s.dock);if(stop)locate(id,stop);}
+  for(const [id,s] of Object.entries(DEMO.service)){const stop=fixedStop(id,[s.x,s.z]);if(stop)locate(id,stop);}
+  const main=locationNetwork.RAW??null;
+  for(const id of Object.keys(DEMO.stores))if(!main||locationNetwork[id]!==main)issues.push(id+' 料倉未接軌');
+  // 模組依布局順序占停靠位，同一個停靠位只算第一個
+  const seats=new Map();
   for(const r of ctx.units){
-    const spec=catalog[r.type],pose=r.pose,s=alignedStop(r,ctx.stops);
-    const attached=s&&!occupied.has(s.rail);
-    if(attached)occupied.add(s.rail);
-    const online=attached&&reachable(s.p);
+    const stops=unitStops(r,ctx.stops).filter(s=>!occupied.has(s.rail));
+    for(const s of stops)occupied.add(s.rail);
+    seats.set(r.id,stops);
+  }
+  const handoffs=[],links=[];
+  for(const r of ctx.units.filter(r=>r.type==='handoff')){
+    const stops=seats.get(r.id);
+    if(stops.length<2)continue;
+    const faces=stops.map(s=>({network:group.get(s.rail),dock:s.code,location:faceLocation(r.id,s)}));
+    handoffs.push({id:r.id,faces,capacity:1});
+    if(faces[0].network!==faces[1].network)links.push({id:r.id,a:faces[0].network,b:faces[1].network});
+  }
+  const networkIds=[...new Set(group.values())],handoffRoute=handoffRoutes(links,networkIds);
+  const linked=id=>Boolean(main)&&(id===main||Boolean(handoffRoute[main]?.[id]));
+  const handoffFaces={};
+  for(const h of handoffs)for(const [i,f] of h.faces.entries()){
+    if(!linked(f.network))continue;
+    locate(f.location,seats.get(h.id)[i]);handoffFaces[f.location]=h.id;
+  }
+  const toolDocks=Object.fromEntries(networkIds.map(id=>[id,['T1','T2'].filter(t=>locationNetwork[t]===id)]));
+  const tools=DEMO.tools.filter(t=>toolDocks[main]?.includes(t.dock)),fixtures={};
+  for(const r of ctx.units.filter(r=>groupOf(r)==='fixture')){
+    const [s]=seats.get(r.id);
+    fixtures[r.id]={type:r.type,x:r.pose.x,z:r.pose.z,yaw:r.pose.turn*Math.PI/2,docks:seats.get(r.id).map(s=>s.code)};
+    if(r.type!=='toolrack'||!s||!linked(group.get(s.rail)))continue;
+    locate(r.id,s);toolDocks[group.get(s.rail)].push(r.id);
+    service[r.id]={zone:'SERVICE',x:s.p[0],z:s.p[1],yaw:yawOf(s.dir)};
+    for(const kind of ['ROUGH','PROTECT'])tools.push({id:`GRIP-${kind}-${r.id}`,kind,slot:`S-${kind}-${r.id}`,dock:r.id});
+  }
+  const available={},stranded=[],armsOf=Object.fromEntries(networkIds.map(id=>[id,[]]));
+  for(const r of ctx.units.filter(r=>groupOf(r)==='machine'||groupOf(r)==='robot')){
+    const spec=catalog[r.type],pose=r.pose,[s]=seats.get(r.id),network=s&&group.get(s.rail),online=s&&linked(network);
     if(spec.group==='machine'){
-      const base=DEMO.stations[r.id]??DEMO.stations[spec.source],dock=attached?s.p:at(pose,offset(r.type));
+      const base=DEMO.stations[r.id]??DEMO.stations[spec.source],dock=s?s.p:at(pose,offset(r.type));
       stations[r.id]={...base,x:pose.x,z:pose.z,yaw:pose.turn*Math.PI/2,dock,socket:online?s.code:null};
-      if(online){(available[r.type]??=[]).push(r.id);railLocations[r.id]=s.p;}
+      if(online){(available[r.type]??=[]).push(r.id);locate(r.id,s);}
+      else if(s)stranded.push(r);
     }else{
-      const preferred=Number(r.id.slice(1))%2?'T1':'T2';
-      const t=[preferred,preferred==='T1'?'T2':'T1'].find(id=>reachable(railLocations[id]));
-      const yaw=attached?yawOf(s.dir)+(quarter(yawOf(s.dir))===pose.turn?0:Math.PI):pose.turn*Math.PI/2;
-      armPlacements[r.id]={position:origin(pose),yaw,socket:attached?s.code:null};
-      if(online&&t){
-        const home=['I1','I2'].includes(s.code)&&railLocations[s.code]?s.code:'HOME-'+r.id;
-        if(!service[home])service[home]={zone:'SERVICE',x:pose.x,z:pose.z};
-        armStart[r.id]=home;armToolDock[r.id]=t;railLocations[home]=s.p;
-      }
+      const yaw=s?yawOf(s.dir)+(quarter(yawOf(s.dir))===pose.turn?0:Math.PI):pose.turn*Math.PI/2;
+      armPlacements[r.id]={position:origin(pose),yaw,socket:s?s.code:null};
+      if(!online)continue;
+      armsOf[network].push(r.id);
+      // 主網的手臂沿用 T1、T2（單號優先 T1）；其他組用自己組裡的換爪架
+      const preferred=Number(r.id.slice(1))%2?'T1':'T2',docks=toolDocks[network];
+      const t=[preferred,preferred==='T1'?'T2':'T1',...docks].find(id=>docks.includes(id));
+      if(!t)continue;
+      const home=['I1','I2'].includes(s.code)&&railLocations[s.code]?s.code:'HOME-'+r.id;
+      if(!service[home])service[home]={zone:'SERVICE',x:pose.x,z:pose.z};
+      armStart[r.id]=home;armToolDock[r.id]=t;armNetwork[r.id]=network;locate(home,s);
     }
   }
-  if(!Object.keys(armStart).length)issues.push('搬運手臂缺少連通的停靠位或換爪站');
+  if(!Object.values(armNetwork).includes(main))issues.push('搬運手臂缺少連通的停靠位或換爪站');
   const route=recipe.route.map(step=>{
     const type=Object.keys(catalog).find(k=>catalog[k].stage===step.id);
     const ids=[...(available[type]??[])],pref=layout.preferred[type];
     if(ids.includes(pref)){ids.splice(ids.indexOf(pref),1);ids.unshift(pref);}
-    if(!ids.length)issues.push(step.title+'：沒有接軌的'+catalog[type].label);
+    if(!ids.length){
+      for(const r of stranded.filter(r=>r.type===type))issues.push(`${r.id}（停靠位 ${seats.get(r.id)[0].code}）所在軌道沒有連到料倉`);
+      issues.push(step.title+'：沒有接軌的'+catalog[type].label);
+    }
     return {...step,machines:type==='wire'?ids.slice(0,1):ids};
   });
+  // 主網以外，工單要經過的組（有用到的機台，或位在去那裡的交接路線上）都要有能換爪的手臂
+  const served=new Set(),across=(id,from)=>handoffs.find(h=>h.id===id).faces.find(f=>f.network!==from).network;
+  for(const step of route)for(const id of step.machines){
+    for(let here=locationNetwork[id];here!==main;here=across(handoffRoute[here][main],here))served.add(here);
+  }
+  for(const id of served){
+    if(Object.values(armNetwork).includes(id))continue;
+    const step=route.find(st=>st.machines.some(m=>locationNetwork[m]===id));
+    if(!armsOf[id].length)issues.push(id+' 沒有手臂'+(step?'，'+step.title+'無法上下料':'，交接台無人接手'));
+    else issues.push((step?step.title:'交接')+' 需要'+gripName[step?.gripper??'PROTECT']+'，'+id+' 沒有換爪架');
+  }
   const activeId=route.find(s=>s.id==='WIRE')?.machines[0]??null;
   // Keep the validated original timetable for the shipped cell and saved A/B wire layouts.
   const originalEquipment=layout.modules.every(r=>r.type==='wire'||originals.has(r.id)&&same(r.pose,originals.get(r.id).pose));
   const originalWireDocks=ctx.units.filter(r=>r.type==='wire').every(r=>[null,'A','B'].includes(stations[r.id].socket));
   const originalStages=recipe.id===DEMO.recipe.id&&route.every((s,i)=>s.id==='WIRE'||s.machines.join()===DEMO.recipe.route[i].machines.join());
   const legacy=!issues.length&&originalEquipment&&originalWireDocks&&originalStages;
-  return {...DEMO,order,stations,recipe:{...recipe,quantity:order.quantity,route},service,armStart,armPlacements,armToolDock,
-    ...(!legacy&&{railNetwork:net,railLocations}),layoutRails:ctx.rails,activeWire:activeId,layoutIssues:issues};
+  const networks=networkIds.map(id=>({id,docks:ctx.stops.filter(s=>group.get(s.rail)===id).map(s=>s.code),
+    arms:armsOf[id],toolDocks:toolDocks[id]}));
+  return {...DEMO,order,stations,recipe:{...recipe,quantity:order.quantity,route},service,tools,armStart,armPlacements,armToolDock,
+    ...(!legacy&&{railNetwork:net,railLocations}),layoutRails:ctx.rails,activeWire:activeId,layoutIssues:issues,
+    networks,handoffs,handoffRoute,handoffFaces,locationNetwork,armNetwork,fixtures};
 }
 
 // Hermes 的 get_layout 讀這份（P1-5）：每個模組的穩定 ID、機型、位置與連接，空停靠位，布局問題。

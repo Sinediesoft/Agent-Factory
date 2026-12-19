@@ -220,7 +220,10 @@ test('full FG blocks completion without creating overflow or seventh piece', () 
   const result = buildSimulation(config);
   assert.equal(result.stock.FG, 2);
   assert.equal(result.pieces.length, 6);
-  assert.ok(validateSimulation(result).includes('Unfinished workpieces'));
+  // 沒有未來事件、也派不出任務：模擬停下來，報告每件工件在等 FG 空位，而不是丟例外
+  const [report] = validateSimulation(result);
+  assert.match(report, /^死鎖：/);
+  assert.match(report, /P03 在 \S+ 等 FG 料倉空位/);
   assert.ok(result.events.filter(e => e.type === 'placed' && e.dest === 'FG').length === 2);
 });
 

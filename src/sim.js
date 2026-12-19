@@ -5,6 +5,9 @@ import { networkPhases } from './rail-network.js';
 
 const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const isMachine = (id, c) => Boolean(c.stations[id]);
+// 交接台的進料面（XFER-01@A）屬於交接台；其他地點自己就是持有者
+const holderOf = (location, c) => c.handoffFaces?.[location] ?? location;
+const gripName = { ROUGH: '粗加工爪', PROTECT: '保護爪' };
 // 送進第 stage 道工序用那道的爪；做完全部工序送成品入庫，用最後一道的爪。
 const toolKind = (stage, c) => (c.recipe.route[stage] ?? c.recipe.route.at(-1)).gripper;
 export class ResourceCalendar {
@@ -150,12 +153,21 @@ export function buildSimulation(config = DEMO, options = {}) {
   const layout = config.railNetwork??makeTrackLayout(config);
   const calendar = new ResourceCalendar();
   const spans = [], events = [], tasks = [], agenda = [];
-  const pieces = Array.from({ length: quantity }, (_, i) => ({ id: `P${String(i + 1).padStart(2, '0')}`, stage: 0, location: 'RAW', reserved: false, done: false }));
+  // claim：工件已預約、還沒送到的最終目的地（跨軌道組時，中途停在交接台也保留著）
+  const pieces = Array.from({ length: quantity }, (_, i) => ({ id: `P${String(i + 1).padStart(2, '0')}`, stage: 0, location: 'RAW', reserved: false, done: false, claim: null }));
   const machines = Object.fromEntries(Object.keys(config.stations).map(id => [id, { id, piece: null, reserved: false, status: 'idle' }]));
   const stock = { RAW: quantity, WIP: 0, FG: 0 };
   const stockReserved = { RAW: 0, WIP: 0, FG: 0 };
   const arms = Object.fromEntries(Object.entries(config.armStart).map(([id,location]) => [id, { id, location, tool: null, busy: false }]));
   const toolDock=id=>config.armToolDock?.[id]??(id==='R1'?'T1':'T2');
+  // 軌道組（P2-3）。沒有分組資料的設定（DEMO）全部在同一組
+  const netOf = location => config.locationNetwork?.[location] ?? 'NET-1';
+  const armNet = id => config.armNetwork?.[id] ?? 'NET-1';
+  const handoffs = Object.fromEntries((config.handoffs ?? []).filter(h => config.handoffFaces?.[h.faces[0].location])
+    .map(h => [h.id, { ...h, piece: null, reserved: null }]));
+  const pickupFaces = piece => handoffs[piece.location]
+    ? handoffs[piece.location].faces.map(f => ({ location: f.location, network: f.network }))
+    : [{ location: piece.location, network: netOf(piece.location) }];
   const tools = config.tools.map(t => ({ ...t, heldBy: null, reservedBy: null }));
   let nextTask = 1, clock = 0, lastTick = 0, dispatches = 0;
   const addEvent = (tick, type, data = {}) => { events.push({ tick, type, ...data }); lastTick = Math.max(lastTick, tick); };
@@ -234,15 +246,35 @@ export function buildSimulation(config = DEMO, options = {}) {
     const available = step.machines.filter(id => !machines[id].piece && !machines[id].reserved);
     return available[0] ?? null;
   }
+  // 這一段搬運：從工件所在處取件，放到最終目的地；不在同一組軌道時先放到往那裡的交接台。
+  // 交接台占用或已預約時回傳 blocked，給死鎖報告用。
+  function leg(piece, final) {
+    let blocked = null;
+    for (const from of pickupFaces(piece)) {
+      if (netOf(final) === from.network) return { source: from.location, dest: final, network: from.network };
+      const hop = config.handoffRoute?.[from.network]?.[netOf(final)];
+      if (!hop || hop === piece.location) continue;
+      const h = handoffs[hop];
+      if (h.piece || h.reserved) { blocked ??= { handoff: hop, by: h.piece?.id ?? h.reserved }; continue; }
+      return { source: from.location, dest: h.faces.find(f => f.network === from.network).location, network: from.network, via: hop };
+    }
+    return { blocked };
+  }
+  function finalFor(piece) {
+    if (piece.claim) return { final: piece.claim.dest, buffered: piece.claim.buffered };
+    const dest = targetFor(piece);
+    if (dest && dest !== piece.location) return { final: dest, buffered: false };
+    if (isMachine(piece.location, config) && stock.WIP + stockReserved.WIP < config.stockCapacity.WIP)
+      return { final: 'WIP', buffered: true };
+    return null;
+  }
   function candidates() {
     const result = [];
     for (const piece of pieces) {
       if (piece.done || piece.reserved) continue;
       if (isMachine(piece.location, config) && machines[piece.location].status !== 'ready') continue;
-      const dest = targetFor(piece);
-      if (dest && dest !== piece.location) result.push({ piece, dest, buffered: false });
-      else if (isMachine(piece.location, config) && stock.WIP + stockReserved.WIP < config.stockCapacity.WIP)
-        result.push({ piece, dest: 'WIP', buffered: true });
+      const target = finalFor(piece), step = target && leg(piece, target.final);
+      if (step?.source) result.push({ piece, ...target, ...step });
     }
     result.sort((a, b) => b.piece.stage - a.piece.stage || Number(a.buffered) - Number(b.buffered)
       || (a.piece.location === 'WIP' ? -1 : 0) - (b.piece.location === 'WIP' ? -1 : 0)
@@ -272,20 +304,24 @@ export function buildSimulation(config = DEMO, options = {}) {
       cursor += duration;
       location = dock;
     }
-    trialRoute(location, candidate.piece.location);
-    const resources = [`dock:${candidate.piece.location}`, `sweep:${candidate.piece.location}`];
-    const firstActionTick = trial.earliest(resources, cursor, actionTotalTicks(candidate.piece.location, 'pick'));
+    trialRoute(location, candidate.source);
+    const resources = [`dock:${candidate.source}`, `sweep:${candidate.source}`];
+    const firstActionTick = trial.earliest(resources, cursor, actionTotalTicks(candidate.source, 'pick'));
     return { arm, tick: firstActionTick, changes: arm.tool?.kind === need ? 0 : 1 };
   }
   function scheduleTask(arm, candidate, now) {
-    const { piece, dest, buffered } = candidate;
-    const source = piece.location;
+    const { piece, source, dest, final, buffered, via } = candidate;
     const task = { id: `MOVE-${String(nextTask++).padStart(3, '0')}`, arm: arm.id, piece: piece.id,
-      source, dest, stage: piece.stage, neededTool: toolKind(piece.stage, config), accepted: now, buffered };
+      source, dest, final, stage: piece.stage, neededTool: toolKind(piece.stage, config), accepted: now, buffered };
     piece.reserved = true;
     arm.busy = true;
-    if (isMachine(dest, config)) machines[dest].reserved = true;
-    else stockReserved[dest]++;
+    // 最終目的地在出發時就預約，中途停在交接台也不放掉：交接台上的工件一定有地方去
+    if (!piece.claim) {
+      if (isMachine(final, config)) machines[final].reserved = true;
+      else stockReserved[final]++;
+      piece.claim = { dest: final, buffered };
+    }
+    if (via) handoffs[via].reserved = piece.id;
     addEvent(now, 'accepted', { taskId: task.id, arm: arm.id, piece: piece.id, source, dest });
     let cursor = scheduleTool(arm, task, task.neededTool, now);
     cursor = scheduleRoute(arm, task, arm.location, source, cursor);
@@ -310,6 +346,23 @@ export function buildSimulation(config = DEMO, options = {}) {
     }
     return task;
   }
+  // 行事曆裡沒有未來事件、也派不出任務時，每件沒完成的工件在等什麼
+  function waitingFor(piece) {
+    if (isMachine(piece.location, config) && machines[piece.location].status === 'processing') return `${piece.location} 加工完成`;
+    const target = finalFor(piece);
+    if (!target) {
+      const step = config.recipe.route[piece.stage];
+      if (!step) return 'FG 料倉空位';
+      const busy = step.machines.map(id => `${id}（${machines[id].piece?.id ?? '已預約'}）`);
+      return busy.length ? busy.join('、') : `${step.title} 機台`;
+    }
+    const step = leg(piece, target.final);
+    if (step.blocked) return `${step.blocked.handoff}（交接台，${step.blocked.by} 占用）`;
+    if (!step.source) return `通往 ${target.final} 的交接台`;
+    const network = step.network, armsHere = Object.values(arms).filter(a => armNet(a.id) === network);
+    if (!armsHere.length) return `${network} 的手臂`;
+    return `${gripName[toolKind(piece.stage, config)]}（${network}）`;
+  }
   function dispatch(now) {
     for (let n = 0; n < Object.keys(arms).length; n++) {
       const idle = Object.values(arms).filter(a => !a.busy);
@@ -317,7 +370,7 @@ export function buildSimulation(config = DEMO, options = {}) {
       if (!idle.length || !list.length) break;
       let chosen = null;
       for (const candidate of list) {
-        const estimates = idle.map(a => armEstimate(a, candidate))
+        const estimates = idle.filter(a => armNet(a.id) === candidate.network).map(a => armEstimate(a, candidate))
           .sort((x, y) => x.tick - y.tick || x.changes - y.changes || x.arm.id.localeCompare(y.arm.id));
         if (estimates.length && Number.isFinite(estimates[0].tick)) { chosen = { candidate, arm: estimates[0].arm }; break; }
       }
@@ -342,13 +395,21 @@ export function buildSimulation(config = DEMO, options = {}) {
       next.arm.location=next.park; next.arm.busy=false;
     } else if (next.type === 'task_finish') {
       const { task, arm, piece } = next;
-      if (piece.location !== task.source || !piece.reserved) throw new Error('Stale transfer event');
+      if (piece.location !== holderOf(task.source, config) || !piece.reserved) throw new Error('Stale transfer event');
+      const from = handoffs[holderOf(task.source, config)], to = handoffs[holderOf(task.dest, config)];
       if (isMachine(task.source, config)) {
         const machine = machines[task.source];
         if (machine.piece !== piece || machine.status !== 'ready') throw new Error('Source machine not ready');
         machine.piece = null; machine.status = 'idle';
+      } else if (from) {
+        if (from.piece !== piece) throw new Error('Stale handoff pickup');
+        from.piece = null;
       } else stock[task.source]--;
-      if (isMachine(task.dest, config)) {
+      if (task.dest === task.final) piece.claim = null;
+      if (to) {
+        if (to.piece || to.reserved !== piece.id) throw new Error(`${to.id} 超過容量`);
+        to.piece = piece; to.reserved = null;
+      } else if (isMachine(task.dest, config)) {
         const machine = machines[task.dest];
         if (machine.piece || !machine.reserved) throw new Error('Destination machine unavailable');
         machine.reserved = false; machine.piece = piece; machine.status = 'processing';
@@ -367,13 +428,15 @@ export function buildSimulation(config = DEMO, options = {}) {
         stock[task.dest]++;
         if (task.dest === 'FG') piece.done = true;
       }
-      piece.location = task.dest; piece.reserved = false;
+      piece.location = holderOf(task.dest, config); piece.reserved = false;
       arm.busy = task.dest==='FG' || task.dest==='WIP'; arm.location = task.dest;
       addEvent(clock, 'placed', { taskId: task.id, arm: arm.id, piece: piece.id, dest: task.dest, done: piece.done });
       addEvent(clock, 'task_completed', { taskId: task.id, arm: arm.id, piece: piece.id });
     }
     dispatch(clock);
   }
+  const deadlock = pieces.some(p => !p.done) ? { tick: clock, pieces: pieces.filter(p => !p.done).map(p => ({
+    piece: p.id, at: p.location, waitingFor: waitingFor(p) })) } : null;
   events.sort((a, b) => a.tick - b.tick || a.type.localeCompare(b.type));
   spans.sort((a, b) => a.start - b.start || a.end - b.end);
   const completions = events.filter(e => e.type === 'process_completed');
@@ -383,7 +446,7 @@ export function buildSimulation(config = DEMO, options = {}) {
     return [id,-Math.atan2(b[1]-a[1],b[0]-a[0])];
   }));
   const completedAtMinutes=ticksToSeconds(events.filter(e=>e.type==='placed' && e.done).at(-1)?.tick ?? lastTick,config)/60;
-  const result = { config, options, parkYaw, pieces, machines, arms, tools, stock, tasks, spans, events,
+  const result = { config, options, parkYaw, pieces, machines, arms, tools, stock, tasks, spans, events, deadlock,
     reservations: Object.fromEntries(calendar.intervals), durationTicks: lastTick,
     stats: { piecesDone: pieces.filter(p => p.done).length, processCompletions: completions.length,
       netProcessMinutes: completions.reduce((sum, e) => sum + config.recipe.route.find(s => s.id === e.step).seconds.reduce((a, b) => a + b, 0) / 60, 0),
@@ -393,8 +456,37 @@ export function buildSimulation(config = DEMO, options = {}) {
   return result;
 }
 
+export function deadlockText(deadlock) {
+  return '死鎖：' + deadlock.pieces.map(p => `${p.piece} 在 ${p.at} 等 ${p.waitingFor}`).join('；');
+}
+
+// 依事件重播每件工件的持有者（料倉、機台、交接台或手臂）：取件要從目前的持有者手上取，
+// 手臂一次只拿一件，交接台不超過容量
+function holderErrors({ config, events, options }) {
+  const errors = [], quantity = options.quantity ?? config.recipe.quantity;
+  const holder = Object.fromEntries(Array.from({ length: quantity }, (_, i) => [`P${String(i + 1).padStart(2, '0')}`, 'RAW']));
+  const count = h => Object.values(holder).filter(x => x === h).length;
+  const capacity = Object.fromEntries((config.handoffs ?? []).map(h => [h.id, h.capacity]));
+  for (const e of events) {
+    if (e.type === 'picked') {
+      const from = holderOf(e.source, config);
+      if (holder[e.piece] !== from) errors.push(`${e.piece} 在 ${holder[e.piece]}，${e.arm} 卻從 ${from} 取走`);
+      if (count(e.arm)) errors.push(`${e.arm} 同時持有兩件工件`);
+      holder[e.piece] = e.arm;
+    } else if (e.type === 'placed') {
+      const to = holderOf(e.dest, config);
+      if (holder[e.piece] !== e.arm) errors.push(`${e.piece} 不在 ${e.arm} 手上，卻由它放到 ${to}`);
+      holder[e.piece] = to;
+      if (Object.hasOwn(capacity, to) && count(to) > capacity[to]) errors.push(`${to} 超過容量 ${capacity[to]}`);
+      if (config.stations[to] && count(to) > 1) errors.push(`${to} 同時放了兩件工件`);
+    }
+  }
+  return errors;
+}
+
 export function validateSimulation(result) {
-  const errors = [];
+  if (result.deadlock) return [deadlockText(result.deadlock)];
+  const errors = holderErrors(result);
   const { config, pieces, stock, events, tasks, reservations } = result;
   const quantity = result.options.quantity ?? config.recipe.quantity;
   if (pieces.length !== quantity) errors.push('Unexpected quantity');
