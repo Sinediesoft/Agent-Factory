@@ -59,3 +59,33 @@ export function readingFor({ scenario, operation, attempt, code, date, replaced 
   }
   return { datamatrix, ocr };
 }
+
+// 情境選單（P3-5，主企劃 7.7；P4.2 改成一鍵按鈕）。注入目標依當批的工序解析：P03 的第 3 道工序
+// （PM6、PC6 是線割，SP3 是品檢），找不到 P03 時用第一件。錯件放進的是下一件。
+//   讀不到注入 3 次：自動重讀耗盡停線，停線後再讀（第 4 次）就讀得到，也可以人工放行
+//   低信心、字元混淆注入 1 次：重讀成功，只報一次工
+//   MES 逾時：進站第 1 次逾時（MES 已記帳），重送拿回原結果；遲到：回應慢但沒逾時
+//   重送：進站確認後用原 ID 再送報工與辨識；亂序：讀值前先送還不該送的出站
+export const PRESETS = Object.freeze([
+  ['baseline', '正常', () => []],
+  ['swap', '錯件', (at, next) => [{ kind: 'swap', at, actual_piece: next }]],
+  ['unreadable', '讀不到', at => [{ kind: 'unreadable', at, times: 3 }]],
+  ['low_confidence', '低信心', at => [{ kind: 'low_confidence', at, times: 1 }]],
+  ['ocr_confusion', '字元混淆', at => [{ kind: 'ocr_confusion', at, times: 1 }]],
+  ['mes_timeout', 'MES 逾時', at => [{ kind: 'mes_timeout', at, call: 'track_in', times: 1 }]],
+  ['duplicate', '重送', at => [{ kind: 'duplicate', at }]],
+  ['out_of_order', '亂序', at => [{ kind: 'out_of_order', at }]],
+  ['late', '遲到', at => [{ kind: 'late', at, call: 'track_in', times: 1 }]],
+].map(([name, label, inject]) => Object.freeze({ name, label, inject })));
+
+// operations：這批第 1 版的工序（production-run.js 的 operationsOf）。回 Scenario；找不到目標時 inject 指向不存在的工序，
+// 由 missingTargets 擋下
+export function presetScenario(name, operations) {
+  const preset = PRESETS.find(p => p.name === name) ?? PRESETS[0];
+  const pieces = [...new Set(operations.map(op => op.piece))].sort();
+  const piece = pieces.includes('P03') ? 'P03' : pieces[0];
+  const route = operations.filter(op => op.piece === piece).sort((a, b) => a.index - b.index);
+  const step = route[Math.min(2, route.length - 1)]?.step ?? 'WIRE';
+  const next = pieces[(pieces.indexOf(piece) + 1) % pieces.length] ?? 'P04';
+  return { name: preset.name, seed: 1, inject: preset.inject({ step, piece }, next) };
+}

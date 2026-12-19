@@ -65,15 +65,52 @@ export function belongs(run, event) {
 const RESULTS = ['match', 'mismatch', 'unreadable', 'low_confidence'];
 const FINAL = new Set(['completed', 'terminated']);
 const RECOGNITION_STOP = new Set(['mismatch', 'unconfirmed']);
+export const MES_STOP = new Set(['mes_failed', 'mes_rejected']);
 
-// 停線原因排除了沒：辨識造成的停線要等該工序最後一次辨識一致（換件或重新辨識）
-// 隔離了那一件也算排除
+// 這道工序可以送進站了沒：最後一次辨識一致，或停線中人工放行過、之後沒有讀到錯件（主企劃 7.1 第 2 點）
+const cleared = progress => {
+  const last = progress.recognitions.at(-1)?.result;
+  return last === 'match' || (progress.release !== null && last !== 'mismatch');
+};
+// MES 停線的那一道關卡過了沒。interlock.call 是失敗的呼叫：派工查詢失敗時那道還沒有辨識，查到後的第一次辨識就是證據
+const MES_GATE = { get_dispatch: p => p.recognitions.length > 0, track_in: p => p.trackIn, track_out: p => p.trackOut };
+
+// 停線原因排除了沒（主企劃 7.1.1）：
+//   錯件、重讀耗盡：該工序最後一次辨識一致（換件或重新辨識），或重讀耗盡後人工放行；隔離了那一件也算
+//   MES 失敗：失敗的那一道關卡在停線中重試成功、入了帳。MES 遲到的成功只入帳，不自動恢復
+//   P3-5 前的 MES 停線沒記 call，照舊只看待確認交易
 function causeCleared(run, state) {
-  const { interlock } = state;
+  const { interlock } = state, op = interlock.operation_id, progress = state.operations[op];
+  if (MES_STOP.has(interlock.reason)) return !interlock.call || MES_GATE[interlock.call](progress);
   if (!RECOGNITION_STOP.has(interlock.reason)) return true;
-  const op = interlock.operation_id;
   if ((inEffect(run, state).isolate ?? []).some(x => op.startsWith(`${x.piece}-`))) return true;
-  return state.operations[op]?.recognitions.at(-1)?.result === 'match';
+  return cleared(progress);
+}
+// MES 報工平常只在生產中；停線中只收 MES 停線那一道、那一種呼叫的重試（人工重試 MES）
+const mesWrite = (run, state, event) => state.status === 'running' ? null
+  : state.status === 'stopped' && MES_STOP.has(state.interlock.reason) && state.interlock.operation_id === event.operation_id
+    && state.interlock.call === event.type.slice('mes.'.length) ? null : 'not_running';
+
+// 人工處置（intervention.recorded，主企劃 7.1.1、7.4）：只在停線中，操作人必填，只對停線的那一道
+//   replace 換件：錯件或重讀耗盡時，把機台裡的工件換成派工的那一件，之後要重新辨識一致
+//   release 人工放行：只在重讀耗盡（不是錯件、不是 MES 失敗），要有理由、讀過至少一次（派工已確認）、最後一次不是錯件；
+//     只對這一批這一道一次，進站時隨報工送給 MES，原讀值照樣保留
+//   retry_mes 人工重試 MES：只是紀錄（重試本身是 MES 交易），留下操作人與結果
+const INTERVENTIONS = {
+  replace: (state, progress) => !RECOGNITION_STOP.has(state.interlock.reason) ? 'not_allowed' : progress.replaced ? 'repeat' : null,
+  release: (state, progress, event) => state.interlock.reason !== 'unconfirmed' ? 'release_forbidden'
+    : progress.release ? 'repeat' : !progress.recognitions.length ? 'not_read'
+    : progress.recognitions.at(-1).result === 'mismatch' ? 'release_forbidden' : !event.note?.trim() ? 'note_required' : null,
+  retry_mes: () => null,
+};
+function interventionProblem(run, state, event) {
+  if (state.status !== 'stopped') return 'not_stopped';
+  const rule = INTERVENTIONS[event.action];
+  if (!rule) return 'unknown_action';
+  if (!event.operator?.trim()) return 'operator_required';
+  if (event.action === 'retry_mes') return null;
+  if (event.operation_id !== state.interlock.operation_id) return 'not_allowed';
+  return rule(state, state.operations[event.operation_id], event);
 }
 const whileRunning = (run, state) => state.status === 'running' ? null : 'not_running';
 // 現在卡在哪個 tick 的關卡：還沒過的關卡裡最早的；全部過了是 null
@@ -94,8 +131,8 @@ function gateProblem(run, state, event) {
   if (event.type === 'recognition.completed')
     return event.attempt === progress.recognitions.length + 1 ? null : 'wrong_attempt';
   if (out) return null;
-  // 進站：自己這道辨識一致，而且同一 tick 其他還沒進站的工序也都讀完且一致（主企劃 7.1 第 3 點）
-  const matched = id => state.operations[id].recognitions.at(-1)?.result === 'match';
+  // 進站：自己這道辨識一致（或人工放行），而且同一 tick 其他還沒進站的工序也都讀完且一致（主企劃 7.1 第 3 點）
+  const matched = id => cleared(state.operations[id]);
   if (!matched(op.id)) return 'not_matched';
   const sameTick = inEffect(run, state).operations.filter(o => o.start === tick && !state.operations[o.id].trackIn);
   return sameTick.every(o => matched(o.id)) ? null : 'gate_unconfirmed';
@@ -134,9 +171,10 @@ const publishProblem = (run, state, event) => event.schedule_revision !== state.
 const RULES = {
   'production.started': (run, state) => state.status === 'ready' ? null : 'not_ready',
   'recognition.completed': (run, state) => ['running', 'stopped'].includes(state.status) ? null : 'not_running', // 停線中可重新辨識
-  'mes.track_in': whileRunning,
-  'mes.track_out': whileRunning,
+  'mes.track_in': mesWrite,
+  'mes.track_out': mesWrite,
   'interlock.raised': whileRunning,
+  'intervention.recorded': interventionProblem,
   'production.resumed': (run, state) => state.status !== 'stopped' ? 'not_stopped' : causeCleared(run, state) ? null : 'cause_unresolved',
   'schedule.revised': revisionProblem,
   'schedule.published': publishProblem,
@@ -173,11 +211,13 @@ function apply(state, event) {
   else if (event.type === 'production.completed') state.status = 'completed';
   else if (event.type === 'schedule.revised') state.revision = event.revision;
   else if (event.type === 'schedule.published') state.published = event.schedule_revision;
+  else if (event.type === 'intervention.recorded' && event.action === 'replace') op.replaced = true;
+  else if (event.type === 'intervention.recorded' && event.action === 'release') op.release = event;
 }
 
 // 回 { status, tick, seq, operations, interlock, done, counts, ignored, fault, published, pending }；seq 是最後一筆入帳事件的序號
 //   status：ready 還沒開始、running、stopped 停線中、completed、terminated（後兩者是終態）
-//   operations[id] = { recognitions: 事件（依 seq）, trackIn, trackOut }
+//   operations[id] = { recognitions: 事件（依 seq）, trackIn, trackOut, replaced: 換過件, release: 人工放行的事件或 null }
 //   revision：摺疊到最後生效的排程版本；operations 含各版出現過的工序（ID 改排不換），關卡只看生效版本
 //   done：配方最後一道出站成功的工件（主企劃 7.1 第 4 點）；isolated：隔離的工件
 //   fault：第一筆不合法的事件 { event_id, seq, reason }；有 fault 時狀態停在它之前，nextAction 回 null
@@ -192,7 +232,7 @@ export function foldRun(run, events, { pending = [] } = {}) {
     if (!seen || event.seq < seen.seq) unique.set(event.event_id, event);
   }
   const every = run.revisions.flatMap(r => r.operations);
-  const operations = Object.fromEntries(every.map(op => [op.id, { recognitions: [], trackIn: false, trackOut: false }]));
+  const operations = Object.fromEntries(every.map(op => [op.id, { recognitions: [], trackIn: false, trackOut: false, replaced: false, release: null }]));
   const state = { status: 'ready', tick: 0, seq: 0, revision: run.revisions[0].revision, published: 0, operations,
     interlock: null, fault: null, pending: [] };
   const ordered = [...unique.values()].sort((a, b) => a.seq - b.seq || a.event_id.localeCompare(b.event_id));
@@ -239,12 +279,32 @@ export function nextAction(run, state) {
   if (!open.length) return { kind: 'complete', tick: inEffect(run, state).durationTicks };
   const tick = open[0].tick, here = open.filter(g => g.tick === tick);
   for (const { operation } of here.filter(g => g.kind === 'track_in')) {
-    const seen = state.operations[operation.id].recognitions, last = seen.at(-1)?.result;
-    if (last === 'match') continue;
+    const progress = state.operations[operation.id], seen = progress.recognitions, last = seen.at(-1)?.result;
+    if (cleared(progress)) continue;
     if (last === 'mismatch') return { kind: 'interlock', tick, operation, reason: 'mismatch' };
     if (seen.length > run.settings.recognitionRetries) return { kind: 'interlock', tick, operation, reason: 'unconfirmed' };
     return { kind: 'read', tick, operation, attempt: seen.length + 1 };
   }
   const { kind, operation } = here[0];
   return { kind, tick, operation };
+}
+
+// 停線面板的按鈕（P3-5）：每種處置現在能不能做，回 { action: null | 原因代碼 }。跟批次帳寫入前同一個 check，
+// 按鈕與入口同一套規則。operator、note 是面板上填的；reread 是重新辨識（重讀耗盡或錯件時），
+// retry_mes 是 MES 停線或還有待確認交易時。resume 的 mes_pending 由 state.pending 判斷（批次帳給）
+export function dispositions(run, state, { operator = '', note = '' } = {}) {
+  if (state.status !== 'stopped' || state.fault) return null;
+  const lock = state.interlock, op = lock.operation_id && planned(run, state, lock.operation_id);
+  const at = { seq: state.seq + 1, sim_tick: state.tick, operation_id: lock.operation_id ?? null, operator };
+  const intervene = (action, extra = {}) => check(run, state, { ...at, type: 'intervention.recorded', action, ...extra });
+  const attempt = op ? state.operations[op.id].recognitions.length + 1 : 0;
+  return {
+    reread: !RECOGNITION_STOP.has(lock.reason) ? 'not_allowed' : !operator.trim() ? 'operator_required'
+      : check(run, state, { ...at, type: 'recognition.completed', station: op.station, sim_tick: op.start, attempt }),
+    replace: intervene('replace'),
+    release: intervene('release', { note }),
+    retry_mes: MES_STOP.has(lock.reason) || state.pending.length ? intervene('retry_mes') : 'not_allowed',
+    resume: check(run, state, { ...at, type: 'production.resumed' }),
+    terminate: null,
+  };
 }

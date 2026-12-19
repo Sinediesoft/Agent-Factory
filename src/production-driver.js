@@ -8,9 +8,9 @@
 //
 // 執行（running）與停線（stopped）時時鐘只跟著關卡走，不能跳時、重設；完成或終止後進入回看，可以跳時，不送任何事件。
 import { PlaybackClock } from './playback.js';
-import { nextAction } from './production-run.js';
+import { dispositions, nextAction } from './production-run.js';
 import { judge } from './recognition.js';
-import { readingFor } from './scenario-readings.js';
+import { injectionsAt, readingFor } from './scenario-readings.js';
 
 export const LIVE = new Set(['running', 'stopped']);
 export const FINAL = new Set(['completed', 'terminated']);
@@ -67,6 +67,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
   let error = null;         // 上一次失敗的說明（生產列顯示）
   let history = [];
   const dispatchTries = new Map(); // 派工查詢是讀取，次數由瀏覽器自己算
+  let deliveries = [];      // 情境 duplicate、out_of_order 的額外送出與回覆，只核對不推進
   const changed = () => onChange();
 
   const id = () => batch?.run.id;
@@ -128,13 +129,14 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
     return { outcome: 'failed', reason: 'mes_rejected', reply };
   }
 
-  // 派工查詢：瀏覽器自己算次數，間隔照批次設定
-  async function dispatch(op) {
+  // 派工查詢：瀏覽器自己算次數，間隔照批次設定。manual 是停線中人工重試：只查一次，不等間隔
+  async function dispatch(op, { manual = false } = {}) {
     const tries = (dispatchTries.get(op.id) ?? 0) + 1, { retries, backoffMs } = batch.run.settings.mes;
     wait = { text: waitText('get_dispatch', op, tries), until: 0 };
     changed();
     const reply = await api.mes(id(), 'get_dispatch', { operation_id: op.id });
     if (reply.ok) { dispatchTries.delete(op.id); wait = null; return reply; }
+    if (manual) { dispatchTries.set(op.id, tries); wait = null; return { failed: 'mes_failed', reply }; }
     if (!UNKNOWN.has(reply.code) || tries > retries) return { failed: reply.code === 'timeout' ? 'mes_failed' : 'mes_rejected', reply };
     dispatchTries.set(op.id, tries);
     wait = { text: waitText('get_dispatch', op, tries + 1), until: now() + backoffMs[Math.min(tries, backoffMs.length) - 1] };
@@ -144,23 +146,39 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
   const interlock = (tick, operation_id, reason, detail = {}) =>
     post('interlock.raised', { sim_tick: tick, operation_id, reason, ...detail });
 
+  // 情境的送出故障（主企劃 11.3）：duplicate 進站確認後用原 ID 再送一次報工與辨識，out_of_order 讀值前先送還不該送的出站。
+  // 回覆只記下來核對（批次帳與 MES 依 event_id 去重、依關卡拒絕），不推進
+  const faulty = (op, kind) => injectionsAt(batch.run.scenario, op).some(x => x.kind === kind);
+  async function probe(kind, op, send) {
+    const reply = await send();
+    deliveries.push({ kind, operation_id: op.id, ok: reply.ok, code: reply.code ?? null, replayed: Boolean(reply.replayed) });
+  }
+
+  // 讀值、判定、記一筆辨識。第 1 次先取派工（派工查詢失敗回 { failed }）；fields 是人工重新辨識時的操作人
+  async function read(op, attempt, tick, fields = {}, { manual = false } = {}) {
+    let expected = { code: batch.run.recipeCode, piece: op.piece, date: batch.run.date };
+    if (attempt === 1) {
+      if (faulty(op, 'out_of_order') && !deliveries.some(d => d.kind === 'out_of_order' && d.operation_id === op.id))
+        await probe('out_of_order', op, () => api.mes(id(), 'track_out', { operation_id: op.id }));
+      const got = await dispatch(op, { manual });
+      if (!got || got.failed) return got;
+      expected = { ...expected, code: got.recipe_code, piece: got.operation.piece };
+    }
+    const reading = readingFor({ scenario: batch.run.scenario, operation: op, attempt, code: batch.run.recipeCode,
+      date: batch.run.date, replaced: batch.state.operations[op.id].replaced });
+    const { result, reason } = judge(reading, expected, batch.run.settings.thresholds);
+    const reply = await recognition({ sim_tick: tick, operation_id: op.id, attempt, station: op.station, step: op.step,
+      expected_piece: expected.piece, reading, result, ...(reason && { reason }), ...fields });
+    if (!reply.ok) error = `辨識紀錄被拒絕：${reply.code}`;
+    return reply;
+  }
+
   // 做 nextAction 的一步。做完一定重讀批次帳
   async function perform(action) {
     const { kind, tick, operation: op } = action;
     if (kind === 'read') {
-      let expected = { code: batch.run.recipeCode, piece: op.piece, date: batch.run.date };
-      if (action.attempt === 1) {
-        const got = await dispatch(op);
-        if (!got) return;
-        if (got.failed) return interlock(tick, op.id, got.failed, { code: got.reply.code });
-        expected = { ...expected, code: got.recipe_code, piece: got.operation.piece };
-      }
-      const reading = readingFor({ scenario: batch.run.scenario, operation: op, attempt: action.attempt,
-        code: batch.run.recipeCode, date: batch.run.date });
-      const { result, reason } = judge(reading, expected, batch.run.settings.thresholds);
-      const reply = await recognition({ sim_tick: tick, operation_id: op.id, attempt: action.attempt,
-        station: op.station, step: op.step, expected_piece: expected.piece, reading, result, ...(reason && { reason }) });
-      if (!reply.ok) error = `辨識紀錄被拒絕：${reply.code}`;
+      const got = await read(op, action.attempt, tick);
+      if (got?.failed) return interlock(tick, op.id, got.failed, { call: 'get_dispatch', code: got.reply.code });
       return;
     }
     if (kind === 'track_in' || kind === 'track_out') {
@@ -168,7 +186,11 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
       if (out.outcome === 'failed') {
         wait = null;
         await refresh();
-        if (status() === 'running') await interlock(tick, op.id, out.reason, { code: out.reply.code });
+        if (status() === 'running') await interlock(tick, op.id, out.reason, { call: kind, code: out.reply.code });
+      } else if (out.outcome === 'ok' && kind === 'track_in' && faulty(op, 'duplicate')) {
+        const last = batch.state.operations[op.id].recognitions.at(-1);
+        await probe('duplicate', op, () => api.mes(id(), 'track_in', { operation_id: op.id }));
+        if (last) await probe('duplicate', op, () => api.event(id(), last));
       }
       return;
     }
@@ -192,6 +214,19 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
       }
     })().catch(e => { error = e.message; }).finally(() => { busy = null; changed(); });
   }
+
+  // 停線中的人工處置：先過停線面板同一個檢查（dispositions），同時只做一件，做完重讀批次帳
+  async function intervene(action, form, fn) {
+    if (status() !== 'stopped' || busy) return;
+    const blocked = dispositions(batch.run, batch.state, form)[action];
+    if (blocked) { error = `${action} 不能做：${blocked}`; return changed(); }
+    error = null;
+    busy = fn().catch(e => { error = e.message; }).then(() => refresh()).finally(() => { busy = null; changed(); });
+    changed();
+    return busy;
+  }
+  const record = (action, operator, fields = {}) => post('intervention.recorded',
+    { sim_tick: batch.state.tick, operation_id: batch.state.interlock.operation_id ?? null, action, operator, ...fields });
 
   async function publish() {
     for (let guard = 0; guard < 20; guard++) {
@@ -241,7 +276,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
       }
     },
     async open(runId) {
-      batch = null; wait = null; error = null; busy = null; dispatchTries.clear();
+      batch = null; wait = null; error = null; busy = null; dispatchTries.clear(); deliveries = [];
       clock = new PlaybackClock(0);
       await refresh(runId);
       if (batch) clock.seek(FINAL.has(status()) ? clock.durationTicks : batch.state.tick);
@@ -279,23 +314,49 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
       return clock.tick;
     },
     gates: tick => batch ? gateStatuses(batch.run, batch.state, tick) : {},
-    // 恢復：先用原 ID 核對所有待確認交易（重整前送出、還沒有結果的），全部確認了才記恢復
-    async resume() {
-      if (status() !== 'stopped' || busy) return;
-      error = null;
+    // 停線面板（P3-5）每個按鈕能不能按：production-run.js 的 dispositions，跟批次帳寫入前同一個 check
+    dispositions: form => batch ? dispositions(batch.run, batch.state, form) : null,
+    get deliveries() { return deliveries; },
+    // 人工處置（主企劃 7.1.1）。每一步都記操作人；做完都要按「恢復生產」才繼續，播放鍵解不開停線
+    // 重新辨識：停線那一道再讀一次（換件後就讀到正確的工件）。派工查詢失敗的停線用 retryMes
+    reread: operator => intervene('reread', { operator }, async () => {
+      const op = revisionOf().operations.find(o => o.id === batch.state.interlock.operation_id);
+      const got = await read(op, batch.state.operations[op.id].recognitions.length + 1, op.start, { operator }, { manual: true });
+      if (got?.failed) error = `MES 派工查詢失敗：${got.reply.code}`;
+    }),
+    replace: operator => intervene('replace', { operator }, () => record('replace', operator)),
+    release: (operator, note) => intervene('release', { operator, note }, () => record('release', operator, { note: note.trim() })),
+    // 人工重試 MES：用原 event_id 重送每筆待確認交易；MES 停線那一道若沒有交易（被拒絕或派工查詢失敗）就重送那一個呼叫。
+    // 成功只入帳，不恢復
+    retryMes: operator => intervene('retry_mes', { operator }, async () => {
+      const lock = batch.state.interlock, results = [];
       for (const t of batch.transactions.filter(t => t.state !== 'confirmed')) {
         const reply = await api.mes(id(), t.method, { ...retryBody(batch.run, t), manual: true });
-        if (!reply.ok) error = `MES 交易 ${t.event_id} 還沒確認：${reply.code}`;
+        results.push(reply.ok ? 'ok' : reply.code);
+      }
+      const op = lock.operation_id && revisionOf().operations.find(o => o.id === lock.operation_id);
+      const open = lock.call && op && !batch.transactions.some(t => t.event_id === `${id()}:${op.id}:${lock.call}`);
+      if (lock.call === 'get_dispatch' && op && !batch.state.operations[op.id].recognitions.length) {
+        const got = await read(op, 1, op.start, { operator }, { manual: true });
+        results.push(got?.failed ? got.reply.code : 'ok');
+      } else if (open && lock.call !== 'get_dispatch') {
+        const reply = await api.mes(id(), lock.call, { operation_id: op.id, manual: true });
+        results.push(reply.ok ? 'ok' : reply.code);
       }
       await refresh();
-      if (batch.state.pending.length) return changed();
-      const reply = await post('production.resumed', { sim_tick: batch.state.tick });
+      const failed = results.filter(r => r !== 'ok');
+      if (failed.length) error = `MES 重試沒有成功：${failed.join('、')}`;
+      await record('retry_mes', operator, { result: failed.length ? failed.join(',') : 'ok' });
+    }),
+    // 恢復：停線原因排除、待確認交易清零才記恢復（主企劃 7.1.1）。這裡不替使用者重試 MES
+    resume: operator => intervene('resume', { operator }, async () => {
+      const reply = await post('production.resumed', { sim_tick: batch.state.tick, operator });
       if (reply.ok) { wait = null; dispatchTries.clear(); clock.seek(batch.state.tick); clock.play(); }
-      await refresh();
-    },
-    async terminate(reason = 'operator') {
+    }),
+    async terminate(reason = 'operator', { operator, note } = {}) {
       if (FINAL.has(status()) || !batch || busy) return;
-      const reply = await post('production.terminated', { sim_tick: batch.state.tick, reason });
+      const reply = await post('production.terminated', { sim_tick: batch.state.tick, reason,
+        ...(operator && { operator }), ...(note?.trim() && { note: note.trim() }) });
       if (reply.ok) { wait = null; clock.pause(); }
       await refresh();
     },

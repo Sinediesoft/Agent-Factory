@@ -89,10 +89,25 @@
               <p class="production-text" id="production-text" role="status"></p>
               <button type="button" id="production-start" class="primary" hidden>▶ 開始生產</button>
               <button type="button" id="production-new" hidden>再生產一批</button>
-              <button type="button" id="production-resume" hidden>恢復生產</button>
-              <button type="button" id="production-terminate" hidden>終止批次</button>
+              <select id="production-scenario" aria-label="情境"></select>
               <select id="production-history" aria-label="歷史批次"></select>
             </div>
+            <section class="stop-panel" id="stop-panel" role="alertdialog" aria-label="停線處置" hidden>
+              <dl class="stop-facts" id="stop-facts"></dl>
+              <div class="stop-form">
+                <label>操作人<input id="stop-operator" autocomplete="off" maxlength="40"></label>
+                <label class="stop-note">理由<input id="stop-note" autocomplete="off" maxlength="200" placeholder="人工放行必填；終止時記為終止原因"></label>
+              </div>
+              <div class="stop-actions">
+                <button type="button" id="stop-reread">重新辨識</button>
+                <button type="button" id="stop-replace">換件</button>
+                <button type="button" id="stop-retry">重試 MES</button>
+                <button type="button" id="stop-release">人工放行</button>
+                <button type="button" id="stop-resume" class="primary">恢復生產</button>
+                <button type="button" id="stop-terminate" class="danger">終止批次</button>
+              </div>
+              <ol class="stop-log" id="stop-log" aria-label="處置紀錄"></ol>
+            </section>
             <p class="save-warning" id="save-warning" role="alert" hidden><span id="save-warning-text"></span><button type="button" id="save-retry">重試儲存</button></p>
             <div class="scene-well">
               <div class="scene-wrap" id="scene-wrap">

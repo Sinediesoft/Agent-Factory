@@ -7,21 +7,35 @@ const REASON_TEXT = { cause_unresolved: '停線原因還沒排除', mes_pending:
 
 // production：驅動端，null 是靜態版。canCreate()：正式布局能不能建批次（回原因字串或 null）。
 // create()：用正式布局建一批（「再生產一批」）。reviewing()：3D 現在是不是在播這一批（草稿有改動或在編輯時播草稿）。
-// onPick(id)：歷史選單選了一批（'' 是清掉），看板與甘特圖切過去
-export function mountProductionBar({ production, canCreate, create, reviewing, onPick = () => {} }) {
+// onPick(id)：歷史選單選了一批（'' 是清掉），看板與甘特圖切過去。
+// scenarios()：情境選單 [{ name, label, missing }]（missing 是找不到注入目標的原因）；scenario()：下一批要用的情境；
+// onScenario(name)：選了情境（P3-5，主企劃 7.7）。停線的恢復與終止在停線面板（stop-panel.js）
+export function mountProductionBar({ production, canCreate, create, reviewing, onPick = () => {},
+  scenarios = () => [], scenario = () => 'baseline', onScenario = () => {} }) {
   const $ = id => document.getElementById(id);
   const root = $('production-bar'), idEl = $('production-id'), statusEl = $('production-status'), text = $('production-text');
-  const startBtn = $('production-start'), newBtn = $('production-new'), resumeBtn = $('production-resume');
-  const stopBtn = $('production-terminate'), historySelect = $('production-history');
-  let historyKey = '';
+  const startBtn = $('production-start'), newBtn = $('production-new'), historySelect = $('production-history');
+  const scenarioSelect = $('production-scenario');
+  let historyKey = '', scenarioKey = '';
 
   startBtn.addEventListener('click', () => production?.start());
   newBtn.addEventListener('click', () => create());
-  resumeBtn.addEventListener('click', () => production?.resume());
-  stopBtn.addEventListener('click', () => {
-    if (confirm(`終止批次 ${production.batch.run.id}？終止後沒有後續加工，未完成的工件不算完工。`)) production.terminate();
-  });
   historySelect.addEventListener('change', () => { render(); onPick(historySelect.value); });
+  scenarioSelect.addEventListener('change', () => onScenario(scenarioSelect.value));
+
+  // 生產中與停線時顯示這一批的情境（不能換）；其他時候是下一批要用的情境，就緒時換情境會重建這一批
+  function renderScenario(batch) {
+    const list = scenarios(), live = ['running', 'stopped'].includes(batch?.state.status);
+    const key = JSON.stringify(list);
+    if (key !== scenarioKey) {
+      scenarioKey = key;
+      scenarioSelect.replaceChildren(...list.map(s => Object.assign(new Option(`情境：${s.label}`, s.name),
+        { disabled: Boolean(s.missing), title: s.missing ?? '' })));
+    }
+    scenarioSelect.value = live ? batch.run.scenario.name : scenario();
+    scenarioSelect.disabled = !production || live || production.busy;
+    scenarioSelect.title = live ? `批次 ${batch.run.id} 用這個情境，完成或終止後才能換` : '下一批用的情境；就緒時換情境會重建這一批';
+  }
 
   function line(batch) {
     const { state, run } = batch, total = run.revisions[0].operations.length;
@@ -30,7 +44,7 @@ export function mountProductionBar({ production, canCreate, create, reviewing, o
     if (state.status === 'stopped') {
       const lock = state.interlock, where = lock.operation_id ? ` · ${lock.operation_id}` : '';
       const pending = state.pending.length ? ` · 待確認 MES 交易 ${state.pending.length} 筆` : '';
-      return `停線：${STOP_TEXT[lock.reason] ?? lock.reason}${where}${pending}`;
+      return `停線：${STOP_TEXT[lock.reason] ?? lock.reason}${where}${pending} · 在下方停線面板處置`;
     }
     if (state.status === 'running') return `${production.wait?.text ?? '依時刻表前進'} · ${counts}`;
     return `${counts} · ${reviewing() ? '回看中，可以拖時間軸' : '3D 顯示草稿；捨棄草稿或關掉編輯後回看這一批'}`;
@@ -52,8 +66,7 @@ export function mountProductionBar({ production, canCreate, create, reviewing, o
       idEl.textContent = '—';
       statusEl.textContent = '停用';
       text.textContent = '靜態版沒有生產服務：只能預排回放。正式生產要在本機用 npm run dev 開啟。';
-      for (const b of [startBtn, newBtn, resumeBtn, stopBtn, historySelect]) b.disabled = true;
-      resumeBtn.hidden = stopBtn.hidden = true;
+      for (const b of [startBtn, newBtn, historySelect, scenarioSelect]) b.disabled = true;
       return;
     }
     const batch = production.batch, status = batch?.state.status ?? 'none';
@@ -75,8 +88,7 @@ export function mountProductionBar({ production, canCreate, create, reviewing, o
     newBtn.textContent = status === 'none' ? '建立批次' : '再生產一批';
     newBtn.disabled = Boolean(blocked) || production.busy;
     newBtn.title = blocked ?? '';
-    resumeBtn.hidden = stopBtn.hidden = status !== 'stopped';
-    resumeBtn.disabled = stopBtn.disabled = production.busy;
+    renderScenario(batch);
     historySelect.disabled = !production.history.length;
     renderHistory(production.history, batch?.run.id);
   }

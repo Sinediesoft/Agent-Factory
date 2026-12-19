@@ -31,8 +31,9 @@ import { mountOptionTable } from './option-table.js';
 import { mountResourcePanel } from './resource-panel.js';
 import { FINAL, LIVE, createProductionDriver, productionClient } from './production-driver.js';
 import { newRun, operationsOf } from './production-run.js';
-import { BASELINE } from './scenario-readings.js';
+import { PRESETS, missingTargets, presetScenario } from './scenario-readings.js';
 import { mountProductionBar } from './production-bar.js';
+import { mountStopPanel } from './stop-panel.js';
 import { drawGantt, ganttCounts, ganttModel, moveGantt } from './gantt.js';
 import { batchTrace, latencySummary, latestRecognition, mountProductionBoard, orderSummary, viewSignature } from './production-board.js';
 
@@ -1177,9 +1178,27 @@ function applyDraftNow(){
 }
 // 批次帶著正式布局、資源與時刻表的工序（newRun），批次帳給代號
 const batchBlock=()=>!production?null:production.applyBlock()??(live.run.stats?null:'正式布局不能生產：'+live.problems[0]);
+// 情境選單（P3-5）：下一批用哪個情境，注入目標依正式布局的工序解析（P03 第 3 道）
+let scenarioName='baseline',scenarioCache=null;
+function scenarioOptions(){
+  if(scenarioCache?.run!==live.run){
+    const ops=live.run.stats?operationsOf(live.run):[];
+    scenarioCache={run:live.run,list:PRESETS.map(p=>{
+      const lost=ops.length?missingTargets(presetScenario(p.name,ops),ops):[];
+      return {name:p.name,label:p.label,missing:lost.length?`${plan.applied.orderId} 沒有 ${lost[0].piece} 的 ${lost[0].step}`:null};})};
+  }
+  return scenarioCache.list;
+}
+// 就緒還沒開始時換情境就重建這一批（舊的記終止）；三單展示中只記下來給下一批
+function pickScenario(name){
+  scenarioName=name;
+  if(production?.status()==='ready'&&!showcase?.running())createBatch(false);
+  else productionBar.render();
+}
 async function createBatch(autoStart=false){
   if(batchBlock())return;
-  const {id,date,...input}=newRun({id:'new',orderId:plan.applied.orderId,date:'',sim:live.run,scenario:BASELINE});
+  const scenario=presetScenario(scenarioName,operationsOf(live.run));
+  const {id,date,...input}=newRun({id:'new',orderId:plan.applied.orderId,date:'',sim:live.run,scenario});
   const run=await production.create({...input,recipeVersion:plan.applied.recipeVersion,layout:plan.applied.layout,
     resources:plan.applied.resources},{autoStart});
   if(run)showcase?.bound(run.id,run.orderId);
@@ -1408,6 +1427,7 @@ const showcaseHost={
 };
 showcase=createShowcase({storage:sessionStorage,host:showcaseHost,onChange:()=>{syncShowcaseControls();updateDraftBar();showcasePanel?.render();}});
 showcasePanel=mountShowcasePanel({showcase,planner:plannerName,
+  batch:()=>production?.batch&&{id:production.batch.run.id,status:production.batch.state.status},
   hermesTimes:request=>hermes&&!request.startsWith('script-')?planTimes(hermes.state.timeline,request):null});
 function syncShowcaseControls(){
   const running=showcase.running();
@@ -1442,7 +1462,9 @@ syncShowcaseControls();
 // 正式批次（P3-3）：驅動端每次狀態變了就來這裡。3D 要不要換成播批次（開始生產、停線、完成後回看）由 sceneSource 決定，
 // 換了才重畫；重畫只換場景，不碰批次的時鐘（CR-08）
 productionBar=mountProductionBar({production,canCreate:batchBlock,create:()=>createBatch(false),reviewing:()=>Boolean(sceneBatch),
-  onPick:pickHistory});
+  onPick:pickHistory,scenarios:scenarioOptions,scenario:()=>scenarioName,onScenario:pickScenario});
+// 停線面板（P3-5）：停線時才出現，處置按鈕問驅動端的 dispositions
+const stopPanel=production?mountStopPanel({production}):null;
 // 看板（P3-4）：工件履歷、辨識統計、MES 連線。MES 連線讀 /production/status，批次帳有變動時最多每秒讀一次
 let mesStatus=null,mesPolled=-Infinity;
 const productionBoard=mountProductionBoard({getView:boardView,mesStatus:()=>mesStatus,
@@ -1472,6 +1494,7 @@ function renderBoard(){
 function syncProduction(){
   production.clock.rate=Number($('speed-select').value);
   productionBar.render();
+  stopPanel?.render();
   if(!modelsReady)return; // 模型還沒載入時不能換場景；載入完會再來一次
   const received=performance.now(),batch=production.batch,signature=viewSignature(batch);
   if(production.locked()&&editMode){moduleEditor.cancel();setEditMode(false);}

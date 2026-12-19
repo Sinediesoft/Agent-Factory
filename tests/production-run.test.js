@@ -105,7 +105,7 @@ test('only the current batch and schedule revision move progress, once per event
   const state = foldRun(run, events);
   assert.deepEqual(state.ignored, { duplicate: 1, other_batch: 2, other_revision: 2 });
   assert.deepEqual({ ...state.operations[op.id], recognitions: state.operations[op.id].recognitions.length },
-    { recognitions: 1, trackIn: true, trackOut: false });
+    { recognitions: 1, trackIn: true, trackOut: false, replaced: false, release: null });
   assert.equal(state.fault, null);
 });
 
@@ -329,4 +329,46 @@ test('an isolated piece is never counted as finished, and its cancelled operatio
   assert.equal(ended.events.filter(e => e.type === 'mes.track_in' && e.operation_id.startsWith('P03-')).length,
     kept.filter(o => o.piece === 'P03').length, '取消的工序沒有進站');
   assert.equal(ended.state.counts.trackIn, 42 - 7 + kept.filter(o => o.piece === 'P03').length);
+});
+
+// P3-5：MES 停線只收那一道那一種呼叫的重試，入帳也不恢復；人工放行只對停線那一道（CR-02、CR-03）
+test('while stopped for MES, only the failed call of that operation is recorded, and the line still needs resume', () => {
+  const run = runOf('SO-002'), full = drive(run).events;
+  const op = run.revisions[0].operations.find(o => o.piece === 'P01' && o.index === 1);
+  const cut = full.findIndex(e => e.type === 'mes.track_in' && e.operation_id === op.id);
+  const stop = append(run, full.slice(0, cut), 'interlock.raised', { operation_id: op.id, reason: 'mes_failed', call: 'track_in', sim_tick: op.start });
+  const state = foldRun(run, stop);
+  const other = run.revisions[0].operations.find(o => o.piece === 'P02' && o.index === 1);
+  assert.equal(check(run, state, append(run, stop, 'production.resumed').at(-1)), 'cause_unresolved');
+  assert.equal(check(run, state, makeEvent(run, state.seq + 1, 'mes.track_out', { sim_tick: op.end, operation_id: op.id, station: op.station }, now)), 'not_running');
+  assert.equal(check(run, state, makeEvent(run, state.seq + 1, 'mes.track_in', { sim_tick: other.start, operation_id: other.id, station: other.station }, now)), 'not_running');
+  const retried = [...stop, makeEvent(run, state.seq + 1, 'mes.track_in', { sim_tick: op.start, operation_id: op.id, station: op.station }, now)];
+  const after = foldRun(run, retried);
+  assert.deepEqual([after.status, after.fault, after.operations[op.id].trackIn], ['stopped', null, true]);
+  assert.equal(nextAction(run, after), null, '入帳也不恢復');
+  const resumed = drive(run, append(run, retried, 'production.resumed'));
+  assert.equal(resumed.state.status, 'completed');
+  // P3-5 以前的 MES 停線沒有 call：照舊只看待確認交易，舊批次重播不會變成 fault
+  const legacy = append(run, full.slice(0, cut), 'interlock.raised', { operation_id: op.id, reason: 'mes_failed', sim_tick: op.start });
+  assert.equal(foldRun(run, append(run, legacy, 'production.resumed')).fault, null);
+});
+
+test('a release is recorded only for the stopped operation after an unconfirmed read, and lets exactly that operation track in', () => {
+  const run = runOf('SO-002', one('unreadable', { times: 99 })), { events, state } = drive(run);
+  const stuck = state.interlock.operation_id, op = run.revisions[0].operations.find(o => o.id === stuck);
+  const at = fields => makeEvent(run, state.seq + 1, 'intervention.recorded', { sim_tick: state.tick, operation_id: stuck,
+    action: 'release', operator: '王小明', note: '目視確認', ...fields }, now);
+  assert.equal(check(run, state, at({ note: '' })), 'note_required');
+  assert.equal(check(run, state, at({ operator: ' ' })), 'operator_required');
+  assert.equal(check(run, state, at({ operation_id: 'P01-ROUGH-01' })), 'not_allowed');
+  assert.equal(check(run, state, at({ action: 'skip' })), 'unknown_action');
+  const released = [...events, at()];
+  const after = foldRun(run, released);
+  assert.equal(after.operations[stuck].release.operator, '王小明');
+  assert.equal(check(run, after, { ...at(), seq: after.seq + 1 }), 'repeat');
+  const ended = drive(run, append(run, released, 'production.resumed'));
+  assert.equal(ended.state.status, 'completed');
+  assert.equal(ended.state.operations[stuck].recognitions.length, 3, '放行不補讀，原讀值保留');
+  assert.ok(ended.state.operations[stuck].trackIn);
+  assert.equal(op.station, ended.events.find(e => e.type === 'mes.track_in' && e.operation_id === stuck).station);
 });

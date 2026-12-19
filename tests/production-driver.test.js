@@ -119,9 +119,9 @@ test('exhausted MES retries stop the line; terminating ends the batch, counts no
   assert.equal(d.batch.state.interlock.reason, 'mes_failed');
   assert.equal(d.batch.state.interlock.operation_id, first.id);
   assert.match(d.applyBlock(), /停線中/);
-  await d.resume();
-  assert.equal(d.status(), 'stopped', '待確認交易沒結清不能恢復');
-  assert.match(d.error, /還沒確認/);
+  await d.resume('本機操作員');
+  assert.equal(d.status(), 'stopped', '進站沒確認、待確認交易沒結清不能恢復');
+  assert.match(d.error, /resume 不能做：cause_unresolved/);
   await d.terminate();
   assert.equal(d.status(), 'terminated');
   assert.deepEqual(d.batch.state.done, []);

@@ -38,10 +38,10 @@ export class MockMes {
 
   // 情境注入（只有 MockMes 有）：injections 是情境的 inject，這裡只看 mes_timeout 與 late，
   //   { kind, at: { piece, step }, call: 'track_in' | 'track_out' | 'get_dispatch' | 'report_exception', times = 1, delay_ms }
-  // 前 times 次呼叫延後 delay_ms 回應（mes_timeout 預設是逾時的兩倍）。times 大於重試次數就是一直失敗。
+  // 前 times 次呼叫延後 delay_ms 回應（mes_timeout 預設是逾時的兩倍，late 預設是逾時的一半：慢但趕得上）。times 大於重試次數就是一直失敗。
   inject(production_run_id, injections) {
     const faults = injections.filter(i => i.kind === 'mes_timeout' || i.kind === 'late').map(i => ({
-      ...i, times: i.times ?? 1, hits: 0, delay: i.delay_ms ?? (i.kind === 'mes_timeout' ? this.#timeoutMs * 2 : 0) }));
+      ...i, times: i.times ?? 1, hits: 0, delay: i.delay_ms ?? this.#timeoutMs * (i.kind === 'mes_timeout' ? 2 : 0.5) }));
     this.#faults.set(production_run_id, faults);
   }
 

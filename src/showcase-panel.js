@@ -18,10 +18,12 @@ const PHASE = {
 };
 
 // showcase：changeover.js 的控制器。planner()：目前的規劃者名稱。hermesTimes(request)：該請求的 planTimes，沒有時回 null。
-export function mountShowcasePanel({ showcase, planner, hermesTimes }) {
+// batch()：這一單綁定的批次 { id, status }（停線時寫要先處置，P3-5）
+export function mountShowcasePanel({ showcase, planner, hermesTimes, batch = () => null }) {
   const bar = $('showcase-bar'), steps = $('showcase-steps'), list = $('changeover-list');
   let listSignature = '';
 
+  const stoppedBatch = state => { const b = batch(); return b?.id === state.runId && b.status === 'stopped'; };
   function renderBar(state) {
     bar.hidden = !state || state.phase === 'stopped';
     if (bar.hidden) return;
@@ -36,7 +38,8 @@ export function mountShowcasePanel({ showcase, planner, hermesTimes }) {
     $('showcase-detail').textContent = {
       planning: `${planner()}正在規劃第 ${state.index + 1} 單 ${orderName(id)}${state.settled ? '，播完改動就能確認' : ''}`,
       confirm: `推薦方案已經在草稿裡，檢查後按 3D 畫面上的「確認套用」`,
-      producing: next ? `批次完成後自動帶下一單 ${orderName(next)}` : '最後一單，批次完成就結束',
+      producing: stoppedBatch(state) ? `批次 ${state.runId} 停線：在停線面板處置並按「恢復生產」，完成後才帶${next ? `下一單 ${orderName(next)}` : '結束'}`
+        : next ? `批次完成後自動帶下一單 ${orderName(next)}` : '最後一單，批次完成就結束',
       paused: state.reason,
       finished: '兩次換線的成績與三批履歷在下方「換線紀錄」',
     }[state.phase] ?? '';

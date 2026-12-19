@@ -25,8 +25,8 @@ create table if not exists transactions (event_id text primary key, production_r
   created_at text not null, updated_at text not null);
 `;
 // 瀏覽器能直接寫的事件；mes.* 與 schedule.published 只由 MES 確認產生
-const LOCAL = new Set(['production.started', 'recognition.completed', 'interlock.raised', 'production.resumed',
-  'production.terminated', 'production.completed', 'schedule.revised']);
+const LOCAL = new Set(['production.started', 'recognition.completed', 'interlock.raised', 'intervention.recorded',
+  'production.resumed', 'production.terminated', 'production.completed', 'schedule.revised']);
 // MES 寫入確認後記哪一種事件；report_exception 只記在交易上，不影響進度
 const CONFIRMS = { publish_schedule: 'schedule.published', track_in: 'mes.track_in', track_out: 'mes.track_out' };
 const READS = ['get_work_order', 'get_dispatch', 'get_genealogy'];
@@ -211,10 +211,13 @@ export class ProductionLedger {
     const op = run.revisions.find(r => r.revision === state.revision).operations.find(o => o.id === body.operation_id);
     if (!op) return fail('unknown_operation');
     const common = { ...base, schedule_revision: state.revision, operation_id: op.id, piece: op.piece, station: op.station };
+    // 進站帶最後一次辨識；人工放行的話也帶放行（操作人、理由），MES 履歷保留原讀值與放行依據
     if (method === 'track_in') {
-      const last = state.operations[op.id].recognitions.at(-1);
+      const { recognitions, release } = state.operations[op.id], last = recognitions.at(-1);
+      const recognition = last && { result: last.result, attempt: last.attempt, event_id: last.event_id,
+        ...(release && { release: { event_id: release.event_id, operator: release.operator, note: release.note } }) };
       return { ok: true, request: { ...common, event_id: `${run.id}:${op.id}:track_in`, sim_tick: op.start,
-        recognition: last ? { result: last.result, attempt: last.attempt, event_id: last.event_id } : null } };
+        recognition: recognition ?? null } };
     }
     if (method === 'track_out') return { ok: true, request: { ...common, event_id: `${run.id}:${op.id}:track_out`, sim_tick: op.end } };
     if (typeof body.event_id !== 'string' || !body.event_id.startsWith(`${run.id}:`) || typeof body.result !== 'string')

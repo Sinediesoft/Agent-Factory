@@ -57,12 +57,14 @@ export function latestRecognition(view) {
   return out;
 }
 
-// 一件工件的履歷：走過的站（依預排先後）、每次讀值與信心、MES 狀態
+// 一件工件的履歷：走過的站（依預排先後）、每次讀值與信心（人工重新辨識帶操作人）、換件與人工放行、MES 狀態
 export function pieceHistory(view, piece) {
   return revisionOf(view).operations.filter(op => op.piece === piece).sort((a, b) => a.start - b.start).map(op => ({
     id: op.id, step: op.step, station: op.station, start: op.start, end: op.end, ...operationProgress(view, op),
     readings: view.state.operations[op.id].recognitions.map(e => ({ attempt: e.attempt, result: e.result, reason: e.reason ?? null,
-      datamatrix: e.reading.datamatrix, ocr: e.reading.ocr })),
+      datamatrix: e.reading.datamatrix, ocr: e.reading.ocr, operator: e.operator ?? null })),
+    interventions: view.events.filter(e => e.type === 'intervention.recorded' && e.operation_id === op.id && e.action !== 'retry_mes')
+      .map(e => ({ action: e.action, operator: e.operator, note: e.note ?? null })),
   }));
 }
 
@@ -70,12 +72,14 @@ export function pieceHistory(view, piece) {
 const EVENT_TEXT = { 'production.started': '開始生產', 'production.resumed': '恢復生產', 'production.completed': '批次完成',
   'production.terminated': '批次終止', 'schedule.published': '派工確認', 'schedule.revised': '改排發布',
   'mes.track_in': 'MES 進站', 'mes.track_out': 'MES 出站' };
+const INTERVENTION_TEXT = { replace: '換件', release: '人工放行', retry_mes: '重試 MES' };
 const RESULT_TEXT = { match: '一致', mismatch: '錯件', unreadable: '讀不到', low_confidence: '低信心' };
 export function batchTrace(view, limit = 12) {
   return view.events.slice(-limit).reverse().map(e => ({ tick: e.sim_tick, seq: e.seq,
     text: e.type === 'recognition.completed' ? `辨識${RESULT_TEXT[e.result] ?? e.result} · ${e.operation_id} ${e.station} 第 ${e.attempt} 次`
       : e.type === 'interlock.raised' ? `停線 · ${STOP_TEXT[e.reason] ?? e.reason}${e.operation_id ? ` ${e.operation_id}` : ''}`
-      : `${EVENT_TEXT[e.type] ?? e.type}${e.operation_id ? ` · ${e.operation_id} ${e.station ?? ''}` : ''}` }));
+      : e.type === 'intervention.recorded' ? `處置 · ${INTERVENTION_TEXT[e.action] ?? e.action}${e.operation_id ? ` ${e.operation_id}` : ''} · ${e.operator}${e.note ? `：${e.note}` : ''}`
+      : `${EVENT_TEXT[e.type] ?? e.type}${e.operation_id ? ` · ${e.operation_id} ${e.station ?? ''}` : ''}${e.operator ? ` · ${e.operator}` : ''}${e.note ? `：${e.note}` : ''}` }));
 }
 
 // 更新延遲（主企劃 11.5.2）：每次收到批次帳的新狀態（辨識、MES 回應、本機狀態變更）記收到時間，
@@ -133,9 +137,11 @@ export function mountProductionBoard({ getView, mesStatus, offline = null }) {
       const mesLine = el('div', 'piece-step-mes',
         `進站 ${MES_TEXT[h.mesIn] ?? '—'} · 出站 ${MES_TEXT[h.mesOut] ?? '—'} · ${h.id}`);
       const reads = h.readings.length ? h.readings.map(r => el('div', 'piece-read',
-        `第 ${r.attempt} 次 ${RESULT_TEXT[r.result]}${r.reason ? `（${r.reason}）` : ''} · 微碼 ${r.datamatrix.text ?? '讀不到'} ${pct(r.datamatrix.confidence)} · 字元 ${r.ocr.text ?? '讀不到'} ${pct(r.ocr.confidence)}`))
+        `第 ${r.attempt} 次 ${RESULT_TEXT[r.result]}${r.reason ? `（${r.reason}）` : ''} · 微碼 ${r.datamatrix.text ?? '讀不到'} ${pct(r.datamatrix.confidence)} · 字元 ${r.ocr.text ?? '讀不到'} ${pct(r.ocr.confidence)}${r.operator ? ` · 人工 ${r.operator}` : ''}`))
         : [el('div', 'piece-read muted', h.recognition === 'pending' ? '等辨識結果' : '還沒到這一站')];
-      row.append(head, ...reads, mesLine);
+      const acts = h.interventions.map(a => el('div', 'piece-read intervention',
+        `${INTERVENTION_TEXT[a.action]} · ${a.operator}${a.note ? `：${a.note}` : ''}`));
+      row.append(head, ...reads, ...acts, mesLine);
       return row;
     });
     history.replaceChildren(el('h4', null, `${picked} 履歷`), ...rows);
