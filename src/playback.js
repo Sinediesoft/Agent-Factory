@@ -4,7 +4,9 @@ import { frontFixture, frontTransferPose, railSample } from './cnc-front-transfe
 
 import {exchangePose, storeTransferPose} from './robot-motion.js';
 
-export function stateAt(sim, tick) {
+// gates：正式批次的關卡狀態（production-driver.js 的 gateStatuses），{ 機台: 'awaiting_recognition' | 'awaiting_track_in' |
+// 'awaiting_track_out' }。到了加工起點還沒進站的機台不算加工中，到了終點還沒出站的不算加工完成
+export function stateAt(sim, tick, gates = null) {
   const config = sim.config || DEMO;
   const quantity = sim.options.quantity ?? config.recipe.quantity;
   const piece = Object.fromEntries(Array.from({ length: quantity }, (_, i) => {
@@ -104,6 +106,7 @@ export function stateAt(sim, tick) {
       }
     }
   }
+  for (const [id, status] of Object.entries(gates ?? {})) if (machines[id]) machines[id].status = status;
   for (const machine of Object.values(machines)) if (machine.faulted) machine.status = 'fault';
   return { tick, pieces: piece, machines, arms, stock, handoffs, recent: recent.slice(-12) };
 }

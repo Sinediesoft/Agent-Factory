@@ -1,12 +1,16 @@
 export function machineLampState(status) {
   if (status === 'fault') return 'red';
   if (status === 'processing') return 'green';
-  if (status === 'ready') return 'orange';
+  if (status === 'ready' || GATES[status]) return 'orange';
   return null;
 }
 
+// 正式批次的關卡（P3-3）：時鐘停在這裡等辨識與 MES 確認
+const GATES = { awaiting_recognition: '待辨識', awaiting_track_in: '待進站', awaiting_track_out: '待出站' };
+
 export function machineStatusText(status, type = '') {
   if (status === 'fault') return '異常';
+  if (GATES[status]) return GATES[status];
   if (status === 'processing') return '運行中';
   if (status === 'ready') return type === 'CMM' ? '品檢完成・等待收料' : '加工完成・等待收料';
   return '待機';

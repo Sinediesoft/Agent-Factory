@@ -14,7 +14,7 @@ const seconds = ms => ms == null ? '—' : `${(ms / 1000).toFixed(1)} 秒`;
 const LIMIT_MS = 10 * 60 * 1000 + 5000; // 換線總耗時門檻 10 分 5 秒（主企劃 11.5.1，12-19 放寬）
 const orderName = id => `${id} ${ORDERS[id].recipe.title}`;
 const PHASE = {
-  planning: '規劃中', confirm: '方案可確認', producing: '回放生產中', paused: '已暫停', finished: '三單完成', stopped: '已結束',
+  planning: '規劃中', confirm: '方案可確認', producing: '生產中', paused: '已暫停', finished: '三單完成', stopped: '已結束',
 };
 
 // showcase：changeover.js 的控制器。planner()：目前的規劃者名稱。hermesTimes(request)：該請求的 planTimes，沒有時回 null。
@@ -36,7 +36,7 @@ export function mountShowcasePanel({ showcase, planner, hermesTimes }) {
     $('showcase-detail').textContent = {
       planning: `${planner()}正在規劃第 ${state.index + 1} 單 ${orderName(id)}${state.settled ? '，播完改動就能確認' : ''}`,
       confirm: `推薦方案已經在草稿裡，檢查後按 3D 畫面上的「確認套用」`,
-      producing: next ? `回放完成後自動帶下一單 ${orderName(next)}` : '最後一單，回放完成就結束',
+      producing: next ? `批次完成後自動帶下一單 ${orderName(next)}` : '最後一單，批次完成就結束',
       paused: state.reason,
       finished: '兩次換線的成績與三批履歷在下方「換線紀錄」',
     }[state.phase] ?? '';
@@ -79,7 +79,7 @@ export function mountShowcasePanel({ showcase, planner, hermesTimes }) {
     if (record.batch) {
       const done = state.index > record.index || state.phase === 'finished';
       rows.push(['批次', `${record.batch.pieces} 件 × 工序共 ${record.batch.operations} 次，模擬完工 ${record.batch.completedMinutes} 分鐘`
-        + `${record.batch.lateMinutes ? `（晚交 ${record.batch.lateMinutes}）` : '（準時）'}${done ? ' · 回放完成' : ' · 回放中'}`]);
+        + `${record.batch.lateMinutes ? `（晚交 ${record.batch.lateMinutes}）` : '（準時）'}${record.runId ? ` · ${record.runId}` : ''}${done ? ' · 完成' : ' · 生產中'}`]);
     }
     const dl = el('dl');
     for (const [k, v] of rows) dl.append(el('dt', k), el('dd', v));

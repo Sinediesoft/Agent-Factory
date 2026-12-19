@@ -29,6 +29,10 @@ import { mountHermesPanel } from './hermes-panel.js';
 import { runTool } from './agent-tools.js';
 import { mountOptionTable } from './option-table.js';
 import { mountResourcePanel } from './resource-panel.js';
+import { FINAL, LIVE, createProductionDriver, productionClient } from './production-driver.js';
+import { newRun, operationsOf } from './production-run.js';
+import { BASELINE } from './scenario-readings.js';
+import { mountProductionBar } from './production-bar.js';
 
 const $ = id => document.getElementById(id);
 const playbackGauge=$('playback-gauge'), gaugeValue=$('gauge-value');
@@ -40,7 +44,8 @@ function paintRange(input) {
 document.addEventListener('input',event=>{
   if(event.target.matches('input[type="range"]')) paintRange(event.target);
 });
-const runText={ready:'排程就緒',running:'模擬回放中',paused:'回放已暫停',blocked:'布局尚未接軌',draft:'草稿未套用 · 套用後才能回放',complete:'六件完成 · 排程通過'};
+const runText={ready:'排程就緒',running:'模擬回放中',paused:'回放已暫停',blocked:'布局尚未接軌',draft:'草稿未套用 · 套用後才能回放',complete:'六件完成 · 排程通過',
+  'batch-running':'正式生產中','batch-stopped':'停線中','batch-completed':'批次完成 · 回看','batch-terminated':'批次已終止 · 回看'};
 const armStatusText={offline:'未接軌',idle:'待機',accepted:'已接單',executing:'執行中',travel:'行進中',branch:'進出支軌',turntable:'轉盤定位',action:'取放料',tool:'換爪',wait:'等候'};
 const navLinks=[...document.querySelectorAll('.main-nav a')];
 const navSections=navLinks.map(link=>document.querySelector(link.hash));
@@ -68,19 +73,55 @@ function readLayout(key){try{return localStorage.getItem(key);}catch{return null
 // 草稿與正式布局（plan-state.js）。live 是正式布局的時刻表：回放、甘特圖與完工時間都讀它。
 // 場景畫的是草稿：layout、config、sim 跟著草稿。草稿有未套用的改動時 sim 是草稿試算，回放鎖住。
 let plan=restorePlan(readLayout(planKey),{legacyLayout:readLayout(factoryLayoutKey),oldWire:readLayout(wireLayoutKey)});
-const savePlan=()=>{try{localStorage.setItem(planKey,JSON.stringify(plan));}catch{}};
+// 存檔失敗（容量滿、被禁止）時畫面要說「只存在記憶體」並能重試，不能假裝存好了（CR-07）
+let saveError=null;
+function savePlan(){
+  try{localStorage.setItem(planKey,JSON.stringify(plan));saveError=null;}
+  catch(error){saveError=error.name||error.message;}
+  const box=$('save-warning');box.hidden=!saveError;
+  if(saveError)$('save-warning-text').textContent=`草稿與正式布局只存在記憶體：瀏覽器存檔失敗（${saveError}），重新整理會遺失。`;
+  return !saveError;
+}
 savePlan();
+$('save-retry').addEventListener('click',savePlan);
 let live=runLayout(plan.applied.layout,plan.applied.orderId,plan.applied.resources);
 // 訂單選單選的是草稿要規劃的訂單；正式布局要等套用才換訂單（P2-8）
 const orderSelect=$('order-select');
 orderSelect.replaceChildren(...Object.values(ORDERS).map(o=>new Option(`${o.id} ${o.recipe.title} · ${o.quantity} 件 · 交期 ${o.dueMinutes} 分`,o.id)));
 orderSelect.value=plan.draft.orderId;
 let layout,config,sim,preview,changes,applyProblems=[];
+// 正式批次（P3-3）：驅動端擁有批次的時鐘與關卡，3D 在生產與停線時改播批次快照（CR-08）。靜態版沒有生產服務，是 null
+const production=import.meta.env.DEV?createProductionDriver({api:productionClient(),onChange:()=>syncProduction()}):null;
+let sceneBatch=null; // 3D 正在播的批次代號；null 時播草稿試算或正式布局的預排
+let productionBar=null;
+let editMode=false;
+// 批次不存時刻表（D4）：用快照的布局重跑。程式改過、算出的工序跟批次不同時，畫面註明以紀錄為準
+const batchRuns=new Map();
+function batchRun(run){
+  if(!batchRuns.has(run.id)){
+    const out=runLayout(run.layout,run.orderId,run.resources);
+    const same=Boolean(out.run.stats)&&JSON.stringify(operationsOf(out.run))===JSON.stringify(run.revisions[0].operations);
+    batchRuns.set(run.id,{...out,recomputed:!same});
+  }
+  return batchRuns.get(run.id);
+}
+// 生產與停線時一定播批次；完成或終止後回看，草稿有改動或在編輯時改看草稿
+function sceneSource(){
+  const batch=production?.batch,status=batch?.state.status;
+  if(!batch?.run.layout)return null;
+  return LIVE.has(status)||(FINAL.has(status)&&!changes.length&&!editMode)?batch.run.id:null;
+}
 function showDraft(){
   layout=plan.draft.layout;changes=draftChanges(plan);
-  preview=changes.length?runLayout(layout,plan.draft.orderId,plan.draft.resources):live;
+  sceneBatch=sceneSource();
+  if(sceneBatch){preview=batchRun(production.batch.run);layout=production.batch.run.layout;}
+  else preview=changes.length?runLayout(layout,plan.draft.orderId,plan.draft.resources):live;
   ({config}=preview);sim=preview.run;
 }
+// CR-08：跳時、重設、試播都先問這裡。3D 在播批次時，預覽時鐘與試播都不能動（批次的回看走驅動端）
+const previewLocked=()=>Boolean(sceneBatch);
+const sceneTick=()=>sceneBatch?production.clock.tick:playback.tick;
+const sceneState=(tick=sceneTick())=>stateAt(sim,tick,sceneBatch?production.gates(tick):null);
 showDraft();
 let {processSpans,turntableSpans,armTrials}=indexRun(sim);
 let playback=new PlaybackClock(sim.durationTicks);
@@ -232,7 +273,7 @@ function setMonitorCamera(){
   document.querySelector('.scene-overlay span:first-child').textContent=monitorOverlayText();
   applyMonitorCutaway();
   if(monitorMode)setFocusButton(monitorView==='inside'?monitorInsideModeButton:monitorButton);
-  updatePanel(stateAt(sim,playback.tick));
+  updatePanel(sceneState());
 }
 function monitorOverlayText(){
   return monitorView==='outside'
@@ -243,7 +284,7 @@ function applyMonitorCutaway(){
   const inside=monitorMode&&monitorView==='inside';
   const selectedId=monitorTargetSelect.value;
   const areaTargets=new Set(monitorAreaList.find(area=>area.id===monitorZoneSelect.value).targets);
-  const selectedPieces=new Set(Object.entries(stateAt(sim,playback.tick).pieces)
+  const selectedPieces=new Set(Object.entries(sceneState().pieces)
     .filter(([,piece])=>piece.location===selectedId&&!piece.carriedBy).map(([id])=>workpieceMeshes[id]));
   // Isolate the machine interior; in exterior feeds, remove machines from other areas.
   for(const child of modelRoot.children){
@@ -308,7 +349,7 @@ function openMonitor(view){
   sceneWrap.classList.add('monitor-view');controls.enabled=false;
   document.querySelector('.scene-overlay span:first-child').textContent=monitorOverlayText();
   setMonitorCamera();resize();
-  updatePanel(stateAt(sim,playback.tick));
+  updatePanel(sceneState());
 }
 function openMachineInterior(id){
   const station=config.stations[id];
@@ -327,6 +368,7 @@ monitorTargetSelect.addEventListener('change',()=>{demoStopTick=null;setMonitorC
 monitorInsideButton.addEventListener('click',()=>{if(monitorInsideButton.disabled)return;monitorView='inside';syncMonitorViewControls();setMonitorCamera();});
 monitorOutsideButton.addEventListener('click',()=>{demoStopTick=null;monitorView='outside';syncMonitorViewControls();setMonitorCamera();});
 monitorDemoButton.addEventListener('click',()=>{
+  if(previewLocked())return;
   const id=monitorTargetSelect.value;
   const cycle=processCycleAt(id,playback.tick)||processCycleAt(id,processSpans[id]?.[0]?.start);
   if(!cycle)return;
@@ -334,7 +376,7 @@ monitorDemoButton.addEventListener('click',()=>{
   playback.seek(playback.tick>=cycle.start&&playback.tick<cycle.end?playback.tick:cycle.start);
   demoStopTick=cycle.end;
   playback.play();
-  updatePanel(stateAt(sim,playback.tick));
+  updatePanel(sceneState());
 });
 monitorSizeInput.addEventListener('input',()=>{
   monitorSize=Number(monitorSizeInput.value);
@@ -480,10 +522,13 @@ function fillTrialPicker(selected) {
   if([...trialPicker.options].some(o=>o.value===selected))trialPicker.value=selected;
 }
 function syncPlaybackControls(editing=Boolean(moduleEditor?.editing)) {
-  const locked=editing||!sim.stats||changes.length>0;
-  for(const id of ['play-btn','reset-btn','seek','speed-select','monitor-demo-btn','cnc-trial-station']) $(id).disabled=locked;
+  // 播批次時：生產與停線鎖住時間軸（倍率可調），回看可以拖；試播一律停用（CR-08）
+  const locked=editing||!sim.stats||(sceneBatch?production.locked():changes.length>0);
+  for(const id of ['play-btn','reset-btn','seek']) $(id).disabled=locked;
+  $('speed-select').disabled=editing||!sim.stats||(!sceneBatch&&changes.length>0);
+  for(const id of ['monitor-demo-btn','cnc-trial-station']) $(id).disabled=locked||previewLocked();
   const needsShell=config.stations[trialPicker.value]?.type==='CNC';
-  $('cnc-shell-demo').disabled=locked||!modelsReady||(needsShell&&!cncShellReady);
+  $('cnc-shell-demo').disabled=locked||previewLocked()||!modelsReady||(needsShell&&!cncShellReady);
   $('cnc-shell-demo').textContent=armTrials[trialPicker.value]?'手臂試播':'上下料試播';
 }
 fillTrialPicker(shellStationId);
@@ -541,6 +586,7 @@ function installRobodrillExterior(group, shell, machine) {
 }
 
 $('cnc-shell-demo').addEventListener('click', () => {
+  if(previewLocked())return;
   if(armTrials[trialPicker.value]){
     enterGlobalView();
     armTrial=armTrials[trialPicker.value];trialMachiningWindow=null;
@@ -578,7 +624,7 @@ $('cnc-shell-demo').addEventListener('click', () => {
   $('speed-select').value = '2';
   demoStopTick = unloading.tick;
   playback.play();
-  updatePanel(stateAt(sim, playback.tick));
+  updatePanel(sceneState());
 });
 const modelFiles={CNC:'cnc',GRIND:'grind',WIRE:'wire',EDM:'edm',CMM:'cmm'};
 const movingParts={
@@ -657,7 +703,7 @@ Promise.all([...Object.values(modelFiles),'robot','track'].map(name=>loadModel(m
         jaw.position.z=Math.sign(jaw.position.z)*(.25+(rough?.055:.060)+.04);
       modelRoot.add(tool);entry.mesh=tool;
     }
-    modelsReady=true;syncPlaybackControls();updateDraftBar();
+    modelsReady=true;syncPlaybackControls();updateDraftBar();if(production)syncProduction();
     try {
       const {scene: shell} = await loadModel(modelUrl('cnc-l01-shell'));
       for (const [id, station] of Object.entries(config.stations)) {
@@ -669,7 +715,7 @@ Promise.all([...Object.values(modelFiles),'robot','track'].map(name=>loadModel(m
       console.error('CNC shell load failed', error);
       if (config.stations[trialPicker.value]?.type==='CNC') $('cnc-shell-demo').title='CNC 外殼載入失敗';
     }
-    moduleEditor.enable();editButton.disabled=false;
+    moduleEditor.enable();editButton.disabled=Boolean(production?.locked());
     if(!moduleEditor.editing&&!shellTrialView&&!armTrial) document.querySelector('.scene-overlay span:first-child').textContent=monitorMode
       ?monitorOverlayText():'Blender 3D · 點擊機台物件看機內 · 拖曳旋轉 · 滾輪縮放';
   }).catch(error=>{moduleEditor.unavailable();console.error('Blender model load failed',error);
@@ -1015,20 +1061,39 @@ function updatePanel(state){
   $('arms-list').innerHTML=Object.values(state.arms).map(a=>`<div class="arm-card"><div class="arm-head"><b>${a.id}</b><span>${armStatusText[a.status]??a.status}</span></div><small>${a.activeLabel||'待機'}<br>${a.tool||'未裝夾爪'}${a.task?` · ${a.task}`:''}</small></div>`).join('');
   $('event-list').innerHTML=state.recent.slice().reverse().map(e=>`<div class="event-row"><time>${format(e.tick)}</time>${config.stations[e.machine]?.type==='CMM'&&e.type==='process_started'?'品檢開始':config.stations[e.machine]?.type==='CMM'&&e.type==='process_completed'?'品檢完成':eventName[e.type]||e.type} · ${e.piece||e.arm||''} ${e.machine||e.dest||e.source||e.tool||''}</div>`).join('');
   for(const cursor of document.querySelectorAll('.gantt-cursor'))cursor.style.left=`${state.tick/sim.durationTicks*100}%`;
-  const run=moduleEditor?.editing?'editing':changes.length?'draft':!sim.stats?'blocked':playback.playing?'running':
+  const batch=sceneBatch&&production.batch,status=batch?.state.status;
+  const run=moduleEditor?.editing?'editing':batch?'batch-'+status:changes.length?'draft':!sim.stats?'blocked':playback.playing?'running':
     state.tick===sim.durationTicks?'complete':state.tick===0?'ready':'paused';
   document.body.dataset.run=run;
-  $('run-status').textContent=run==='editing'?moduleEditor.editedId+' 擺放預覽':run==='blocked'?preview.problems[0]:runText[run];
-  $('play-btn').textContent=changes.length?'套用後回放':!sim.stats?'等待接軌':playback.playing?'❚❚ 暫停':state.tick===0?'▶ 開始回放':'▶ 繼續回放';
+  $('run-status').textContent=run==='editing'?moduleEditor.editedId+' 擺放預覽':run==='blocked'?preview.problems[0]
+    :status==='running'&&production.wait?production.wait.text:runText[run]+(batch&&preview.recomputed?' · 動畫依目前程式重算，實績以紀錄為準':'');
+  $('play-btn').textContent=batch?(status==='running'?'生產中':status==='stopped'?'停線中':production.clock.playing?'❚❚ 暫停':'▶ 回看')
+    :changes.length?'套用後回放':!sim.stats?'等待接軌':playback.playing?'❚❚ 暫停':state.tick===0?'▶ 開始回放':'▶ 繼續回放';
 }
-$('play-btn').addEventListener('click',()=>{if(playback.playing)playback.pause();else {if(playback.tick>=sim.durationTicks)playback.seek(0);playback.play();}updatePanel(stateAt(sim,playback.tick));});
-$('reset-btn').addEventListener('click',()=>{demoStopTick=null;armTrial=null;playback.pause();playback.seek(0);updatePanel(stateAt(sim,0));});
-$('seek').addEventListener('input',e=>{demoStopTick=null;armTrial=null;playback.pause();playback.seek(Number(e.target.value));updatePanel(stateAt(sim,playback.tick));});
-$('speed-select').addEventListener('change',e=>{if(armTrial){armTrial=null;demoStopTick=null;}trialMachiningWindow=null;playback.rate=Number(e.target.value);});
+// 時間軸三個入口：播批次時交給驅動端（它只在回看時動），否則是草稿預覽的時鐘
+$('play-btn').addEventListener('click',()=>{
+  if(sceneBatch){production.clock.playing?production.pause():production.play();}
+  else if(playback.playing)playback.pause();else {if(playback.tick>=sim.durationTicks)playback.seek(0);playback.play();}
+  updatePanel(sceneState());
+});
+$('reset-btn').addEventListener('click',()=>{
+  if(sceneBatch){production.pause();production.seek(0);}
+  else {demoStopTick=null;armTrial=null;playback.pause();playback.seek(0);}
+  updatePanel(sceneState());
+});
+$('seek').addEventListener('input',e=>{
+  if(sceneBatch)production.seek(Number(e.target.value));
+  else {demoStopTick=null;armTrial=null;playback.pause();playback.seek(Number(e.target.value));}
+  updatePanel(sceneState());
+});
+$('speed-select').addEventListener('change',e=>{if(armTrial){armTrial=null;demoStopTick=null;}trialMachiningWindow=null;
+  playback.rate=Number(e.target.value);if(production)production.clock.rate=playback.rate;});
 let lastPanel=-Infinity;
 function frame(now){
   requestAnimationFrame(frame);
-  if (armTrial && demoStopTick!==null) {
+  // 播批次時只有驅動端推時鐘：生產中走到關卡就停，做完關卡才往下；回看照倍率走
+  if (sceneBatch) production.advance(now);
+  else if (armTrial && demoStopTick!==null) {
     const t=playback.tick, trial=armTrial;
     const span=sim.spans.find(s=>s.arm===trial.armId && s.start<=t && t<s.end);
     const rate=t>=trial.done && t<trial.pickup ? 600 : t>=trial.machining && t<trial.done ? 60 :
@@ -1049,7 +1114,7 @@ function frame(now){
   if (demoStopTick!==null && playback.tick>=demoStopTick) {
     playback.seek(demoStopTick); playback.pause(); demoStopTick=null;
   }
-  const state=stateAt(sim,playback.tick);
+  const state=sceneState();
   updateScene(state);
   layoutPreview.update(now);
   if (armTrial) {
@@ -1071,11 +1136,26 @@ function editModule(row,pose){
   plan=editDraft(plan,{layout:commitModule(layout,row,pose,plan.draft.resources.floor)});applyProblems=[];savePlan();redraw(row.id);
 }
 // 套用走 changeover.js 的正式入口：三單展示的檢查（CR-04）在改寫正式布局之前，和按鈕狀態同一套規則
+// 套用成功就用新的正式布局建批次（D2）；三單展示要它在第 1 版派工確認後自動開始
+let produceNext=false;
 function applyDraftNow(){
-  if(showcase?.applyBlock()){updateDraftBar();return;}
+  if(production?.applyBlock()||showcase?.applyBlock()){updateDraftBar();return;}
   moduleEditor.cancel();layoutPreview.finish();
-  const out=applyPlan(plan,{showcase,commit:out=>{plan=out.plan;live=out.result;applyProblems=[];savePlan();redraw();setEditMode(false);}});
-  if(out.problems){applyProblems=out.problems;updateDraftBar();}
+  produceNext=false;
+  const out=applyPlan(plan,{showcase,production,commit:out=>{plan=out.plan;live=out.result;applyProblems=[];savePlan();redraw();setEditMode(false);}});
+  if(out.problems){applyProblems=out.problems;updateDraftBar();return;}
+  const auto=produceNext;produceNext=false;
+  createBatch(auto);
+}
+// 批次帶著正式布局、資源與時刻表的工序（newRun），批次帳給代號
+const batchBlock=()=>!production?null:production.applyBlock()??(live.run.stats?null:'正式布局不能生產：'+live.problems[0]);
+async function createBatch(autoStart=false){
+  if(batchBlock())return;
+  const {id,date,...input}=newRun({id:'new',orderId:plan.applied.orderId,date:'',sim:live.run,scenario:BASELINE});
+  const run=await production.create({...input,recipeVersion:plan.applied.recipeVersion,layout:plan.applied.layout,
+    resources:plan.applied.resources},{autoStart});
+  if(run)showcase?.bound(run.id,run.orderId);
+  else if(showcase?.state?.phase==='producing')showcase.pause(production.error);
 }
 // 資源面板改的是草稿的場地、庫存與單價，跟拖模組一樣讓版號加一、試算重跑
 function editResources(resources){plan=editDraft(plan,{resources});applyProblems=[];savePlan();redraw();}
@@ -1083,25 +1163,27 @@ const resourcePanel=mountResourcePanel({getDraft:()=>plan.draft,onChange:editRes
 function discardPlan(){moduleEditor.cancel();layoutPreview.finish();plan=discardDraft(plan);applyProblems=[];savePlan();redraw();setEditMode(false);showcase?.discarded();}
 // 「編輯」開關：按下才進入產線佈置，並切到全局檢視。儲存套用或捨棄後自動關掉。
 const editButton=$('edit-mode-btn');
-let editMode=false;
 function setEditMode(on){
+  if(on&&production?.locked())return;
   editMode=on;editButton.classList.toggle('active',on);editButton.setAttribute('aria-pressed',String(on));
   moduleEditor.setActive(on);
   if(on&&globalButton.getAttribute('aria-pressed')!=='true')enterGlobalView();
+  // 回看中按編輯：3D 從批次換回正式布局與草稿
+  if(production&&sceneSource()!==sceneBatch)redraw();
 }
 editButton.addEventListener('click',()=>setEditMode(!editMode));
 function redraw(focusId=trialPicker.value){
   showDraft();
   playback=new PlaybackClock(sim.durationTicks);playback.rate=Number($('speed-select').value);
   ({processSpans,turntableSpans,armTrials}=indexRun(sim));
-  const state=stateAt(sim,0);
+  const state=sceneState();
   orderColors=productionStatus(sim,state).colors;
   demoStopTick=null;trialMachiningWindow=null;armTrial=null;shellTrialView=false;
   syncFloor();syncModules();syncRails();markDiff();
   drawRailMap=createRailMap($('rail-map'),mapGuides(config.layoutRails));
   monitorAreaList=monitorAreas(config);fillMonitorTargets();
   dashboardSignature='';syncStages();fillTrialPicker(focusId);drawGantt();updateRunSummary();updateDraftBar();resourcePanel.sync();optionTable?.sync();
-  orderSelect.value=plan.draft.orderId;
+  orderSelect.value=plan.draft.orderId;productionBar?.render();
   updateScene(state);updatePanel(state);updateLabels();syncPlaybackControls();moduleEditor.sync();
 }
 // 場景裡的機台與手臂跟著草稿：草稿沒有的拿掉，新的裝上，搬過的移到新位置
@@ -1135,13 +1217,14 @@ function syncModules(){
   for(const id of Object.keys(config.armPlacements))if(!armMeshes[id]){mountArm(id);labelPoints[id]=[0,2,0];addSceneLabel(id);}
 }
 function updateDraftBar(){
-  const dirty=changes.length>0,problems=applyProblems.length?applyProblems:dirty?preview.problems:[];
-  const blocked=dirty?showcase?.applyBlock()??null:null;
+  const dirty=changes.length>0,draftRun=dirty&&sceneBatch?runLayout(plan.draft.layout,plan.draft.orderId,plan.draft.resources):preview;
+  const problems=applyProblems.length?applyProblems:dirty?draftRun.problems:[];
+  const blocked=dirty?production?.applyBlock()??showcase?.applyBlock()??null:null;
   const listed=changes.slice(0,4).join('、')+(changes.length>4?'…':'');
   $('draft-state').textContent=`草稿 r${plan.draft.revision} · `+(dirty?`和正式布局差 ${changes.length} 處：${listed}`:'和正式布局相同');
   const minutes=run=>run.stats?run.stats.completedAtMinutes.toFixed(2)+' 分鐘':'無法回放';
   $('draft-note').textContent=problems.length?'無法套用：'+problems.join('、'):blocked?'還不能套用：'+blocked
-    :`套用後完工 ${minutes(preview.run)}（目前 ${minutes(live.run)}）`;
+    :`套用後完工 ${minutes(draftRun.run)}（目前 ${minutes(live.run)}）`;
   $('draft-note').dataset.tone=problems.length||blocked?'blocked':dirty?'preview':'';
   // 部署完成（草稿有改動、沒有正在擺放的模組）才在 3D 畫面跳出儲存套用與捨棄
   $('draft-actions').hidden=!modelsReady||!dirty||Boolean(moduleEditor?.editing);
@@ -1153,7 +1236,7 @@ function updateDraftBar(){
 // 草稿和正式布局（規劃起點）的差異：3D 地面標色，草稿列列出各類數量與庫存變動，滑過看起訖位置
 const spotText=s=>s.dock??`(${s.x}, ${s.z})`;
 function markDiff(){
-  const diff=changes.length?layoutDiff(plan.applied.layout,layout):null;
+  const diff=changes.length&&!sceneBatch?layoutDiff(plan.applied.layout,layout):null;
   layoutPreview.mark(diff,plan.applied.layout,layout);
   const line=$('draft-diff');line.hidden=!diff;if(!diff)return;
   const stock=Object.entries(diff.stock).map(([t,n])=>`${catalog[t].label} ${n>0?'調出':'退回'} ${Math.abs(n)} ${unitLabel(t)}`);
@@ -1208,23 +1291,24 @@ moduleEditor=createModuleEditor({
     if(wide) enterGlobalView();
     controls.enabled=globalButton.getAttribute('aria-pressed')==='true';syncPlaybackControls(false);updateDraftBar();
     document.querySelector('.scene-overlay span:first-child').textContent='點擊機台物件看機內 · 拖曳旋轉 · 滾輪縮放';
-    updatePanel(stateAt(sim,playback.tick));
+    updatePanel(sceneState());
   },
   commit:editModule,
   canTrial(row){
-    if(!sim.stats||changes.length)return false;
+    if(!sim.stats||changes.length||previewLocked())return false;
     if(groupOf(row)==='rail')return true;
     if(groupOf(row)==='robot')return Boolean(armTrials[row.id]);
     return Boolean(processSpans[row.id]?.length);
   },
   trial(row){
+    if(previewLocked())return;
     if(groupOf(row)==='rail'){
       enterGlobalView();playback.seek(0);playback.play();return;
     }
     trialPicker.value=row.id;syncPlaybackControls();$('cnc-shell-demo').click();
   }
 });
-markDiff();updateDraftBar();updatePanel(stateAt(sim,0));openMonitor('outside');requestAnimationFrame(frame);
+markDiff();updateDraftBar();updatePanel(sceneState());openMonitor('outside');requestAnimationFrame(frame);
 // Hermes 的寫入工具（P2-4）跟資源面板一樣只改草稿，版號加一；套用仍由使用者按。
 // 布局改動排進動畫隊伍：工具結果已經送回，畫面依序播出每個模組的改動（P2-6）
 function editByHermes(change){
@@ -1284,10 +1368,11 @@ const showcaseHost={
     return {dirty:changes.length>0,problems:applyProblems.length?applyProblems:changes.length?preview.problems:[],
       busy:layoutPreview.busy||Boolean(moduleEditor?.editing),planning:Boolean(hermes?.active()||scriptRequest),
       draft:plan.draft,appliedOrder:plan.applied.orderId,
-      playbackDone:!changes.length&&Boolean(sim.stats)&&playback.tick>=sim.durationTicks,
+      batch:production?.batch?{id:production.batch.run.id,orderId:production.batch.run.orderId,
+        status:production.batch.state.status,published:production.batch.state.published}:null,
       comparison:comparison&&{...comparison,fresh:comparison.planId===planId(plan.draft)}};
   },
-  play(){playback.seek(0);playback.play();},
+  produce(){produceNext=true;},
   ready(request){if(!request.startsWith('script-'))hermes?.markReady(request);},
 };
 showcase=createShowcase({storage:sessionStorage,host:showcaseHost,onChange:()=>{syncShowcaseControls();updateDraftBar();showcasePanel?.render();}});
@@ -1322,3 +1407,19 @@ syncShowcaseControls();
   }
   showcasePanel.render();
 }
+
+// 正式批次（P3-3）：驅動端每次狀態變了就來這裡。3D 要不要換成播批次（開始生產、停線、完成後回看）由 sceneSource 決定，
+// 換了才重畫；重畫只換場景，不碰批次的時鐘（CR-08）
+productionBar=mountProductionBar({production,canCreate:batchBlock,create:()=>createBatch(false),reviewing:()=>Boolean(sceneBatch)});
+function syncProduction(){
+  production.clock.rate=Number($('speed-select').value);
+  productionBar.render();
+  if(!modelsReady)return; // 模型還沒載入時不能換場景；載入完會再來一次
+  if(production.locked()&&editMode){moduleEditor.cancel();setEditMode(false);}
+  if(modelsReady)editButton.disabled=production.locked();
+  const next=sceneSource(),shown=next&&batchRun(production.batch.run).run;
+  if(next!==sceneBatch||(next&&sim!==shown))redraw();
+  else{syncPlaybackControls();updateDraftBar();}
+  showcase?.tick();
+}
+production?.restore();

@@ -84,6 +84,16 @@
               <button type="button" id="showcase-retry" hidden>重新規劃</button>
               <button type="button" id="showcase-stop">結束展示</button>
             </div>
+            <div class="production-bar" id="production-bar" role="region" aria-label="正式批次" data-status="none">
+              <div class="production-id"><span>正式批次</span><b id="production-id">—</b><em id="production-status">沒有批次</em></div>
+              <p class="production-text" id="production-text" role="status"></p>
+              <button type="button" id="production-start" class="primary" hidden>▶ 開始生產</button>
+              <button type="button" id="production-new" hidden>再生產一批</button>
+              <button type="button" id="production-resume" hidden>恢復生產</button>
+              <button type="button" id="production-terminate" hidden>終止批次</button>
+              <select id="production-history" aria-label="歷史批次"></select>
+            </div>
+            <p class="save-warning" id="save-warning" role="alert" hidden><span id="save-warning-text"></span><button type="button" id="save-retry">重試儲存</button></p>
             <div class="scene-well">
               <div class="scene-wrap" id="scene-wrap">
                 <canvas id="scene" tabindex="0" aria-label="3D 產線，編輯時可用方向鍵移動機台"></canvas>

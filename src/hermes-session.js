@@ -131,12 +131,28 @@ export function createHermesSession({
     setCard(runId, callId, cardPatch(done)); save(); changed();
   }
 
+  // CR-07：Hermes 寫入草稿後（結果版號 rN 已送回），草稿存檔失敗、重新整理後讀回較舊的版號：
+  // Hermes 以為改動在，草稿裡卻沒有。這次規劃不能沿用，停在 lost，提示重新規劃。回傳要不要通知伺服器停止
+  function reconcile() {
+    const wrote = state.run?.wrote, now = draft();
+    if (!wrote || wrote.draftId !== now.id || now.revision >= wrote.revision) return false;
+    const running = active(), error = `草稿沒有存下來：Hermes 改到 r${wrote.revision}，重新整理後草稿是 r${now.revision}，請重新規劃`;
+    Object.assign(state.run, { phase: 'lost', error });
+    Object.assign(state.turns.findLast(t => t.runId === state.run.id) ?? {}, { end: 'lost', error });
+    runner.forget(state.run.id);
+    save();
+    return running;
+  }
+
   function runTool(call) {
     const run = state.run;
     at('tool_received', run.request, call.id);
     const env = { runId: run.id, stopped: run.phase === 'stopping', context: draftContext(draft()), now: now() };
     const { record, skipped, sent } = runner.handle(call, env, { draft, commit, compared });
     if (skipped) return setCard(run.id, call.id, { status: skipped });
+    const body = record.body;
+    if (body.ok && body.result_revision > body.context.draft_revision)
+      run.wrote = { draftId: body.context.draft_id, revision: body.result_revision };
     setCard(run.id, call.id, cardPatch(record));
     sent.then(done => delivered(call.run_id, run.request, call.id, done));
   }
@@ -242,6 +258,8 @@ export function createHermesSession({
     }
   }
 
+  let stopLost = reconcile();
+
   return {
     get state() { return state; },
     get link() { return link; },
@@ -249,6 +267,7 @@ export function createHermesSession({
     active,
     // 開頁時：確認連線，接著送還沒送出的訊息或接回進行中的執行
     async start() {
+      if (stopLost) { stopLost = false; api('POST', `/runs/${seg(state.run.id)}/stop`, {}).catch(() => {}); }
       await checkLink();
       if (state.outbox && !state.outbox.failed) return post();
       if (active()) return follow(state.run.id); // 接上後會補送

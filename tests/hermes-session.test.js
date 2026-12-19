@@ -71,7 +71,9 @@ class FakeHermes {
     if (call.state === 'accepted') return JSON.stringify(call.body) === JSON.stringify(body)
       ? json(200, { run_id: runId, call_id: callId, status: 'accepted' }) : json(409, { error: '內容不同', status: 'conflict' });
     if (run.done) return json(409, { error: '已逾時或執行已結束', status: 'expired' });
-    if (JSON.stringify(body.context) !== JSON.stringify(run.context) || body.result_revision !== run.context.draft_revision) {
+    // ToolRelay（P2-5）：結果版號等於呼叫帶來的版號，成功的寫入可以是加一
+    const revision = body.result_revision - run.context.draft_revision;
+    if (JSON.stringify(body.context) !== JSON.stringify(run.context) || !(revision === 0 || (revision === 1 && body.ok))) {
       return json(409, { error: '上下文不符', status: 'conflict' });
     }
     Object.assign(call, { state: 'accepted', body });
@@ -345,4 +347,44 @@ test('the plan timeline keeps its start through reconnects and a second tool cal
     start: 1500, queued: 1000, done: 5000, plan: 6200,
     tools: [{ call: first, received: 2000, round: 0 }, { call: second, received: 3000, round: 1000 }],
   });
+});
+
+// CR-07：Hermes 寫入草稿、結果已送回，草稿卻沒存下來（localStorage 寫入失敗），重新整理後讀回較舊的版號
+async function wroteThenReload(t, { finish, savedRevision }) {
+  const storage = new MemoryStorage();
+  const world = setup(t, { storage, commit: () => { world.draft = world.order('SO-001', 1); } });
+  const { session, fake } = world;
+  await session.start();
+  const runId = await ask(world, '退回線割');
+  const callId = fake.call(runId, { name: 'remove_module', arguments: { ids: ['WIRE-01'] } });
+  await until(() => cardOf(session, runId, callId)?.status === 'sent', '寫入結果送達');
+  assert.equal(fake.taken[0].body.result_revision, 1);
+  if (finish) { fake.finish(runId); await until(() => !session.active()); }
+  session.close();
+  const reloaded = { ...world, draft: world.order('SO-001', savedRevision) };
+  reloaded.session = createHermesSession({ storage, fetch: fake.fetch, wait: () => new Promise(r => setTimeout(r, 0)),
+    draft: () => reloaded.draft, commit: () => assert.fail('不能再寫') });
+  t.after(() => reloaded.session.close());
+  return { session: reloaded.session, fake, runId, request: session.state.run.request };
+}
+
+test('CR-07: a finished plan whose draft write was not saved is not reused; the reload says to plan again', async t => {
+  const { session, request } = await wroteThenReload(t, { finish: true, savedRevision: 0 });
+  assert.equal(session.state.run.phase, 'lost');
+  assert.deepEqual(session.outcome(request), { request, phase: 'lost',
+    error: '草稿沒有存下來：Hermes 改到 r1，重新整理後草稿是 r0，請重新規劃' });
+});
+
+test('CR-07: a running plan whose draft write was lost is stopped instead of followed', async t => {
+  const { session, fake, runId } = await wroteThenReload(t, { finish: false, savedRevision: 0 });
+  assert.equal(session.active(), false);
+  const before = fake.eventRequests(runId).length;
+  await session.start();
+  await until(() => fake.requests.some(r => r.method === 'POST' && r.path === `/runs/${runId}/stop`), '通知伺服器停止');
+  assert.equal(fake.eventRequests(runId).length, before, '不再接回串流');
+});
+
+test('CR-07: when the draft write was saved, the reload keeps the plan', async t => {
+  const { session, request } = await wroteThenReload(t, { finish: true, savedRevision: 1 });
+  assert.deepEqual(session.outcome(request), { request, phase: 'done', error: undefined });
 });

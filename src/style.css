@@ -604,3 +604,27 @@ textarea { width: 100%; min-height: 58px; resize: vertical; padding: 8px; color:
 .changeover-card dl { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 3px 10px; margin: 0; font-size: 12px; }
 .changeover-card dt { color: var(--muted); white-space: nowrap; }
 .changeover-card dd { margin: 0; color: var(--ink); font-family: var(--mono); overflow-wrap: anywhere; }
+
+/* 正式批次（P3-3） */
+.production-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 7px 12px; color: #e5e7e9; background: #26292d; border-bottom: 2px solid #5c6064; font-size: 12px; }
+.production-bar[data-status="ready"] { border-bottom-color: var(--gold); }
+.production-bar[data-status="running"] { border-bottom-color: var(--green); }
+.production-bar[data-status="stopped"] { border-bottom-color: var(--red); }
+.production-id { display: flex; align-items: baseline; gap: 7px; white-space: nowrap; }
+.production-id span { color: #aeb2b6; font-size: 11px; }
+.production-id b { font: 600 12px var(--mono); }
+.production-id em { padding: 1px 7px; font-style: normal; font-weight: 750; color: #24282c; background: #aeb2b6; border-radius: 3px; }
+.production-bar[data-status="ready"] .production-id em { background: var(--gold); }
+.production-bar[data-status="running"] .production-id em { background: var(--green); }
+.production-bar[data-status="stopped"] .production-id em { background: var(--red); }
+.production-text { flex: 1; min-width: 220px; margin: 0; color: #cfd3d6; }
+.production-text[data-tone="error"] { color: var(--red); }
+.production-bar button.primary { min-height: 28px; }
+.production-bar select { max-width: 260px; font-size: 11px; }
+.save-warning { display: flex; align-items: center; gap: 10px; margin: 0; padding: 6px 12px; color: #24282c; background: var(--gold); font-size: 12px; font-weight: 650; }
+.save-warning[hidden] { display: none; }
+body[data-run="batch-running"] .top-status { --signal: var(--green); }
+body[data-run="batch-running"] .live-dot { border-radius: 0; background: var(--signal); clip-path: polygon(0 0,100% 50%,0 100%); }
+body[data-run="batch-stopped"] .top-status { --signal: var(--red); }
+body[data-run="batch-stopped"] .live-dot { border-radius: 0; }
+body[data-run="batch-completed"] .top-status { --signal: var(--green); }

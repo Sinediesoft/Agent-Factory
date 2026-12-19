@@ -9,16 +9,16 @@ import { pickOption, planId } from '../src/plan-options.js';
 import { applyDraft, discardDraft, draftChanges, editDraft, restorePlan, runLayout, switchOrder } from '../src/plan-state.js';
 import { MemoryStorage } from './memory-storage.js';
 
-// app.js 的替身：草稿、方案表、回放與規劃者都用 plan-state 與 agent-tools 的真東西，只是沒有畫面
+// app.js 的替身：草稿、方案表與規劃者都用 plan-state 與 agent-tools 的真東西，只是沒有畫面。
+// 正式批次用 w.batch 代替驅動端：套用後建一批（第 1 版派工已確認），w.finish() 讓它完成
 function world({ storage = new MemoryStorage(), plan: start } = {}) {
   let n = 0, now = 0;
   const w = { plan: start ?? restorePlan(null, { newId: () => `draft-${++n}`, now: new Date(0) }),
-    comparison: null, playbackDone: false, busy: false, asked: [], ready: [], storage };
+    comparison: null, batch: null, runs: 0, produced: 0, busy: false, asked: [], ready: [], storage };
   const newId = () => `draft-${++n}`;
   w.host = {
     beginOrder(orderId, { reset }) {
       w.plan = switchOrder(w.plan, orderId, { resources: reset ? defaultResources() : w.plan.applied.resources, newId });
-      w.playbackDone = false;
     },
     ask(orderId) { const request = `req-${w.asked.length + 1}`; w.asked.push({ orderId, request }); return { request }; },
     pick(index) {
@@ -29,11 +29,11 @@ function world({ storage = new MemoryStorage(), plan: start } = {}) {
     },
     status() {
       const dirty = draftChanges(w.plan).length > 0;
-      return { dirty, busy: w.busy, planning: false, draft: w.plan.draft, appliedOrder: w.plan.applied.orderId, playbackDone: w.playbackDone,
+      return { dirty, busy: w.busy, planning: false, draft: w.plan.draft, appliedOrder: w.plan.applied.orderId, batch: w.batch,
         problems: dirty ? runLayout(w.plan.draft.layout, w.plan.draft.orderId, w.plan.draft.resources).problems : [],
         comparison: w.comparison && { ...w.comparison, fresh: w.comparison.planId === planId(w.plan.draft) } };
     },
-    play() { w.playbackDone = false; },
+    produce() { w.produced++; },
     ready(request) { w.ready.push(request); },
   };
   w.setClock = t => { now = t; };
@@ -51,11 +51,15 @@ function world({ storage = new MemoryStorage(), plan: start } = {}) {
   };
   // 正式套用入口：和 app.js 的套用按鈕同一個
   w.tryApply = () => applyPlan(w.plan, { showcase: w.showcase, commit: out => { w.plan = out.plan; } });
-  w.apply = () => {
+  // 套用成功：app 建一批、MES 確認第 1 版，再告訴展示這一單是哪一批
+  w.apply = ({ published = 1 } = {}) => {
     const out = w.tryApply();
     assert.equal(out.problems, undefined, String(out.problems));
+    w.batch = { id: `run-${++w.runs}`, orderId: w.plan.applied.orderId, status: 'ready', published };
+    w.showcase.bound(w.batch.id, w.batch.orderId);
     return out.result;
   };
+  w.finish = (status = 'completed') => { w.batch = { ...w.batch, status }; w.showcase.tick(); };
   return w;
 }
 
@@ -74,10 +78,10 @@ test('the tool scripts plan, apply and replay the three orders with one confirma
   assert.deepEqual([first.run.stats.piecesDone, first.run.stats.processCompletions, first.run.stats.completedAtMinutes.toFixed(1)], [6, 42, '242.6']);
   assert.equal(showcase.state.phase, 'producing');
 
-  // 回放完成才帶下一單
+  // 批次完成才帶下一單
   showcase.tick();
   assert.equal(w.asked.length, 1);
-  w.setClock(9000); w.playbackDone = true; showcase.tick();
+  w.setClock(9000); w.finish();
   assert.deepEqual(w.asked.at(-1), { orderId: 'SO-002', request: 'req-2' });
   assert.deepEqual([w.plan.draft.orderId, w.plan.applied.orderId], ['SO-002', 'SO-001']);
   assert.match(planningMessage(1), /前一批 SO-001 已經完成，請換線/);
@@ -95,13 +99,13 @@ test('the tool scripts plan, apply and replay the three orders with one confirma
   const second = w.apply();
   assert.deepEqual([second.run.stats.piecesDone, second.run.stats.processCompletions], [6, 18]);
 
-  w.setClock(20000); w.playbackDone = true; showcase.tick();
+  w.setClock(20000); w.finish();
   w.setClock(21000); w.plan_(); showcase.tick();
   assert.equal(showcase.state.phase, 'confirm');
   w.setClock(21500);
   const third = w.apply();
   assert.deepEqual([third.run.stats.piecesDone, third.run.stats.processCompletions], [4, 24]);
-  w.setClock(25000); w.playbackDone = true; showcase.tick();
+  w.setClock(25000); w.finish();
   assert.equal(showcase.state.phase, 'finished');
   assert.deepEqual(w.asked.map(a => a.orderId), ['SO-001', 'SO-002', 'SO-003']); // 每單一個新的請求
 
@@ -131,7 +135,7 @@ test('the changeover timer keeps its start through a reload, a repeated settle a
   const storage = new MemoryStorage(), w = world({ storage });
   w.setClock(1000); w.showcase.start();
   w.setClock(2000); w.plan_(); w.setClock(2500); w.apply();
-  w.setClock(10000); w.playbackDone = true; w.showcase.tick(); // 前批完成在 10000
+  w.setClock(10000); w.finish(); // 前批完成在 10000
 
   // 重新整理：同一個 storage 開新的控制器，計時接著算
   const reloaded = createShowcase({ storage, host: w.host, clock: () => 13000 });
@@ -210,7 +214,7 @@ function firstOrderDone(w) {
   w.setClock(1000); w.showcase.start();
   w.setClock(2000); w.plan_();
   w.setClock(3000); w.apply();
-  w.setClock(4000); w.playbackDone = true; w.showcase.tick();
+  w.setClock(4000); w.finish();
   assert.deepEqual([w.showcase.state.phase, w.plan.draft.orderId], ['planning', 'SO-002']);
 }
 
@@ -225,12 +229,12 @@ test('CR-04: while the next order is still planning, the apply entry changes not
   assert.equal(w.showcase.state.records.length, 1);
   assert.equal(w.showcase.times(1, 5000).done, false);
 
-  // 回放中的這一單也不能被換掉
+  // 生產中的這一單也不能被換掉
   w.plan_(); w.showcase.tick(); w.apply();
   assert.equal(w.showcase.state.phase, 'producing');
   w.plan = editDraft(w.plan, { resources: { ...w.plan.draft.resources, prices: { ...w.plan.draft.resources.prices } } });
   const producing = frozen(w);
-  assert.match(w.tryApply().problems[0], /SO-002 生產中/);
+  assert.match(w.tryApply().problems[0], /SO-002 的批次還沒完成/);
   assert.equal(frozen(w), producing);
 });
 
@@ -284,4 +288,41 @@ test('CR-04: outside the showcase an order may still keep idle machines', () => 
   w.showcase.stop();
   const out = w.tryApply();
   assert.deepEqual([out.problems, w.plan.applied.orderId], [undefined, 'SO-002']);
+});
+
+test('P3-3: the next order waits for this order\'s own batch to complete; MES confirming version 1 is when it can produce', () => {
+  const w = world(), { showcase } = w;
+  w.setClock(1000); showcase.start();
+  w.setClock(2000); w.plan_();
+  // 前一次展示留下的 SO-001 批次已經完成：還沒綁定新批之前不能當成這一單完成
+  w.batch = { id: 'old', orderId: 'SO-001', status: 'completed', published: 1 };
+  w.setClock(3000);
+  const out = w.tryApply();
+  assert.equal(out.problems, undefined);
+  assert.equal(w.produced, 1, '套用後請 app 在批次就緒時開始生產');
+  showcase.tick();
+  assert.deepEqual([showcase.state.phase, w.asked.length], ['producing', 1]);
+  // 新批建好但第 1 版還沒確認：還不算可生產
+  w.batch = { id: 'run-new', orderId: 'SO-001', status: 'ready', published: 0 };
+  showcase.bound('run-new', 'SO-001');
+  assert.equal(showcase.times(0, 4000).done, false);
+  w.setClock(4500); w.batch = { ...w.batch, published: 1 }; showcase.tick();
+  assert.equal(showcase.times(0).applying, 1500, '確認套用到第 1 版派工確認');
+  assert.equal(showcase.state.records[0].runId, 'run-new');
+  // 停線不跳單；終止就暫停
+  w.batch = { ...w.batch, status: 'stopped' }; showcase.tick();
+  assert.equal(showcase.state.phase, 'producing');
+  w.finish('terminated');
+  assert.equal(showcase.state.phase, 'paused');
+  assert.match(showcase.state.reason, /run-new 已終止/);
+  assert.equal(w.asked.length, 1);
+});
+
+test('P3-3: a batch in production or stopped blocks applying any layout, showcase or not', () => {
+  const w = world();
+  const production = { applyBlock: () => '正式批次 run-1 停線中，恢復完成或終止後才能套用' };
+  w.plan = switchOrder(w.plan, 'SO-002', { newId: () => 'd' });
+  const out = applyPlan(w.plan, { production, commit: () => assert.fail('不能套用') });
+  assert.match(out.problems[0], /停線中/);
+  assert.equal(out.plan.applied.orderId, 'SO-001');
 });

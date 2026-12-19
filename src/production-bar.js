@@ -1,0 +1,85 @@
+// 生產列（P3-3）：正式批次的代號、狀態、等待原因與按鈕。狀態都在 production-driver.js，這裡只畫與接按鈕。
+// 靜態版（沒有 dev server）沒有生產服務：整列停用並寫原因，3D 保留預排回放（D1）。
+const STATUS_TEXT = { ready: '就緒', running: '生產中', stopped: '停線', completed: '完成', terminated: '已終止' };
+export const STOP_TEXT = { mismatch: '確認錯件', unconfirmed: '重讀仍無法確認', mes_failed: 'MES 重試耗盡',
+  mes_rejected: 'MES 拒收', page_reload: '頁面重新載入' };
+const REASON_TEXT = { cause_unresolved: '停線原因還沒排除', mes_pending: '還有 MES 交易沒確認' };
+
+// production：驅動端，null 是靜態版。canCreate()：正式布局能不能建批次（回原因字串或 null）。
+// create()：用正式布局建一批（「再生產一批」）。reviewing()：3D 現在是不是在播這一批（草稿有改動或在編輯時播草稿）。
+export function mountProductionBar({ production, canCreate, create, reviewing }) {
+  const $ = id => document.getElementById(id);
+  const root = $('production-bar'), idEl = $('production-id'), statusEl = $('production-status'), text = $('production-text');
+  const startBtn = $('production-start'), newBtn = $('production-new'), resumeBtn = $('production-resume');
+  const stopBtn = $('production-terminate'), historySelect = $('production-history');
+  let historyKey = '';
+
+  startBtn.addEventListener('click', () => production?.start());
+  newBtn.addEventListener('click', () => create());
+  resumeBtn.addEventListener('click', () => production?.resume());
+  stopBtn.addEventListener('click', () => {
+    if (confirm(`終止批次 ${production.batch.run.id}？終止後沒有後續加工，未完成的工件不算完工。`)) production.terminate();
+  });
+  historySelect.addEventListener('change', () => render());
+
+  function line(batch) {
+    const { state, run } = batch, total = run.revisions[0].operations.length;
+    const counts = `進站 ${state.counts.trackIn}/${total} · 出站 ${state.counts.trackOut}/${total} · 完工 ${state.done.length} 件`;
+    if (state.status === 'ready') return state.published ? `第 ${state.revision} 版派工已由 MES 確認，按「開始生產」時鐘歸零` : '等 MES 確認第 1 版派工…';
+    if (state.status === 'stopped') {
+      const lock = state.interlock, where = lock.operation_id ? ` · ${lock.operation_id}` : '';
+      const pending = state.pending.length ? ` · 待確認 MES 交易 ${state.pending.length} 筆` : '';
+      return `停線：${STOP_TEXT[lock.reason] ?? lock.reason}${where}${pending}`;
+    }
+    if (state.status === 'running') return `${production.wait?.text ?? '依時刻表前進'} · ${counts}`;
+    return `${counts} · ${reviewing() ? '回看中，可以拖時間軸' : '3D 顯示草稿；捨棄草稿或關掉編輯後回看這一批'}`;
+  }
+
+  function renderHistory(list, currentId) {
+    const key = JSON.stringify(list.map(h => [h.id, h.status, h.done]));
+    if (key === historyKey) return;
+    historyKey = key;
+    const picked = historySelect.value;
+    historySelect.replaceChildren(new Option(`歷史批次（${list.length}）`, ''), ...list.map(h =>
+      new Option(`${h.id} · ${h.orderId} · ${STATUS_TEXT[h.status] ?? h.status} · 完工 ${h.done}${h.id === currentId ? ' · 目前' : ''}`, h.id)));
+    if (list.some(h => h.id === picked)) historySelect.value = picked;
+  }
+
+  function render() {
+    if (!production) {
+      root.dataset.status = 'static';
+      idEl.textContent = '—';
+      statusEl.textContent = '停用';
+      text.textContent = '靜態版沒有生產服務：只能預排回放。正式生產要在本機用 npm run dev 開啟。';
+      for (const b of [startBtn, newBtn, resumeBtn, stopBtn, historySelect]) b.disabled = true;
+      resumeBtn.hidden = stopBtn.hidden = true;
+      return;
+    }
+    const batch = production.batch, status = batch?.state.status ?? 'none';
+    root.dataset.status = status;
+    idEl.textContent = batch ? `${batch.run.id} · ${batch.run.orderId}` : '—';
+    statusEl.textContent = batch ? STATUS_TEXT[status] : '沒有批次';
+    const blocked = canCreate();
+    let message = batch ? line(batch) : blocked ?? '正式布局還沒有批次，按「建立批次」';
+    const picked = production.history.find(h => h.id === historySelect.value && h.id !== batch?.run.id);
+    if (picked) message = `${picked.id}（${picked.orderId}）${STATUS_TEXT[picked.status]} · 完工 ${picked.done} 件 · 第 ${picked.revision} 版`;
+    // 驅動端的錯誤結尾是原因代碼；認得的換成中文
+    const raw = production.error, code = raw?.split('：').at(-1);
+    const error = raw && (REASON_TEXT[code] ? raw.replace(code, REASON_TEXT[code]) : raw);
+    text.textContent = error ? `${message} · ${error}` : message;
+    text.dataset.tone = error ? 'error' : '';
+    startBtn.hidden = status !== 'ready';
+    startBtn.disabled = !batch?.state.published || production.busy;
+    newBtn.hidden = !['none', 'completed', 'terminated'].includes(status);
+    newBtn.textContent = status === 'none' ? '建立批次' : '再生產一批';
+    newBtn.disabled = Boolean(blocked) || production.busy;
+    newBtn.title = blocked ?? '';
+    resumeBtn.hidden = stopBtn.hidden = status !== 'stopped';
+    resumeBtn.disabled = stopBtn.disabled = production.busy;
+    historySelect.disabled = !production.history.length;
+    renderHistory(production.history, batch?.run.id);
+  }
+
+  render();
+  return { render };
+}
