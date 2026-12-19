@@ -147,6 +147,9 @@ function actionsFor(id, mode, config) {
     : [['開門', c.doorOpenS], ['手臂伸入', c.reachInS], ['精定位', c.alignS], ['放置工件', c.placeS], ['夾爪張開', c.gripOpenS], ['手臂退出', c.retreatS], ['治具夾緊', c.fixtureClampS], ['關門', c.doorCloseS]];
 }
 
+// options.isolate（P3-6，計畫 D4）：[{ piece, tick }]，正式批次停線時隔離的工件。工件在那個 tick 剛放進機台（加工前）
+// 或剛加工完，就人工取出、機台當下空出，之後照常派工。同一份輸入重跑，tick 之前的事件與派出的任務逐筆不變。
+// 結果的 isolated 列出實際隔離了哪些（piece、tick、machine、at: 'start' 加工前 | 'end' 加工後），沒對上的不會出現
 export function buildSimulation(config = DEMO, options = {}) {
   const quantity = options.quantity ?? config.recipe.quantity;
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > config.stockCapacity.RAW) throw new Error('工單件數超出 RAW 示範容量');
@@ -154,7 +157,15 @@ export function buildSimulation(config = DEMO, options = {}) {
   const calendar = new ResourceCalendar();
   const spans = [], events = [], tasks = [], agenda = [];
   // claim：工件已預約、還沒送到的最終目的地（跨軌道組時，中途停在交接台也保留著）
-  const pieces = Array.from({ length: quantity }, (_, i) => ({ id: `P${String(i + 1).padStart(2, '0')}`, stage: 0, location: 'RAW', reserved: false, done: false, claim: null }));
+  const pieces = Array.from({ length: quantity }, (_, i) => ({ id: `P${String(i + 1).padStart(2, '0')}`, stage: 0, location: 'RAW', reserved: false, done: false, isolated: false, claim: null }));
+  const isolateAt = (piece, tick) => (options.isolate ?? []).some(x => x.piece === piece.id && x.tick === tick);
+  const isolated = [];
+  function isolate(piece, machine, at) {
+    machine.piece = null; machine.reserved = false; machine.status = 'idle';
+    piece.isolated = true; piece.location = 'ISOLATED';
+    isolated.push({ piece: piece.id, tick: clock, machine: machine.id, at });
+    addEvent(clock, 'isolated', { piece: piece.id, machine: machine.id, stage: piece.stage, at });
+  }
   const machines = Object.fromEntries(Object.keys(config.stations).map(id => [id, { id, piece: null, reserved: false, status: 'idle' }]));
   const stock = { RAW: quantity, WIP: 0, FG: 0 };
   const stockReserved = { RAW: 0, WIP: 0, FG: 0 };
@@ -271,7 +282,7 @@ export function buildSimulation(config = DEMO, options = {}) {
   function candidates() {
     const result = [];
     for (const piece of pieces) {
-      if (piece.done || piece.reserved) continue;
+      if (piece.done || piece.isolated || piece.reserved) continue;
       if (isMachine(piece.location, config) && machines[piece.location].status !== 'ready') continue;
       const target = finalFor(piece), step = target && leg(piece, target.final);
       if (step?.source) result.push({ piece, ...target, ...step });
@@ -391,6 +402,7 @@ export function buildSimulation(config = DEMO, options = {}) {
       machine.status = 'ready';
       piece.stage++;
       addEvent(clock, 'process_completed', { piece: piece.id, machine: machine.id, step: step.id, stage: piece.stage });
+      if (isolateAt(piece, clock)) isolate(piece, machine, 'end');
     } else if (next.type==='park_finish') {
       next.arm.location=next.park; next.arm.busy=false;
     } else if (next.type === 'task_finish') {
@@ -409,6 +421,8 @@ export function buildSimulation(config = DEMO, options = {}) {
       if (to) {
         if (to.piece || to.reserved !== piece.id) throw new Error(`${to.id} 超過容量`);
         to.piece = piece; to.reserved = null;
+      } else if (isMachine(task.dest, config) && isolateAt(piece, clock)) {
+        isolate(piece, machines[task.dest], 'start');
       } else if (isMachine(task.dest, config)) {
         const machine = machines[task.dest];
         if (machine.piece || !machine.reserved) throw new Error('Destination machine unavailable');
@@ -428,16 +442,20 @@ export function buildSimulation(config = DEMO, options = {}) {
         stock[task.dest]++;
         if (task.dest === 'FG') piece.done = true;
       }
-      piece.location = holderOf(task.dest, config); piece.reserved = false;
+      if (!piece.isolated) piece.location = holderOf(task.dest, config);
+      piece.reserved = false;
       arm.busy = task.dest==='FG' || task.dest==='WIP'; arm.location = task.dest;
       addEvent(clock, 'placed', { taskId: task.id, arm: arm.id, piece: piece.id, dest: task.dest, done: piece.done });
       addEvent(clock, 'task_completed', { taskId: task.id, arm: arm.id, piece: piece.id });
     }
     dispatch(clock);
   }
-  const deadlock = pieces.some(p => !p.done) ? { tick: clock, pieces: pieces.filter(p => !p.done).map(p => ({
+  const open = pieces.filter(p => !p.done && !p.isolated);
+  const deadlock = open.length ? { tick: clock, pieces: open.map(p => ({
     piece: p.id, at: p.location, waitingFor: waitingFor(p) })) } : null;
-  events.sort((a, b) => a.tick - b.tick || a.type.localeCompare(b.type));
+  // 同一 tick 隔離排最後：放進機台或加工完成之後才取出（沒有隔離時順序跟以前一樣）
+  const last = e => e.type === 'isolated' ? 1 : 0;
+  events.sort((a, b) => a.tick - b.tick || last(a) - last(b) || a.type.localeCompare(b.type));
   spans.sort((a, b) => a.start - b.start || a.end - b.end);
   const completions = events.filter(e => e.type === 'process_completed');
   const parkYaw=Object.fromEntries(Object.entries(config.armStart).map(([id,park])=>{
@@ -446,9 +464,9 @@ export function buildSimulation(config = DEMO, options = {}) {
     return [id,-Math.atan2(b[1]-a[1],b[0]-a[0])];
   }));
   const completedAtMinutes=ticksToSeconds(events.filter(e=>e.type==='placed' && e.done).at(-1)?.tick ?? lastTick,config)/60;
-  const result = { config, options, parkYaw, pieces, machines, arms, tools, stock, tasks, spans, events, deadlock,
+  const result = { config, options, parkYaw, pieces, machines, arms, tools, stock, tasks, spans, events, deadlock, isolated,
     reservations: Object.fromEntries(calendar.intervals), durationTicks: lastTick,
-    stats: { piecesDone: pieces.filter(p => p.done).length, processCompletions: completions.length,
+    stats: { piecesDone: pieces.filter(p => p.done).length, piecesIsolated: isolated.length, processCompletions: completions.length,
       netProcessMinutes: completions.reduce((sum, e) => sum + config.recipe.route.find(s => s.id === e.step).seconds.reduce((a, b) => a + b, 0) / 60, 0),
       dispatches, waits: spans.filter(s => s.category === 'wait').length,
       completedAtMinutes,
@@ -479,6 +497,9 @@ function holderErrors({ config, events, options }) {
       holder[e.piece] = to;
       if (Object.hasOwn(capacity, to) && count(to) > capacity[to]) errors.push(`${to} 超過容量 ${capacity[to]}`);
       if (config.stations[to] && count(to) > 1) errors.push(`${to} 同時放了兩件工件`);
+    } else if (e.type === 'isolated') {
+      if (holder[e.piece] !== e.machine) errors.push(`${e.piece} 不在 ${e.machine}，卻從那裡隔離`);
+      holder[e.piece] = 'ISOLATED';
     }
   }
   return errors;
@@ -490,14 +511,20 @@ export function validateSimulation(result) {
   const { config, pieces, stock, events, tasks, reservations } = result;
   const quantity = result.options.quantity ?? config.recipe.quantity;
   if (pieces.length !== quantity) errors.push('Unexpected quantity');
-  if (pieces.some(p => !p.done || p.stage !== config.recipe.route.length || p.location !== 'FG')) errors.push('Unfinished workpieces');
-  if (stock.RAW !== 0 || stock.WIP !== 0 || stock.FG !== quantity) errors.push('Incorrect final stock');
+  // 隔離件（P3-6）不入庫：停在 ISOLATED，做過的工序是配方的前段；其餘工件照常完工
+  const kept = pieces.filter(p => !p.isolated), route = config.recipe.route.map(step => step.id);
+  if (kept.some(p => !p.done || p.stage !== route.length || p.location !== 'FG')) errors.push('Unfinished workpieces');
+  if (pieces.some(p => p.isolated && (p.done || p.location !== 'ISOLATED'))) errors.push('Isolated workpiece left the line');
+  if (stock.RAW !== 0 || stock.WIP !== 0 || stock.FG !== kept.length) errors.push('Incorrect final stock');
+  let completions = 0;
   for (const piece of pieces) {
     const sequence = events.filter(e => e.type === 'process_completed' && e.piece === piece.id).map(e => e.step);
-    if (sequence.join(',') !== config.recipe.route.map(step => step.id).join(',')) errors.push(`${piece.id}: invalid route`);
+    completions += sequence.length;
+    const expected = piece.isolated ? route.slice(0, sequence.length) : route;
+    if (sequence.join(',') !== expected.join(',')) errors.push(`${piece.id}: invalid route`);
   }
-  if (events.filter(e => e.type === 'process_completed').length !== quantity * config.recipe.route.length) errors.push('Incorrect process completion count');
-  if (events.filter(e => e.type === 'placed' && e.dest === 'FG').length !== quantity) errors.push('Incorrect FG confirmation count');
+  if (completions !== kept.length * route.length + pieces.filter(p => p.isolated).reduce((n, p) => n + p.stage, 0)) errors.push('Incorrect process completion count');
+  if (events.filter(e => e.type === 'placed' && e.dest === 'FG').length !== kept.length) errors.push('Incorrect FG confirmation count');
   for (const [resource, rows] of Object.entries(reservations)) {
     for (let i = 1; i < rows.length; i++) if (rows[i].start < rows[i - 1].end) errors.push(`Overlap on ${resource}`);
   }

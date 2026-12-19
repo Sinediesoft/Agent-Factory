@@ -76,6 +76,8 @@ export const PRESETS = Object.freeze([
   ['duplicate', '重送', at => [{ kind: 'duplicate', at }]],
   ['out_of_order', '亂序', at => [{ kind: 'out_of_order', at }]],
   ['late', '遲到', at => [{ kind: 'late', at, call: 'track_in', times: 1 }]],
+  // 錯件停線後隔離重排，MES 拒收第 2 版一次（P3-6）：維持停線，按重試 MES 再發布
+  ['schedule_reject', '改排被拒', (at, next) => [{ kind: 'swap', at, actual_piece: next }, { kind: 'schedule_reject', at, revision: 2 }]],
 ].map(([name, label, inject]) => Object.freeze({ name, label, inject })));
 
 // operations：這批第 1 版的工序（production-run.js 的 operationsOf）。回 Scenario；找不到目標時 inject 指向不存在的工序，

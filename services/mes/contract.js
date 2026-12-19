@@ -25,6 +25,7 @@ export const REJECTIONS = Object.freeze({
   already_tracked_in: '這道工序已由另一筆交易進站',
   not_tracked_in: '還沒進站不能出站',
   already_tracked_out: '這道工序已由另一筆交易出站',
+  schedule_rejected: 'MES 不接受這一版派工',
 });
 
 // 結果未知：timeout 單次逾時、unavailable 連不上或 MES 內部錯誤、unauthorized 憑證被拒

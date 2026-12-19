@@ -13,7 +13,8 @@ import { makeTrackLayout, validateTrackLayout } from './track-layout.js';
 export const planKey = 'agentFactory.plan.v1';
 
 // 一份布局在一組資源下跑一張訂單。problems 非空時 run 是空的時刻表（看得到停著的工廠，不能回放）。
-export function runLayout(layout, orderId, resources) {
+// options 照傳給 buildSimulation（正式批次改排後的 isolate，P3-6）
+export function runLayout(layout, orderId, resources, options = {}) {
   const config = factoryConfig(layout, ORDERS[orderId]);
   const idle = problems => ({ config, problems,
     run: { config, options: {}, pieces: [], spans: [], events: [], tasks: [], durationTicks: 0, stats: null } });
@@ -21,7 +22,7 @@ export function runLayout(layout, orderId, resources) {
   if (issues.length) return idle(issues);
   const track = config.railNetwork ? [] : validateTrackLayout(makeTrackLayout(config), config);
   if (track.length) return idle(track);
-  const run = buildSimulation(config), errors = validateSimulation(run);
+  const run = buildSimulation(config, options), errors = validateSimulation(run);
   return errors.length ? idle(errors) : { config, problems: [], run };
 }
 

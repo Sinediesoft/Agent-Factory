@@ -1,20 +1,26 @@
 // 甘特圖（P3-4，主企劃 7.1、9.4）。ganttModel 是純函式，drawGantt／moveGantt 只畫 DOM。
 // 機台、手臂、交接台各一列。沒有批次時畫預排（草稿試算或正式布局）；有批次時預排淡色、實績（進站到出站）實色，
 // 加工色條左端是辨識標記，兩端是 MES 記號，確認前空心。
+// 改排後（P3-6）每一版在生效時刻畫一條分隔線：之前是舊版的實績，之後是新版；隔離件被取消的工序畫刪除線。可以切回看舊版。
 import { operationsOf } from './production-run.js';
-import { operationProgress, revisionOf } from './production-board.js';
+import { operationProgress, operationsSeen, revisionOf } from './production-board.js';
 
-// type GanttModel = { heading, durationTicks, batch: boolean, rows: Row[] }
+// type GanttModel = { heading, durationTicks, batch: boolean, revision, revisions: number[], dividers: Divider[], rows: Row[] }
+// type Divider = { tick, revision }                          第 revision 版從 tick 起生效
 // type Row = { id, kind: 'station' | 'arm' | 'handoff', bars: Bar[], ops: Op[] }
 // type Bar = { start, end, category, label }                 搬運（手臂）、停放（交接台）
-// type Op  = { id, piece, step, start, end, actual, recognition, mesIn, mesOut }   加工（機台），進度見 operationProgress
-// view：批次帳 GET /runs/{id} 的結果，null 時只有預排
-export function ganttModel(config, sim, view = null) {
-  const operations = view ? revisionOf(view).operations : operationsOf(sim);
+// type Op  = { id, piece, step, start, end, actual, recognition, mesIn, mesOut, cancelled }   加工（機台），進度見 operationProgress
+// view：批次帳 GET /runs/{id} 的結果，null 時只有預排。revision：要看第幾版（預設生效中的版本）；sim 要是那一版的時刻表
+export function ganttModel(config, sim, view = null, { revision = null } = {}) {
+  const effective = view && revisionOf(view);
+  const shown = view && (view.run.revisions.find(r => r.revision === revision && r.revision <= effective.revision) ?? effective);
+  // 看生效中的版本時，舊版有、這一版沒有的工序（隔離件取消的）照舊版的位置畫成刪除線
+  const listed = !view ? operationsOf(sim).map(op => ({ op, cancelled: false }))
+    : shown === effective ? operationsSeen(view) : shown.operations.map(op => ({ op, cancelled: false }));
   const blank = { actual: 'none', recognition: null, mesIn: null, mesOut: null };
   const stations = Object.keys(config.stations).map(id => ({ id, kind: 'station', bars: [],
-    ops: operations.filter(op => op.station === id).map(op => ({ id: op.id, piece: op.piece, step: op.step, start: op.start, end: op.end,
-      ...(view ? operationProgress(view, op) : blank) })) }));
+    ops: listed.filter(({ op }) => op.station === id).map(({ op, cancelled }) => ({ id: op.id, piece: op.piece, step: op.step,
+      start: op.start, end: op.end, ...(view ? operationProgress(view, op) : blank), cancelled })) }));
   const arms = Object.keys(config.armPlacements).map(id => ({ id, kind: 'arm', ops: [],
     bars: sim.tasks.filter(t => t.arm === id).map(t => ({ start: t.accepted, end: t.finished, category: 'travel',
       label: `${t.piece} ${t.source} → ${t.dest}` })) }));
@@ -31,15 +37,20 @@ export function ganttModel(config, sim, view = null) {
     }
     return { id: h.id, kind: 'handoff', bars, ops: [] };
   });
-  const heading = view ? `批次 ${view.run.id} · ${view.run.orderId} · 第 ${view.state.revision} 版` : '預排時刻表';
-  return { heading, batch: Boolean(view), durationTicks: view ? revisionOf(view).durationTicks : sim.durationTicks,
+  const heading = !view ? '預排時刻表' : `批次 ${view.run.id} · ${view.run.orderId} · 第 ${shown.revision} 版`
+    + (shown === effective ? '' : `（回看，生效中是第 ${effective.revision} 版）`);
+  const revisions = view ? view.run.revisions.filter(r => r.revision <= effective.revision) : [];
+  return { heading, batch: Boolean(view), durationTicks: view ? shown.durationTicks : sim.durationTicks,
+    revision: shown?.revision ?? null, revisions: revisions.map(r => r.revision),
+    dividers: revisions.filter(r => r.revision > 1 && r.revision <= shown.revision).map(r => ({ tick: r.effectiveTick, revision: r.revision })),
     rows: [...stations, ...arms, ...handoffs] };
 }
 
 // 數量（測試與瀏覽器驗收用）：預排、實績、各種辨識標記與 MES 記號
 export function ganttCounts(model) {
   const ops = model.rows.flatMap(r => r.ops), count = (key, value) => ops.filter(op => op[key] === value).length;
-  return { planned: ops.length, actual: ops.filter(op => op.actual !== 'none').length, done: count('actual', 'done'),
+  return { planned: ops.filter(op => !op.cancelled).length, cancelled: ops.filter(op => op.cancelled).length, dividers: model.dividers.length,
+    actual: ops.filter(op => op.actual !== 'none').length, done: count('actual', 'done'),
     recognition: { match: count('recognition', 'match'), mismatch: count('recognition', 'mismatch'),
       warn: count('recognition', 'warn'), pending: count('recognition', 'pending') },
     mesIn: count('mesIn', 'confirmed'), mesOut: count('mesOut', 'confirmed'),
@@ -54,8 +65,9 @@ const place = (node, start, end, total) => {
   node.style.width = `${Math.max(0.3, (end - start) / total * 100)}%`;
 };
 
-// 整張重畫；model 沒變就不動（回傳 false）。format 把 tick 換成時刻字串；onPick(piece) 點了加工色條
-export function drawGantt(root, model, { format, onPick, problem = null }) {
+// 整張重畫；model 沒變就不動（回傳 false）。format 把 tick 換成時刻字串；onPick(piece) 點了加工色條；
+// onRevision(n) 點了版本切換
+export function drawGantt(root, model, { format, onPick, onRevision = () => {}, problem = null }) {
   const key = problem ?? JSON.stringify(model);
   if (root.dataset.key === key) return false;
   root.dataset.key = key;
@@ -64,7 +76,20 @@ export function drawGantt(root, model, { format, onPick, problem = null }) {
   root.dataset.batch = String(model.batch);
   const title = document.createElement('div');
   title.className = 'gantt-heading';
-  title.textContent = model.heading;
+  title.append(model.heading);
+  if (model.revisions.length > 1) {
+    const switcher = document.createElement('span');
+    switcher.className = 'gantt-revisions';
+    for (const n of model.revisions) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.revision = n;
+      button.textContent = `第 ${n} 版`;
+      button.setAttribute('aria-pressed', String(n === model.revision));
+      switcher.append(button);
+    }
+    title.append(switcher);
+  }
   root.append(title);
   const total = model.durationTicks || 1;
   for (const row of model.rows) {
@@ -84,10 +109,10 @@ export function drawGantt(root, model, { format, onPick, problem = null }) {
     for (const op of row.ops) {
       const bar = document.createElement('button');
       bar.type = 'button';
-      bar.className = `gantt-op actual-${op.actual}`;
+      bar.className = `gantt-op actual-${op.actual}${op.cancelled ? ' cancelled' : ''}`;
       bar.dataset.piece = op.piece;
       place(bar, op.start, op.end, total);
-      bar.title = [`${op.id} · ${format(op.start)}–${format(op.end)}`, op.recognition && REC_TEXT[op.recognition],
+      bar.title = [`${op.id} · ${format(op.start)}–${format(op.end)}`, op.cancelled && '已取消（工件隔離）', op.recognition && REC_TEXT[op.recognition],
         op.mesIn && `進站${MES_TEXT[op.mesIn]}`, op.mesOut && `出站${MES_TEXT[op.mesOut]}`].filter(Boolean).join(' · ');
       if (model.batch) {
         const fill = document.createElement('i');
@@ -100,6 +125,13 @@ export function drawGantt(root, model, { format, onPick, problem = null }) {
       }
       track.append(bar);
     }
+    for (const d of model.dividers) {
+      const line = document.createElement('i');
+      line.className = 'gantt-divider';
+      line.style.left = `${d.tick / total * 100}%`;
+      line.title = `第 ${d.revision} 版從 ${format(d.tick)} 起生效`;
+      track.append(line);
+    }
     const cursor = document.createElement('i');
     cursor.className = 'gantt-cursor';
     track.append(cursor);
@@ -107,6 +139,8 @@ export function drawGantt(root, model, { format, onPick, problem = null }) {
     root.append(line);
   }
   root.onclick = e => {
+    const version = e.target.closest('[data-revision]');
+    if (version) return onRevision(Number(version.dataset.revision));
     const bar = e.target.closest('.gantt-op');
     if (bar) onPick(bar.dataset.piece);
   };

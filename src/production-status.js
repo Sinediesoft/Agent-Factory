@@ -10,10 +10,10 @@ export function productionStatus(sim, state) {
     [id, machine.piece ? (state.pieces[machine.piece]?.orderId || defaultOrderId) : null]));
   const orders = orderIds.map(id => {
     const ownPieces = pieces.filter(piece => (piece.orderId || defaultOrderId) === id);
-    const done = ownPieces.filter(piece => piece.done).length;
+    const done = ownPieces.filter(piece => piece.done).length, closed = done + ownPieces.filter(piece => piece.isolated).length;
     const machines = Object.keys(machineOrders).filter(machine => machineOrders[machine] === id);
     return { id, color: colors[id], done, total: ownPieces.length, machines,
-      status: done === ownPieces.length ? '已完成' : state.tick === 0 ? '待執行' : '執行中' };
+      status: closed === ownPieces.length ? '已完成' : state.tick === 0 ? '待執行' : '執行中' };
   });
   const faults = Object.entries(state.machines).filter(([, machine]) => machine.faulted)
     .map(([id, machine]) => ({ id, code: machine.faultCode ?? null }));

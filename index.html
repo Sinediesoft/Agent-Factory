@@ -103,6 +103,7 @@
                 <button type="button" id="stop-replace">換件</button>
                 <button type="button" id="stop-retry">重試 MES</button>
                 <button type="button" id="stop-release">人工放行</button>
+                <button type="button" id="stop-isolate">隔離並重排</button>
                 <button type="button" id="stop-resume" class="primary">恢復生產</button>
                 <button type="button" id="stop-terminate" class="danger">終止批次</button>
               </div>
@@ -193,7 +194,7 @@
           <div class="stock-list" id="stock-list"></div><div id="arms-list" class="arms-list"></div>
         </section>
         <section class="panel gantt-wrap" aria-labelledby="gantt-title">
-          <div class="gantt-title"><h3 id="gantt-title">事件驅動排程</h3><div class="gantt-legend"><span><i class="pill travel"></i>移動</span><span><i class="pill process"></i>加工／品檢</span><span><i class="pill plan"></i>預排（批次）</span><span><i class="pill dwell"></i>交接台停放</span><span><i class="pill rec match"></i>辨識一致</span><span><i class="pill rec mismatch"></i>錯件</span><span><i class="pill rec warn"></i>無法確認</span><span><i class="pill rec pending"></i>等結果</span><span><i class="pill mes"></i>MES 確認</span><span><i class="pill mes pending"></i>待確認</span></div></div><div id="gantt" class="gantt"></div>
+          <div class="gantt-title"><h3 id="gantt-title">事件驅動排程</h3><div class="gantt-legend"><span><i class="pill travel"></i>移動</span><span><i class="pill process"></i>加工／品檢</span><span><i class="pill plan"></i>預排（批次）</span><span><i class="pill dwell"></i>交接台停放</span><span><i class="pill rec match"></i>辨識一致</span><span><i class="pill rec mismatch"></i>錯件</span><span><i class="pill rec warn"></i>無法確認</span><span><i class="pill rec pending"></i>等結果</span><span><i class="pill mes"></i>MES 確認</span><span><i class="pill mes pending"></i>待確認</span><span><i class="pill divider"></i>改排生效</span><span><i class="pill cancelled"></i>取消（隔離）</span></div></div><div id="gantt" class="gantt"></div>
         </section>
         <section class="panel fault-panel" aria-labelledby="fault-panel-title">
           <div class="dashboard-heading"><h3 id="fault-panel-title">機台故障碼</h3><span id="fault-count" class="dashboard-count">0 台</span></div>

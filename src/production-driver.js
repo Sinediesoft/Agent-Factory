@@ -7,8 +7,11 @@
 //   3. MES 結果未知時照批次帳給的下次可重試時間等，等待中畫面寫原因與第幾次；次數用完就停線
 //
 // 執行（running）與停線（stopped）時時鐘只跟著關卡走，不能跳時、重設；完成或終止後進入回看，可以跳時，不送任何事件。
+import { ORDERS } from './config.js';
+import { factoryConfig } from './factory-layout.js';
 import { PlaybackClock } from './playback.js';
-import { dispositions, nextAction } from './production-run.js';
+import { reschedule } from './reschedule.js';
+import { dispositions, isolatedIn, nextAction } from './production-run.js';
 import { judge } from './recognition.js';
 import { injectionsAt, readingFor } from './scenario-readings.js';
 
@@ -41,8 +44,8 @@ export function productionClient({ base = '/production', fetch: fetchFn = (...ar
 
 // 機台在關卡前的顯示狀態（stateAt 的 gates）：到了加工起點還沒進站是待辨識或待進站，到了終點還沒出站是待出站
 export function gateStatuses(run, state, tick) {
-  const out = {}, revision = run.revisions.find(r => r.revision === state.revision);
-  for (const op of revision.operations) {
+  const out = {}, revision = run.revisions.find(r => r.revision === state.revision), isolated = isolatedIn(run, state);
+  for (const op of revision.operations.filter(o => !isolated.has(o.piece))) {
     const progress = state.operations[op.id];
     if (op.start === tick && !progress.trackIn)
       out[op.station] = progress.recognitions.at(-1)?.result === 'match' ? 'awaiting_track_in' : 'awaiting_recognition';
@@ -58,6 +61,9 @@ function retryBody(run, transaction) {
   return { operation_id: key.replace(/:track_(in|out)$/, '') };
 }
 
+// 批次快照的布局（隔離重排用）
+const configOf = run => factoryConfig(run.layout, ORDERS[run.orderId]);
+
 // api：productionClient 的形狀。now：毫秒時鐘，跟批次帳比下次可重試時間用。onChange：狀態變了（畫面重畫）
 export function createProductionDriver({ api, now = Date.now, onChange = () => {} }) {
   let batch = null;         // { run, events, transactions, state }：批次帳 GET /runs/{id} 的結果
@@ -68,6 +74,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
   let history = [];
   const dispatchTries = new Map(); // 派工查詢是讀取，次數由瀏覽器自己算
   let deliveries = [];      // 情境 duplicate、out_of_order 的額外送出與回覆，只核對不推進
+  let isolation = null;     // 最近一次隔離重排：{ piece, revision, computeMs, totalMs, published }（停線面板顯示）
   const changed = () => onChange();
 
   const id = () => batch?.run.id;
@@ -276,7 +283,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
       }
     },
     async open(runId) {
-      batch = null; wait = null; error = null; busy = null; dispatchTries.clear(); deliveries = [];
+      batch = null; wait = null; error = null; busy = null; dispatchTries.clear(); deliveries = []; isolation = null;
       clock = new PlaybackClock(0);
       await refresh(runId);
       if (batch) clock.seek(FINAL.has(status()) ? clock.durationTicks : batch.state.tick);
@@ -334,6 +341,13 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
         const reply = await api.mes(id(), t.method, { ...retryBody(batch.run, t), manual: true });
         results.push(reply.ok ? 'ok' : reply.code);
       }
+      // 改排的新版 MES 還沒確認（被拒或沒回應）：用同一個 ID 再發布一次
+      const { revision, published } = batch.state;
+      if (revision > 1 && published < revision && !batch.transactions.some(t => t.method === 'publish_schedule' && t.state !== 'confirmed')) {
+        const out = await mesWrite('publish_schedule', { revision, manual: true }, null);
+        wait = null;
+        results.push(out.outcome === 'ok' ? 'ok' : out.reply.code);
+      }
       const op = lock.operation_id && revisionOf().operations.find(o => o.id === lock.operation_id);
       const open = lock.call && op && !batch.transactions.some(t => t.event_id === `${id()}:${op.id}:${lock.call}`);
       if (lock.call === 'get_dispatch' && op && !batch.state.operations[op.id].recognitions.length) {
@@ -348,7 +362,24 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
       if (failed.length) error = `MES 重試沒有成功：${failed.join('、')}`;
       await record('retry_mes', operator, { result: failed.length ? failed.join(',') : 'ok' });
     }),
-    // 恢復：停線原因排除、待確認交易清零才記恢復（主企劃 7.1.1）。這裡不替使用者重試 MES
+    // 隔離並重排（P3-6，主企劃 7.1.1）：停線那一件人工取出，重跑模擬產生下一版（reschedule.js 檢查快照與實績），
+    // 記 schedule.revised，發布給 MES。MES 確認後才能按恢復；任何一步失敗都維持停線，舊版照舊生效
+    isolate: operator => intervene('isolate', { operator }, async () => {
+      const began = performance.now(), lock = batch.state.interlock;
+      const out = batch.run.layout ? reschedule(batch.run, batch.state, configOf(batch.run))
+        : { ok: false, message: '批次沒有布局快照' };
+      const computeMs = performance.now() - began;
+      if (!out.ok) { error = `隔離重排失敗：${out.message}`; return; }
+      const piece = out.plan.isolate.at(-1).piece;
+      const reply = await post('schedule.revised', { sim_tick: batch.state.tick, plan: out.plan, operator, piece,
+        operation_id: lock.operation_id });
+      if (!reply.ok) return;
+      await refresh();
+      const published = await publish();
+      isolation = { piece, revision: out.plan.revision, computeMs, totalMs: performance.now() - began, published };
+    }),
+    get isolation() { return isolation; },
+    // 恢復：停線原因排除、待確認交易清零、改排的新版 MES 已確認才記恢復（主企劃 7.1.1）。這裡不替使用者重試 MES
     resume: operator => intervene('resume', { operator }, async () => {
       const reply = await post('production.resumed', { sim_tick: batch.state.tick, operator });
       if (reply.ok) { wait = null; dispatchTries.clear(); clock.seek(batch.state.tick); clock.play(); }

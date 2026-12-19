@@ -16,9 +16,10 @@ import { buildSimulation } from '../src/sim.js';
 export const TIMEOUT = 60;
 const sims = new Map();
 export const simOf = orderId => sims.get(orderId) ?? sims.set(orderId, buildSimulation(factoryConfig(restoreFactoryLayout(null), ORDERS[orderId]))).get(orderId);
-export function input(orderId, scenario = BASELINE) {
+// layout：批次快照的布局（隔離重排要用它重跑模擬）。false 是不帶布局
+export function input(orderId, scenario = BASELINE, { layout = restoreFactoryLayout(null) } = {}) {
   const { id, date, ...rest } = newRun({ id: 'x', orderId, date: 'x', sim: simOf(orderId), scenario });
-  return rest;
+  return layout ? { ...rest, layout } : rest;
 }
 
 export async function setup(t) {

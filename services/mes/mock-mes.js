@@ -22,7 +22,7 @@ const KIND = { track_in: 'track_in', track_out: 'track_out', report_exception: '
 const reject = code => ({ ok: false, code });
 
 export class MockMes {
-  #db; #timeoutMs; #faults = new Map();
+  #db; #timeoutMs; #faults = new Map(); #rejects = new Map();
 
   // path 用 ':memory:' 或檔案；timeoutMs 是單次呼叫的逾時（主企劃預設 3 秒）
   constructor({ path = ':memory:', timeoutMs = 3000 } = {}) {
@@ -36,13 +36,15 @@ export class MockMes {
 
   close() { this.#db.close(); }
 
-  // 情境注入（只有 MockMes 有）：injections 是情境的 inject，這裡只看 mes_timeout 與 late，
+  // 情境注入（只有 MockMes 有）：injections 是情境的 inject，這裡只看 mes_timeout、late 與 schedule_reject，
   //   { kind, at: { piece, step }, call: 'track_in' | 'track_out' | 'get_dispatch' | 'report_exception', times = 1, delay_ms }
   // 前 times 次呼叫延後 delay_ms 回應（mes_timeout 預設是逾時的兩倍，late 預設是逾時的一半：慢但趕得上）。times 大於重試次數就是一直失敗。
+  //   { kind: 'schedule_reject', revision, times = 1 }：前 times 次發布第 revision 版派工回 schedule_rejected（P3-6 改排被拒）
   inject(production_run_id, injections) {
     const faults = injections.filter(i => i.kind === 'mes_timeout' || i.kind === 'late').map(i => ({
       ...i, times: i.times ?? 1, hits: 0, delay: i.delay_ms ?? this.#timeoutMs * (i.kind === 'mes_timeout' ? 2 : 0.5) }));
     this.#faults.set(production_run_id, faults);
+    this.#rejects.set(production_run_id, injections.filter(i => i.kind === 'schedule_reject').map(i => ({ ...i, times: i.times ?? 1, hits: 0 })));
   }
 
   async get_work_order(order_id) {
@@ -71,6 +73,8 @@ export class MockMes {
       if (!this.#row('select 1 from work_orders where order_id = ?', event.order_id)) return 'not_found';
       const latest = this.#latest(event.production_run_id);
       if (latest && event.schedule_revision <= latest.revision) return 'stale_revision';
+      const reject = this.#rejects.get(event.production_run_id)?.find(r => r.revision === event.schedule_revision && r.hits < r.times);
+      if (reject) { reject.hits++; return 'schedule_rejected'; }
       this.#db.prepare('insert into schedules values (?, ?, ?, ?)')
         .run(event.production_run_id, event.schedule_revision, event.order_id, event.event_id);
       const op = this.#db.prepare('insert into operations values (?, ?, ?, ?, ?, ?, ?, ?, ?)');

@@ -232,3 +232,28 @@ test('late due date warns but does not block a feasible run', () => {
   assert.deepEqual(validateSimulation(result), []);
   assert.ok(result.stats.lateByMinutes > 40);
 });
+
+// P3-6：隔離（options.isolate）。工件在 tick 剛放進機台或剛加工完就人工取出，機台空出，其餘照常
+test('isolating a piece frees its machine at that tick; the rest finish and the validator accepts it', () => {
+  const base = buildSimulation(DEMO);
+  const start = base.events.find(e => e.type === 'process_started' && e.piece === 'P02');
+  const end = base.events.find(e => e.type === 'process_completed' && e.piece === 'P03');
+  for (const [gate, at] of [[start, 'start'], [end, 'end']]) {
+    const sim = buildSimulation(DEMO, { isolate: [{ piece: gate.piece, tick: gate.tick }] });
+    assert.deepEqual(sim.isolated, [{ piece: gate.piece, tick: gate.tick, machine: gate.machine, at }]);
+    assert.deepEqual(validateSimulation(sim), []);
+    assert.equal(sim.stats.piecesDone, base.pieces.length - 1);
+    const before = s => JSON.stringify(s.events.filter(e => e.tick < gate.tick));
+    assert.equal(before(sim), before(base), '隔離前的事件不變');
+    const state = stateAt(sim, gate.tick);
+    assert.deepEqual([state.pieces[gate.piece].location, state.pieces[gate.piece].isolated], ['ISOLATED', true]);
+    assert.deepEqual([state.machines[gate.machine].piece, state.machines[gate.machine].status], [null, 'idle']);
+    assert.equal(sim.events.some(e => e.piece === gate.piece && e.tick > gate.tick), false, '隔離後那件沒有後續');
+  }
+  const missed = buildSimulation(DEMO, { isolate: [{ piece: 'P02', tick: start.tick + 1 }] });
+  assert.deepEqual(missed.isolated, [], '不在進站或出站點就不隔離');
+  // 隔離件被當成完工入庫：驗證要抓到
+  const sim = buildSimulation(DEMO, { isolate: [{ piece: start.piece, tick: start.tick }] });
+  sim.pieces.find(p => p.isolated).done = true;
+  assert.ok(validateSimulation(sim).includes('Isolated workpiece left the line'));
+});

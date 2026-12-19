@@ -38,8 +38,12 @@ export function mountProductionBar({ production, canCreate, create, reviewing, o
   }
 
   function line(batch) {
-    const { state, run } = batch, total = run.revisions[0].operations.length;
-    const counts = `進站 ${state.counts.trackIn}/${total} · 出站 ${state.counts.trackOut}/${total} · 完工 ${state.done.length} 件`;
+    // 分母是生效版本要過的關卡；隔離件（P3-6）只算它已經過的
+    const { state, run } = batch, isolated = new Set(state.isolated);
+    const ops = run.revisions.find(r => r.revision === state.revision).operations;
+    const total = kind => ops.filter(op => !isolated.has(op.piece) || state.operations[op.id][kind]).length;
+    const counts = `進站 ${state.counts.trackIn}/${total('trackIn')} · 出站 ${state.counts.trackOut}/${total('trackOut')} · 完工 ${state.done.length} 件`
+      + (isolated.size ? ` · 隔離 ${isolated.size} 件` : '');
     if (state.status === 'ready') return state.published ? `第 ${state.revision} 版派工已由 MES 確認，按「開始生產」時鐘歸零` : '等 MES 確認第 1 版派工…';
     if (state.status === 'stopped') {
       const lock = state.interlock, where = lock.operation_id ? ` · ${lock.operation_id}` : '';

@@ -257,13 +257,16 @@ test('at a shared tick every reading must match before any station reports', () 
 });
 
 // CR-01：改排（schedule.revised）之後，升版前合法入帳的實績照算；之後的事件依新版
-// 第 2 版接在第 1 版後面：effectiveSeq 是 schedule.revised 那筆事件的 seq，isolate 是累計的隔離件
-const revise = (run, events, { operations = run.revisions.at(-1).operations, isolate = [] } = {}) => {
+// 第 2 版接在第 1 版後面：effectiveSeq 是 schedule.revised 那筆事件的 seq，isolate 是累計的隔離件。
+// MES 確認新版（schedule.published）才能恢復；published: false 只發布不確認
+const revise = (run, events, { operations = run.revisions.at(-1).operations, isolate = [], published = true } = {}) => {
   const state = foldRun(run, events), seq = events.length + 1;
   const next = { revision: run.revisions.at(-1).revision + 1, effectiveSeq: seq, effectiveTick: state.tick,
     operations, durationTicks: run.revisions.at(-1).durationTicks, isolate };
   const revised = { ...run, revisions: [...run.revisions, next] };
-  return { run: revised, events: [...events, makeEvent(revised, seq, 'schedule.revised', { sim_tick: state.tick, revision: next.revision }, now)] };
+  const out = [...events, makeEvent(revised, seq, 'schedule.revised', { sim_tick: state.tick, revision: next.revision }, now)];
+  if (published) out.push(makeEvent(revised, seq + 1, 'schedule.published', { sim_tick: state.tick }, now));
+  return { run: revised, events: out };
 };
 
 test('a new schedule revision keeps everything reported under the old one, and the rest runs once under the new one', () => {
@@ -275,8 +278,13 @@ test('a new schedule revision keeps everything reported under the old one, and t
   }) + 1;
   const stopped = append(run, full.slice(0, cut), 'interlock.raised', { reason: 'page_reload' });
   const before = foldRun(run, stopped);
+  const unconfirmed = revise(run, stopped, { published: false });
+  assert.equal(check(unconfirmed.run, foldRun(unconfirmed.run, unconfirmed.events),
+    makeEvent(unconfirmed.run, unconfirmed.events.length + 1, 'production.resumed', { sim_tick: before.tick }, now)), 'unpublished',
+    'MES 確認第 2 版前不能恢復');
   const v2 = revise(run, stopped), after = foldRun(v2.run, v2.events);
   assert.equal(after.fault, null);
+  assert.equal(after.published, 2);
   assert.equal(after.status, 'stopped', '發布新版後仍停線');
   assert.equal(after.tick, before.tick, '停線 tick 不變');
   assert.deepEqual(after.counts, before.counts);
@@ -307,7 +315,7 @@ test('a revision cannot rewrite reported history, and is published only while st
   const moved = run.revisions[0].operations.map(o => o === reported ? { ...o, start: o.start + 1 } : o);
   const bad = revise(run, stopped, { operations: moved });
   assert.equal(foldRun(bad.run, bad.events).fault.reason, 'history_changed');
-  const jumped = revise(run, stopped);
+  const jumped = revise(run, stopped, { published: false });
   jumped.events.at(-1).sim_tick += 1;
   jumped.run.revisions[1].effectiveTick += 1;
   assert.equal(foldRun(jumped.run, jumped.events).fault.reason, 'not_at_stop');

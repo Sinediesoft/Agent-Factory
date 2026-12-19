@@ -12,7 +12,7 @@ export function stateAt(sim, tick, gates = null) {
   const piece = Object.fromEntries(Array.from({ length: quantity }, (_, i) => {
     const id = `P${String(i + 1).padStart(2, '0')}`;
     return [id, { id, orderId: sim.pieces?.[i]?.orderId || config.recipe.id,
-      stage: 0, location: 'RAW', carriedBy: null, done: false }];
+      stage: 0, location: 'RAW', carriedBy: null, done: false, isolated: false }];
   }));
   const machines = Object.fromEntries(Object.keys(config.stations).map(id => [id, { status: 'idle', faulted: false,
     faultCode: null, piece: null, doorOpen: false, doorFraction: 0 }]));
@@ -47,6 +47,10 @@ export function stateAt(sim, tick, gates = null) {
     } else if (event.type === 'process_completed') {
       piece[event.piece].stage = event.stage;
       machines[event.machine].status = 'ready';
+    } else if (event.type === 'isolated') {
+      // 正式批次隔離的工件（P3-6）：人工從機台取出，不在場上
+      Object.assign(piece[event.piece], { location: 'ISOLATED', carriedBy: null, isolated: true, stage: event.stage });
+      Object.assign(machines[event.machine], { piece: null, status: 'idle' });
     } else if (event.type === 'machine_faulted' && machines[event.machine]) {
       machines[event.machine].faulted = true;
       machines[event.machine].faultCode = event.code ?? event.faultCode ?? null;

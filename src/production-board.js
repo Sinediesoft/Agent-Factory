@@ -3,26 +3,36 @@
 // 下半 mountProductionBoard 只畫 DOM。看板只讀批次帳：事件是實績，時刻表是預排。
 import { ticksToSeconds } from './config.js';
 import { STOP_TEXT } from './production-bar.js';
+import { isolatedIn } from './production-run.js';
 
 // 生效中的排程版本
 export const revisionOf = view => view.run.revisions.find(r => r.revision === view.state.revision);
 
 // 一道工序在批次帳上的進度，甘特圖與工件履歷共用：
-//   actual：'none' 還沒進站、'running' 進站還沒出站、'done' 出站確認
+//   actual：'none' 還沒進站、'running' 進站還沒出站、'done' 出站確認、'stopped' 進站後工件隔離（不會出站）
 //   recognition：最後一次辨識 'match' 一致、'mismatch' 錯件、'warn' 讀不到或低信心、'pending' 到了關卡還沒有結果、null 還沒到
 //   mesIn、mesOut：'confirmed' MES 確認、'pending' 送出或該送了但還沒確認、null 還沒到
+// 隔離件（P3-6）的工序不再等任何結果：沒有 pending
 export function operationProgress(view, op) {
   const { run, state, transactions = [] } = view, progress = state.operations[op.id];
   const sent = kind => transactions.some(t => t.event_id === `${run.id}:${op.id}:${kind}` && t.state !== 'confirmed');
-  const last = progress.recognitions.at(-1)?.result;
-  const reached = state.tick >= op.start && state.status !== 'ready';
+  const last = progress.recognitions.at(-1)?.result, closed = isolatedIn(run, state).has(op.piece);
+  const reached = !closed && state.tick >= op.start && state.status !== 'ready';
   return {
-    actual: progress.trackOut ? 'done' : progress.trackIn ? 'running' : 'none',
+    actual: progress.trackOut ? 'done' : progress.trackIn ? (closed ? 'stopped' : 'running') : 'none',
     recognition: last === 'match' || last === 'mismatch' ? last : last ? 'warn'
       : reached && !progress.trackIn ? 'pending' : null,
-    mesIn: progress.trackIn ? 'confirmed' : sent('track_in') || last === 'match' ? 'pending' : null,
-    mesOut: progress.trackOut ? 'confirmed' : sent('track_out') || (progress.trackIn && state.tick >= op.end) ? 'pending' : null,
+    mesIn: progress.trackIn ? 'confirmed' : !closed && (sent('track_in') || last === 'match') ? 'pending' : null,
+    mesOut: progress.trackOut ? 'confirmed' : !closed && (sent('track_out') || (progress.trackIn && state.tick >= op.end)) ? 'pending' : null,
   };
+}
+
+// 各版出現過的工序（同一個 ID 取最新那一版的）；cancelled：生效版本裡沒有，是隔離件取消的
+export function operationsSeen(view) {
+  const effective = new Set(revisionOf(view).operations.map(op => op.id)), out = new Map();
+  for (const r of view.run.revisions.filter(r => r.revision <= view.state.revision))
+    for (const op of r.operations) out.set(op.id, op);
+  return [...out.values()].map(op => ({ op, cancelled: !effective.has(op.id) }));
 }
 
 // 每件工件的去向：完工、隔離、未完成分開列
@@ -57,10 +67,11 @@ export function latestRecognition(view) {
   return out;
 }
 
-// 一件工件的履歷：走過的站（依預排先後）、每次讀值與信心（人工重新辨識帶操作人）、換件與人工放行、MES 狀態
+// 一件工件的履歷：走過的站（依預排先後）、每次讀值與信心（人工重新辨識帶操作人）、換件與人工放行、MES 狀態。
+// 隔離件也列出被取消的工序（cancelled），停線那一站的讀值留在上面
 export function pieceHistory(view, piece) {
-  return revisionOf(view).operations.filter(op => op.piece === piece).sort((a, b) => a.start - b.start).map(op => ({
-    id: op.id, step: op.step, station: op.station, start: op.start, end: op.end, ...operationProgress(view, op),
+  return operationsSeen(view).filter(({ op }) => op.piece === piece).sort((a, b) => a.op.start - b.op.start).map(({ op, cancelled }) => ({
+    id: op.id, step: op.step, station: op.station, start: op.start, end: op.end, cancelled, ...operationProgress(view, op),
     readings: view.state.operations[op.id].recognitions.map(e => ({ attempt: e.attempt, result: e.result, reason: e.reason ?? null,
       datamatrix: e.reading.datamatrix, ocr: e.reading.ocr, operator: e.operator ?? null })),
     interventions: view.events.filter(e => e.type === 'intervention.recorded' && e.operation_id === op.id && e.action !== 'retry_mes')
@@ -133,12 +144,13 @@ export function mountProductionBoard({ getView, mesStatus, offline = null }) {
     const rows = pieceHistory(view, picked).map(h => {
       const row = el('div', `piece-step rec-${h.recognition ?? 'none'}`);
       const head = el('div', 'piece-step-head');
-      head.append(el('strong', null, `${h.station} · ${h.step}`), el('time', null, `${fmt(h.start)}–${fmt(h.end)}`));
+      head.append(el('strong', null, `${h.station} · ${h.step}${h.cancelled ? ' · 已取消（隔離）' : h.actual === 'stopped' ? ' · 加工後隔離' : ''}`),
+        el('time', null, `${fmt(h.start)}–${fmt(h.end)}`));
       const mesLine = el('div', 'piece-step-mes',
         `進站 ${MES_TEXT[h.mesIn] ?? '—'} · 出站 ${MES_TEXT[h.mesOut] ?? '—'} · ${h.id}`);
       const reads = h.readings.length ? h.readings.map(r => el('div', 'piece-read',
         `第 ${r.attempt} 次 ${RESULT_TEXT[r.result]}${r.reason ? `（${r.reason}）` : ''} · 微碼 ${r.datamatrix.text ?? '讀不到'} ${pct(r.datamatrix.confidence)} · 字元 ${r.ocr.text ?? '讀不到'} ${pct(r.ocr.confidence)}${r.operator ? ` · 人工 ${r.operator}` : ''}`))
-        : [el('div', 'piece-read muted', h.recognition === 'pending' ? '等辨識結果' : '還沒到這一站')];
+        : [el('div', 'piece-read muted', h.cancelled ? '工件隔離，這一站取消' : h.recognition === 'pending' ? '等辨識結果' : '還沒到這一站')];
       const acts = h.interventions.map(a => el('div', 'piece-read intervention',
         `${INTERVENTION_TEXT[a.action]} · ${a.operator}${a.note ? `：${a.note}` : ''}`));
       row.append(head, ...reads, ...acts, mesLine);

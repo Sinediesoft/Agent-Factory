@@ -401,6 +401,17 @@ input[type="range"]:disabled { cursor: not-allowed; opacity: .65; }
 .gantt-legend .pill.rec { height: 7px; width: 7px; border: 0; }
 .gantt-legend .pill.mes { height: 7px; width: 7px; border-color: #5d6165; background: #5d6165; }
 .gantt-legend .pill.mes.pending { background: transparent; }
+/* 改排（P3-6）：生效時刻的分隔線、取消的工序（刪除線）、版本切換 */
+.gantt-divider { position: absolute; inset-block: 0; width: 0; border-left: 2px dashed var(--gold); pointer-events: none; }
+.gantt-op.cancelled { background: transparent !important; box-shadow: inset 0 0 0 1px #9aa0a680 !important; }
+.gantt-op.cancelled::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--red); }
+.gantt-op.cancelled .gantt-actual { display: none; }
+.gantt-op.actual-stopped .gantt-actual { width: 100%; opacity: .45; }
+.gantt-revisions { display: inline-flex; gap: 4px; margin-left: 8px; }
+.gantt-revisions button { font: 10px var(--mono); padding: 1px 6px; min-height: 0; }
+.gantt-revisions button[aria-pressed="true"] { background: var(--gold); color: #111; }
+.pill.cancelled { background: linear-gradient(transparent 40%, var(--red) 40% 60%, transparent 60%); }
+.pill.divider { width: 0; height: 9px; border: 0; border-left: 2px dashed var(--gold); }
 .piece-panel { grid-column: span 2; }
 .piece-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 9px; }
 .piece-chip { min-height: 24px; padding: 2px 9px; font: 11px var(--mono); border: 1px solid #a6aaae; border-left: 3px solid #8e9296; border-radius: 2px; background: #eceef0; color: var(--ink); cursor: pointer; }

@@ -99,16 +99,20 @@ const production=productionApi&&createProductionDriver({api:productionApi,onChan
 let sceneBatch=null; // 3D 正在播的批次代號；null 時播草稿試算或正式布局的預排
 let productionBar=null;
 let editMode=false;
-// 批次不存時刻表（D4）：用快照的布局重跑。程式改過、算出的工序跟批次不同時，畫面註明以紀錄為準
+// 批次不存時刻表（D4）：用快照的布局重跑，第 2 版起帶那一版累計的隔離（P3-6）。
+// 程式改過、算出的工序跟批次不同時，畫面註明以紀錄為準
 const batchRuns=new Map();
-function batchRun(run){
-  if(!batchRuns.has(run.id)){
-    const out=runLayout(run.layout,run.orderId,run.resources);
-    const same=Boolean(out.run.stats)&&JSON.stringify(operationsOf(out.run))===JSON.stringify(run.revisions[0].operations);
-    batchRuns.set(run.id,{...out,recomputed:!same});
+function batchRun(run,revision){
+  const key=`${run.id}:${revision}`;
+  if(!batchRuns.has(key)){
+    const r=run.revisions.find(x=>x.revision===revision);
+    const out=runLayout(run.layout,run.orderId,run.resources,{isolate:r.isolate??[]});
+    const same=Boolean(out.run.stats)&&JSON.stringify(operationsOf(out.run))===JSON.stringify(r.operations);
+    batchRuns.set(key,{...out,recomputed:!same});
   }
-  return batchRuns.get(run.id);
+  return batchRuns.get(key);
 }
+const liveRevision=()=>production.batch.state.revision;
 // 生產與停線時一定播批次；完成或終止後回看，草稿有改動或在編輯時改看草稿
 function sceneSource(){
   const batch=production?.batch,status=batch?.state.status;
@@ -118,7 +122,7 @@ function sceneSource(){
 function showDraft(){
   layout=plan.draft.layout;changes=draftChanges(plan);
   sceneBatch=sceneSource();
-  if(sceneBatch){preview=batchRun(production.batch.run);layout=production.batch.run.layout;}
+  if(sceneBatch){preview=batchRun(production.batch.run,liveRevision());layout=production.batch.run.layout;}
   else preview=changes.length?runLayout(layout,plan.draft.orderId,plan.draft.resources):live;
   ({config}=preview);sim=preview.run;
 }
@@ -159,7 +163,8 @@ function updateRunSummary() {
   $('step-goal').textContent=recipe.quantity*recipe.route.length;
   $('completion-time').textContent=stats ? stats.completedAtMinutes.toFixed(2)+' 分鐘' : '等待接軌';
   $('net-process-time').textContent=stats ? stats.netProcessMinutes+' 分鐘' : '—';
-  $('time-end').textContent=stats ? format(live.run.durationTicks) : '—';
+  // 時間軸的終點跟著 3D 播的時刻表（批次改排後是生效中的版本），跟 seek 的上限一致
+  $('time-end').textContent=sim.stats ? format(sim.durationTicks) : '—';
   $('seek').max=String(sim.durationTicks);
   $('route-list').innerHTML = recipe.route.map((s, i) => `<li data-n="${i + 1}"><b>${s.machines.join(' / ') || '等候機台接軌'}</b>${s.labels.join(' → ')} · ${s.seconds.reduce((a,b)=>a+b,0)/60} 分鐘</li>`).join('');
 }
@@ -909,6 +914,7 @@ function updateScene(state){
   }
   for(const [id,p] of Object.entries(state.pieces)){
     const mesh=workpieceMeshes[id];
+    if(p.isolated){mesh.visible=false;continue;}
     mesh.visible=(!shellTrialView || id===trialPieceId) &&
       (!monitorMode||monitorView!=='inside'||(p.location===monitorTargetSelect.value&&!p.carriedBy));
     mesh.rotation.y=0;
@@ -943,13 +949,16 @@ function updateScene(state){
 // 否則 3D 在播批次時看那一批，沒有批次時看正式布局的預排
 let viewedRun=null;
 const boardView=()=>viewedRun??(sceneBatch?production.batch:null);
-// 批次的布局與時刻表（重跑快照）；沒有批次時是正式布局
-const boardRun=view=>view?batchRun(view.run):live;
-let ganttNow=null;
+// 批次的布局與時刻表（重跑快照，預設生效中的版本）；沒有批次時是正式布局
+const boardRun=(view,revision=view?.state.revision)=>view?batchRun(view.run,revision):live;
+let ganttNow=null,ganttRevision=null; // ganttRevision：甘特圖切回看的舊版（{ run, revision }），null 是生效中的版本
 function renderGantt(){
-  const view=boardView(),{config:c,run:s,problems}=boardRun(view);
-  ganttNow=s.stats?ganttModel(c,s,view):null;
-  drawGantt($('gantt'),ganttNow,{format,onPick:pickPiece,problem:ganttNow?null:problems.join('、')+'。接軌後可回放工單。'});
+  const view=boardView();
+  const revision=view&&ganttRevision?.run===view.run.id&&ganttRevision.revision<view.state.revision?ganttRevision.revision:view?.state.revision;
+  const {config:c,run:s,problems}=boardRun(view,revision);
+  ganttNow=s.stats?ganttModel(c,s,view,{revision}):null;
+  drawGantt($('gantt'),ganttNow,{format,onPick:pickPiece,problem:ganttNow?null:problems.join('、')+'。接軌後可回放工單。',
+    onRevision:n=>{ganttRevision=view&&{run:view.run.id,revision:n};renderGantt();}});
 }
 function pickPiece(piece){
   if(!boardView())return;
@@ -1499,7 +1508,7 @@ function syncProduction(){
   const received=performance.now(),batch=production.batch,signature=viewSignature(batch);
   if(production.locked()&&editMode){moduleEditor.cancel();setEditMode(false);}
   if(modelsReady)editButton.disabled=production.locked();
-  const next=sceneSource(),shown=next&&batchRun(production.batch.run).run;
+  const next=sceneSource(),shown=next&&batchRun(production.batch.run,liveRevision()).run;
   if(next!==sceneBatch||(next&&sim!==shown))redraw();
   else{syncPlaybackControls();updateDraftBar();}
   if(signature!==boardSignature){

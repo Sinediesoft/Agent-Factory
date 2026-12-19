@@ -42,6 +42,10 @@ const current = run => run.revisions.at(-1);
 const effectiveAt = (run, seq) => run.revisions.findLast((r, i) => i === 0 || r.effectiveSeq <= seq);
 // 摺疊到 state 為止生效的版本：關卡、工序與結束 tick 都看它
 const inEffect = (run, state) => run.revisions.find(r => r.revision === state.revision);
+// 生效版本裡隔離的工件：它的關卡不再開（取消的工序不派發，已進站還沒出站的那道也不送出站）
+export const isolatedIn = (run, state) => new Set((inEffect(run, state).isolate ?? []).map(x => x.piece));
+// 工序屬於哪件：隔離後取消的工序不在新版裡，從各版找
+const pieceOf = (run, id) => run.revisions.flatMap(r => r.operations).find(o => o.id === id)?.piece;
 
 const NATURAL_KEY = {
   'recognition.completed': e => `${e.operation_id}:recognition:${e.attempt}`,
@@ -76,16 +80,19 @@ const cleared = progress => {
 const MES_GATE = { get_dispatch: p => p.recognitions.length > 0, track_in: p => p.trackIn, track_out: p => p.trackOut };
 
 // 停線原因排除了沒（主企劃 7.1.1）：
-//   錯件、重讀耗盡：該工序最後一次辨識一致（換件或重新辨識），或重讀耗盡後人工放行；隔離了那一件也算
+//   隔離了停線那一件（P3-6）：不管原因都算排除，那件的關卡不再開
+//   錯件、重讀耗盡：該工序最後一次辨識一致（換件或重新辨識），或重讀耗盡後人工放行
 //   MES 失敗：失敗的那一道關卡在停線中重試成功、入了帳。MES 遲到的成功只入帳，不自動恢復
 //   P3-5 前的 MES 停線沒記 call，照舊只看待確認交易
 function causeCleared(run, state) {
   const { interlock } = state, op = interlock.operation_id, progress = state.operations[op];
+  if (op && isolatedIn(run, state).has(pieceOf(run, op))) return true;
   if (MES_STOP.has(interlock.reason)) return !interlock.call || MES_GATE[interlock.call](progress);
   if (!RECOGNITION_STOP.has(interlock.reason)) return true;
-  if ((inEffect(run, state).isolate ?? []).some(x => op.startsWith(`${x.piece}-`))) return true;
   return cleared(progress);
 }
+// 改排發布的新版要 MES 確認才能恢復（CR-01）。第 1 版由驅動端在開始生產前確認
+const unpublished = state => state.revision > 1 && state.published < state.revision;
 // MES 報工平常只在生產中；停線中只收 MES 停線那一道、那一種呼叫的重試（人工重試 MES）
 const mesWrite = (run, state, event) => state.status === 'running' ? null
   : state.status === 'stopped' && MES_STOP.has(state.interlock.reason) && state.interlock.operation_id === event.operation_id
@@ -110,6 +117,7 @@ function interventionProblem(run, state, event) {
   if (!event.operator?.trim()) return 'operator_required';
   if (event.action === 'retry_mes') return null;
   if (event.operation_id !== state.interlock.operation_id) return 'not_allowed';
+  if (isolatedIn(run, state).has(pieceOf(run, event.operation_id))) return 'isolated';
   return rule(state, state.operations[event.operation_id], event);
 }
 const whileRunning = (run, state) => state.status === 'running' ? null : 'not_running';
@@ -175,7 +183,8 @@ const RULES = {
   'mes.track_out': mesWrite,
   'interlock.raised': whileRunning,
   'intervention.recorded': interventionProblem,
-  'production.resumed': (run, state) => state.status !== 'stopped' ? 'not_stopped' : causeCleared(run, state) ? null : 'cause_unresolved',
+  'production.resumed': (run, state) => state.status !== 'stopped' ? 'not_stopped' : !causeCleared(run, state) ? 'cause_unresolved'
+    : unpublished(state) ? 'unpublished' : null,
   'schedule.revised': revisionProblem,
   'schedule.published': publishProblem,
   'production.terminated': () => null,
@@ -259,7 +268,8 @@ export function foldRun(run, events, { pending = [] } = {}) {
 
 // 每道工序兩道關卡：加工起點進站、加工終點出站。同一 tick 先出站再進站。
 function openGates(run, state) {
-  const gates = inEffect(run, state).operations.flatMap(op => [
+  const isolated = isolatedIn(run, state);
+  const gates = inEffect(run, state).operations.filter(op => !isolated.has(op.piece)).flatMap(op => [
     { tick: op.start, kind: 'track_in', operation: op }, { tick: op.end, kind: 'track_out', operation: op }]);
   const passed = g => state.operations[g.operation.id][g.kind === 'track_in' ? 'trackIn' : 'trackOut'];
   return gates.filter(g => !passed(g))
@@ -289,9 +299,20 @@ export function nextAction(run, state) {
   return { kind, tick, operation };
 }
 
+// 隔離並重排（P3-6）能不能開始：停線那一道有工件、那件還沒隔離、上一次改排已經 MES 確認、沒有待確認交易。
+// 通過後驅動端重跑模擬產生新版（reschedule.js），新版本身再由 schedule.revised 的 check 把關
+function isolateProblem(run, state, operator) {
+  const id = state.interlock.operation_id;
+  if (id && isolatedIn(run, state).has(pieceOf(run, id))) return 'isolated';
+  if (!id || !planned(run, state, id)) return 'no_piece';
+  if (!operator.trim()) return 'operator_required';
+  if (unpublished(state)) return 'unpublished';
+  return state.pending.length ? 'mes_pending' : null;
+}
+
 // 停線面板的按鈕（P3-5）：每種處置現在能不能做，回 { action: null | 原因代碼 }。跟批次帳寫入前同一個 check，
 // 按鈕與入口同一套規則。operator、note 是面板上填的；reread 是重新辨識（重讀耗盡或錯件時），
-// retry_mes 是 MES 停線或還有待確認交易時。resume 的 mes_pending 由 state.pending 判斷（批次帳給）
+// retry_mes 是 MES 停線、還有待確認交易或改排的新版還沒確認時。resume 的 mes_pending 由 state.pending 判斷（批次帳給）
 export function dispositions(run, state, { operator = '', note = '' } = {}) {
   if (state.status !== 'stopped' || state.fault) return null;
   const lock = state.interlock, op = lock.operation_id && planned(run, state, lock.operation_id);
@@ -299,11 +320,14 @@ export function dispositions(run, state, { operator = '', note = '' } = {}) {
   const intervene = (action, extra = {}) => check(run, state, { ...at, type: 'intervention.recorded', action, ...extra });
   const attempt = op ? state.operations[op.id].recognitions.length + 1 : 0;
   return {
-    reread: !RECOGNITION_STOP.has(lock.reason) ? 'not_allowed' : !operator.trim() ? 'operator_required'
+    // 停線那一件隔離後（P3-6），那一道可能已不在新版裡
+    reread: !RECOGNITION_STOP.has(lock.reason) ? 'not_allowed' : isolatedIn(run, state).has(pieceOf(run, lock.operation_id)) ? 'isolated'
+      : !operator.trim() ? 'operator_required'
       : check(run, state, { ...at, type: 'recognition.completed', station: op.station, sim_tick: op.start, attempt }),
     replace: intervene('replace'),
     release: intervene('release', { note }),
-    retry_mes: MES_STOP.has(lock.reason) || state.pending.length ? intervene('retry_mes') : 'not_allowed',
+    retry_mes: MES_STOP.has(lock.reason) || state.pending.length || unpublished(state) ? intervene('retry_mes') : 'not_allowed',
+    isolate: isolateProblem(run, state, operator),
     resume: check(run, state, { ...at, type: 'production.resumed' }),
     terminate: null,
   };
