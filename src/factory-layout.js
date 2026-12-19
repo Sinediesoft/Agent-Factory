@@ -47,6 +47,7 @@ defaults.push(...initialRails);
 const originals=new Map(defaults.map(r=>[r.id,r]));
 // 料倉與換爪站的停靠支軌是場地的一部分（P2 決定 D2）：存檔一定要有，而且在原位。其他模組都可以拿掉。
 const fixedRails=initialRails.filter(r=>placedRail(r).stop?.use==='fixed').map(r=>r.id);
+export const fixedRailIds=Object.freeze([...fixedRails]);
 const clone=()=>({version:2,modules:defaults.map(r=>({...r,pose:{...r.pose}})),preferred:{wire:'WIRE-01'}});
 const same=(a,b)=>a.turn===b.turn&&Math.hypot(a.x-b.x,a.z-b.z)<.0001;
 const goodPose=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.z)&&Number.isInteger(p.turn)&&p.turn>=0&&p.turn<4;
@@ -287,6 +288,43 @@ export function placementTargets(layout,row,turn,floor=factoryFloor){
   }
   return choices;
 }
+// 程式擺放（P2-4 的 Hermes 工具）：參數用停靠位代碼與軌道接面，不收座標。
+// 模組對準停靠位 code 的位置：{ pose }，或這型模組不能停在那裡的原因 { error }
+export function dockPose(layout,row,code){
+  const s=context(layout,row.id).stops.find(s=>s.code===code);
+  if(!s)return {error:'沒有停靠位 '+code};
+  if(!allowedStop(row,s))return {error:s.use==='fixed'?code+' 是料倉或換爪站的停靠位，不能放模組':'停靠位 '+code+' 只給手臂停'};
+  return {pose:stopTarget(row,s)};
+}
+// 新軌段要接的點：軌道 rail 第 port 個接面（layoutSnapshot 的 openPorts），或 stop 這座交接台背面的停靠位。
+// 回 { p, seat }：seat 為真時新軌段（停靠支軌）的停靠位要落在 p，否則是它的某個接面落在 p。
+export function railJoint(layout,{rail,port,stop}){
+  if(stop!==undefined){
+    const unit=layout.modules.find(r=>r.id===stop&&r.type==='handoff');
+    return unit?{p:at(unit.pose,[0,-fixtureFaceM]),seat:true}:null;
+  }
+  const row=layout.modules.find(r=>r.id===rail&&groupOf(r)==='rail'),p=row&&placedRail(row).ports[port]?.p;
+  return p?{p,seat:false}:null;
+}
+// row 這段軌道接在 joint 上的所有擺法（turn 限定朝向，null 代表四個都試）。通過擺放檢查的排前面，
+// 再依「離開原有軌道的方向」排序：新軌段的中心越往外越前面。
+export function railPosesAt(layout,row,{p:joint,seat},turn=null,floor=factoryFloor){
+  const ctx=context(layout,row.id),shape=railShapes[row.shape];
+  if(seat&&!shape.stop)return [];
+  const centre=r=>{const pts=r.paths.flat();return [pts.reduce((a,q)=>a+q[0],0)/pts.length,pts.reduce((a,q)=>a+q[1],0)/pts.length];};
+  const owners=(ctx.joints.get(pointKey(joint))??[]).map(o=>ctx.rails.find(r=>r.id===o.id));
+  const out=owners.map(centre).reduce((a,c)=>[a[0]+joint[0]-c[0],a[1]+joint[1]-c[1]],[0,0]);
+  const anchors=seat?[shape.stop.p]:shape.ports.map(q=>q.p),poses=[];
+  for(const t of turn===null?[0,1,2,3]:[turn])for(const [from,anchor] of anchors.entries()){
+    const d=rotate(anchor,t),pose={x:round(joint[0]-d[0]),z:round(joint[1]-d[1]),turn:t};
+    const c=centre(placedRail({...row,pose})),r=inspectModule(layout,row,pose,floor);
+    const valid=r.valid&&r.kind==='joint'&&same(r.pose,pose);
+    poses.push({pose,from,valid,message:valid?r.message:r.valid?'接不上這個接面':r.message,
+      away:(c[0]-joint[0])*out[0]+(c[1]-joint[1])*out[1]});
+  }
+  return poses.sort((a,b)=>Number(b.valid)-Number(a.valid)||b.away-a.away||a.from-b.from||a.pose.turn-b.pose.turn);
+}
+const round=n=>Math.round(n*1e6)/1e6;
 export function commitModule(layout,row,point,floor=factoryFloor){
   const placement=inspectModule(layout,row,point,floor);
   if(!placement.valid)throw new Error(placement.message);
@@ -492,20 +530,24 @@ export function factoryConfig(layout,order=ORDERS['SO-001']){
     networks,handoffs,handoffRoute,handoffFaces,locationNetwork,armNetwork,fixtures};
 }
 
-// Hermes 的 get_layout 讀這份（P1-5）：每個模組的穩定 ID、機型、位置與連接，空停靠位，布局問題。
+// Hermes 的 get_layout 讀這份（P1-5）：每個模組的穩定 ID、機型、位置與連接，空停靠位，軌道組與交接台，布局問題。
+// 軌道另列還沒接東西的接面（openPorts），place_tracks 用 { rail, port } 指定接在哪裡。
 // 只讀不寫。位置四捨五入到公分，朝向用度數。
-const cm=n=>Math.round(n*100)/100;
-export function layoutSnapshot(layout){
-  const ctx=context(layout,null),links=new Map();
+const cm=n=>Math.round(n*100)/100||0;
+export function layoutSnapshot(layout,order=ORDERS['SO-001']){
+  const ctx=context(layout,null),links=new Map(),config=factoryConfig(layout,order);
   for(const sharing of ctx.joints.values())for(const a of sharing)for(const b of sharing){
     if(a.id!==b.id)(links.get(a.id)??links.set(a.id,new Set()).get(a.id)).add(b.id);
   }
   const modules=layout.modules.map(r=>{
     const spec=catalog[r.type],row={id:r.id,type:r.type,label:spec.label,group:spec.group,x:cm(r.pose.x),z:cm(r.pose.z),turn:r.pose.turn*90};
-    if(spec.group==='rail')return {...row,links:[...(links.get(r.id)??[])].sort()};
-    return {...row,dock:alignedStop(r,ctx.stops)?.code??null};
+    if(spec.group!=='rail')return {...row,dock:alignedStop(r,ctx.stops)?.code??null};
+    const rail=ctx.rails.find(x=>x.id===r.id);
+    const openPorts=rail.ports.map((q,port)=>({port,x:cm(q.p[0]),z:cm(q.p[1])})).filter((q,i)=>ctx.joints.get(pointKey(rail.ports[i].p)).length<2);
+    return {...row,links:[...(links.get(r.id)??[])].sort(),openPorts};
   });
   const emptyDocks=ctx.stops.filter(s=>s.use!=='fixed'&&!ctx.taken.has(s.rail))
-    .map(s=>({code:s.code,x:cm(s.p[0]),z:cm(s.p[1]),accepts:s.use==='bay'?['machine','robot']:['robot']}));
-  return {modules,emptyDocks,issues:factoryConfig(layout).layoutIssues};
+    .map(s=>({code:s.code,x:cm(s.p[0]),z:cm(s.p[1]),accepts:s.use==='bay'?['machine','robot','fixture']:['robot']}));
+  return {modules,emptyDocks,networks:config.networks,
+    handoffs:config.handoffs.map(h=>({id:h.id,faces:h.faces.map(({network,dock})=>({network,dock}))})),issues:config.layoutIssues};
 }

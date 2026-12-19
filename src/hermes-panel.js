@@ -7,13 +7,13 @@ const CARD_TEXT = {
   rejected: '伺服器拒收', expired: '已逾時，沒有執行', stopped: '已停止，沒有執行', stale: '舊的執行，沒有執行',
 };
 
-export function mountHermesPanel({ enabled, layout, draft, storage = sessionStorage }) {
+export function mountHermesPanel({ enabled, draft, commit, storage = sessionStorage }) {
   const $ = id => document.getElementById(id);
   const root = $('hermes-panel'), log = $('hermes-log'), input = $('hermes-input'), form = $('hermes-form');
   const sendBtn = $('hermes-send'), stopBtn = $('hermes-stop'), demo = $('hermes-demo'), conn = $('hermes-conn');
   const queueLine = $('hermes-queue'), retryBtn = $('hermes-retry');
   let painted = false;
-  const session = createHermesSession({ layout, draft, storage, onChange: () => render() });
+  const session = createHermesSession({ draft, commit, storage, onChange: () => render() });
 
   function render() {
     const { state } = session, link = enabled ? session.link : { status: 'disabled', text: '靜態版停用' };

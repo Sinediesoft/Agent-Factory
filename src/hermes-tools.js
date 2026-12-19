@@ -1,23 +1,13 @@
 // 前端工具執行器（P1-5）：Hermes 的 factory 工具在這裡執行，結果經 /hermes 送回 Mail-Agent 的 ToolRelay。
 // 同一個呼叫（runId:callId）只執行一次：結果先存進 storage 再送出，收到收據才標成已送達。
 // SSE 重播、重新整理或斷線重連再看到同一個呼叫時，只把存好的結果再送一次。
-// P1 只有唯讀的 get_layout，result_revision 一律等於呼叫帶來的草稿版號。get_layout 讀的是草稿布局。
+// 工具本身在 agent-tools.js（P2-4）。寫入工具成功時 result_revision 是草稿版號加一，結果存好之後才寫回草稿，
+// 所以重播只送存好的結果，不會再寫一次；唯讀或失敗的呼叫 result_revision 等於呼叫帶來的版號。
 import { ORDERS } from './config.js';
-import { layoutSnapshot } from './factory-layout.js';
+import { runTool } from './agent-tools.js';
 
 const BODY_LIMIT = 64 * 1024 - 512; // 送給 /hermes 的 body 上限，留一點給 JSON 外框
 const KEY = 'agentFactory.hermes.call.';
-
-const TOOLS = {
-  get_layout: scene => {
-    const data = layoutSnapshot(scene.layout());
-    const count = group => data.modules.filter(m => m.group === group).length;
-    const docks = data.emptyDocks.map(d => d.code).join('、') || '無';
-    const text = `場上 ${data.modules.length} 個模組：機台 ${count('machine')}、手臂 ${count('robot')}、軌道 ${count('rail')}。`
-      + `空停靠位：${docks}。布局問題：${data.issues.join('、') || '無'}。\n完整資料（JSON）：${JSON.stringify(data)}`;
-    return { text, data };
-  },
-};
 
 // 草稿（plan-state.js 的 Draft）：這次規劃針對的訂單與布局。換單或捨棄換新 ID，每次改動版號加一。
 export const draftContext = draft => ({ order_id: draft.orderId, recipe_version: ORDERS[draft.orderId].recipe.version,
@@ -37,21 +27,23 @@ export function refusal(call, { runId, stopped = false, context, now }) {
 const failure = (call, text) =>
   ({ ok: false, text, context: call.context, result_revision: call.context.draft_revision, data: {} });
 
+// 回 { body, change }：change 只在寫入工具成功時有，存好結果後才交給 scene.commit
 function execute(call, scene) {
-  const tool = Object.hasOwn(TOOLS, call.name) ? TOOLS[call.name] : null;
-  if (!tool) return failure(call, `Agent Factory 沒有 ${call.name} 這個工具。`);
   let out;
   try {
-    out = tool(scene, call.arguments ?? {});
+    out = runTool(call.name, scene.draft(), call.arguments ?? {});
   } catch (error) {
-    return failure(call, `${call.name} 執行失敗：${error.message}`);
+    return { body: failure(call, `${call.name} 執行失敗：${error.message}`) };
   }
-  const body = { ok: true, text: out.text, context: call.context, result_revision: call.context.draft_revision, data: out.data };
+  if (!out.ok) return { body: { ...failure(call, out.text), data: out.data } };
+  const revision = call.context.draft_revision + (out.change ? 1 : 0);
+  const body = { ok: true, text: out.text, context: call.context, result_revision: revision, data: out.data };
   return new TextEncoder().encode(JSON.stringify(body)).length > BODY_LIMIT
-    ? failure(call, `${call.name} 的結果超過 64 KB，沒有送出。請改問較小的範圍。`) : body;
+    ? { body: failure(call, `${call.name} 的結果超過 64 KB，沒有送出${out.change ? '，也沒有寫入草稿' : ''}。請改問較小的範圍。`) }
+    : { body, change: out.change };
 }
 
-// storage：sessionStorage 介面。send(runId, callId, body) 回 { status, error }，網路錯誤時丟例外（之後重送）。
+// scene：{ draft()：目前的草稿, commit(change)：editDraft 寫回草稿並重畫 }。storage：sessionStorage 介面。send(runId, callId, body) 回 { status, error }，網路錯誤時丟例外（之後重送）。
 // 呼叫紀錄 state：pending（存了，還沒收據）、delivered（收據 accepted）、rejected（409/404，不再送）。
 export function createToolRunner({ storage, send }) {
   const inflight = new Map();
@@ -78,11 +70,12 @@ export function createToolRunner({ storage, send }) {
       if (saved) return { record: saved, sent: deliver(call.run_id, call.id, saved) };
       const reason = refusal(call, env);
       if (reason && reason !== 'changed') return { skipped: reason };
-      const body = reason === 'changed'
-        ? failure(call, `布局在這次規劃開始後改了（草稿版號 ${call.context.draft_revision} → ${env.context.draft_revision}），`
-          + '這個呼叫的結果已經不準。請重新規劃，不要沿用之前讀到的布局。')
+      const { body, change } = reason === 'changed'
+        ? { body: failure(call, `布局在這次規劃開始後改了（草稿版號 ${call.context.draft_revision} → ${env.context.draft_revision}），`
+          + '這個呼叫的結果已經不準。請重新規劃，不要沿用之前讀到的布局。') }
         : execute(call, scene);
       const record = save(key, { name: call.name, callId: call.id, state: 'pending', body });
+      if (change) scene.commit(change);
       return { record, sent: deliver(call.run_id, call.id, record) };
     },
     // 重連或重新整理後：把這次執行存著、還沒收到收據的結果再送一次。回傳每個呼叫的紀錄（含 callId）

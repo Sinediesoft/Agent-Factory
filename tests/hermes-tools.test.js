@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { restoreFactoryLayout } from '../src/factory-layout.js';
+import { defaultResources, restoreFactoryLayout } from '../src/factory-layout.js';
 import { createToolRunner, draftContext } from '../src/hermes-tools.js';
 
 import { MemoryStorage } from './memory-storage.js';
@@ -12,13 +12,17 @@ const call = (over = {}) => ({ run_id: 'run-1', id: 'call-1', name: 'get_layout'
   expires_at: new Date(NOW + 60_000).toISOString(), ...over });
 const env = (over = {}) => ({ runId: 'run-1', context, now: NOW, ...over });
 
-function setup(reply = () => ({ status: 'accepted' })) {
-  const sent = [], layout = restoreFactoryLayout();
+// scene：草稿（布局每被工具讀一次算一次）與寫回草稿的 commit
+function sceneOf(layout = restoreFactoryLayout(), commits = []) {
   let reads = 0;
-  const scene = { layout: () => { reads += 1; return layout; } };
+  const current = { ...draft, resources: defaultResources(), get layout() { reads += 1; return layout; } };
+  return { scene: { draft: () => current, commit: change => commits.push(change) }, reads: () => reads, commits };
+}
+function setup(reply = () => ({ status: 'accepted' })) {
+  const sent = [], { scene, reads, commits } = sceneOf();
   const runner = createToolRunner({ storage: new MemoryStorage(),
     send: async (runId, callId, body) => { sent.push({ runId, callId, body }); return reply(sent.length); } });
-  return { runner, scene, sent, reads: () => reads };
+  return { runner, scene, sent, reads, commits };
 }
 
 test('get_layout reports the modules on the floor and echoes the call context', async () => {
@@ -31,7 +35,8 @@ test('get_layout reports the modules on the floor and echoes the call context', 
   assert.equal(body.data.modules.length, 46);
   assert.deepEqual(body.data.emptyDocks.map(d => d.code), ['B']);
   assert.deepEqual(body.data.issues, []);
-  assert.match(body.text, /^場上 46 個模組：機台 8、手臂 2、軌道 36。/);
+  assert.match(body.text, /^場上 46 個模組：機台 8、手臂 2、軌道 36、設備 0。空停靠位：B。軌道組：NET-1（手臂 R1、R2）。/);
+  assert.deepEqual(body.data.networks.map(n => n.id), ['NET-1']);
   assert.equal(runner.record('run-1', 'call-1').state, 'delivered');
 });
 
@@ -67,8 +72,7 @@ test('resend after a reload delivers results still waiting for a receipt', async
     if (!up) throw new Error('offline');
     sent.push({ runId, callId, body }); return { status: 'accepted' };
   };
-  const layout = restoreFactoryLayout();
-  await createToolRunner({ storage, send }).handle(call(), env(), { layout: () => layout }).sent;
+  await createToolRunner({ storage, send }).handle(call(), env(), sceneOf().scene).sent;
   up = true;
   const reloaded = createToolRunner({ storage, send });
   await reloaded.resend('run-1');
@@ -80,9 +84,9 @@ test('resend after a reload delivers results still waiting for a receipt', async
 
 test('an unknown tool answers with an error instead of throwing', async () => {
   const { runner, scene, sent } = setup();
-  await runner.handle(call({ name: 'clear_layout' }), env(), scene).sent;
+  await runner.handle(call({ name: 'drop_floor' }), env(), scene).sent;
   assert.equal(sent[0].body.ok, false);
-  assert.match(sent[0].body.text, /沒有 clear_layout 這個工具/);
+  assert.match(sent[0].body.text, /沒有 drop_floor 這個工具/);
 });
 
 test('expired, stopped and stale calls do not run and send nothing', async () => {
@@ -120,7 +124,7 @@ test('a result above 64 KB is replaced by a small explicit error instead of a cu
   const base = restoreFactoryLayout(), sent = [];
   const huge = { ...base, modules: [...Array(8)].flatMap((_, i) => base.modules.map(m => ({ ...m, id: `${m.id}-${i}` }))) };
   const runner = createToolRunner({ storage: new MemoryStorage(), send: async (runId, callId, body) => { sent.push(body); return { status: 'accepted' }; } });
-  await runner.handle(call(), env(), { layout: () => huge }).sent;
+  await runner.handle(call(), env(), sceneOf(huge).scene).sent;
   assert.equal(sent[0].ok, false);
   assert.deepEqual(sent[0].data, {});
   assert.match(sent[0].text, /超過 64 KB/);

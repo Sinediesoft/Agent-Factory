@@ -1177,4 +1177,6 @@ moduleEditor=createModuleEditor({
   }
 });
 updateDraftBar();updatePanel(stateAt(sim,0));openMonitor('outside');requestAnimationFrame(frame);
-mountHermesPanel({enabled:import.meta.env.DEV,layout:()=>plan.draft.layout,draft:()=>plan.draft});
+// Hermes 的寫入工具（P2-4）跟資源面板一樣只改草稿，版號加一；套用仍由使用者按
+function editByHermes(change){plan=editDraft(plan,change);applyProblems=[];savePlan();redraw();}
+mountHermesPanel({enabled:import.meta.env.DEV,draft:()=>plan.draft,commit:editByHermes});

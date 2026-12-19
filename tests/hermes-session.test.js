@@ -3,7 +3,7 @@
 // 工具結果核對上下文並回同一張收據。斷線、回應遺失、收據遺失由測試決定在哪一刻發生。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { restoreFactoryLayout } from '../src/factory-layout.js';
+import { defaultResources, restoreFactoryLayout } from '../src/factory-layout.js';
 import { createHermesSession } from '../src/hermes-session.js';
 import { planTimes } from '../src/hermes-timing.js';
 import { createBatchReceiver } from '../src/production-events.js';
@@ -117,15 +117,17 @@ async function until(check, what = String(check)) {
   assert.fail(`等不到：${what}`);
 }
 
-const order = id => ({ id: `draft-${id}`, revision: 0, orderId: id });
 
 function setup(t, over = {}) {
-  const fake = new FakeHermes(), layout = restoreFactoryLayout();
+  const fake = new FakeHermes(), layout = restoreFactoryLayout(), resources = defaultResources();
   let reads = 0;
-  const world = { fake, draft: order('SO-001'), reads: () => reads };
+  // 草稿的布局每被工具讀一次算一次：證明同一個呼叫只執行一次
+  const order = (id, revision = 0) => ({ id: `draft-${id}`, revision, orderId: id, resources,
+    get layout() { reads += 1; return layout; } });
+  const world = { fake, order, draft: order('SO-001'), reads: () => reads };
   world.session = createHermesSession({
     storage: new MemoryStorage(), fetch: fake.fetch, wait: () => new Promise(resolve => setTimeout(resolve, 0)),
-    layout: () => { reads += 1; return layout; }, draft: () => world.draft, ...over,
+    draft: () => world.draft, commit: () => assert.fail('唯讀工具不寫草稿'), ...over,
   });
   t.after(() => world.session.close());
   return world;
@@ -148,7 +150,7 @@ test('three orders in one tab make three runs, each answered with its own layout
   await session.start();
   const runs = [];
   for (const id of ['SO-001', 'SO-002', 'SO-003']) {
-    world.draft = order(id);
+    world.draft = world.order(id);
     const runId = await ask(world, `規劃 ${id}`);
     assert.equal(session.state.run.context.order_id, id);
     fake.emit(runId, 'run_start');
@@ -165,7 +167,7 @@ test('three orders in one tab make three runs, each answered with its own layout
     const { body } = fake.taken.at(-1);
     assert.deepEqual([body.ok, body.context.order_id, body.context.draft_id, body.data.modules.length], [true, id, `draft-${id}`, 46]);
     if (id === 'SO-002') { // 同單規劃途中手動改版：舊版號的呼叫不讀布局，回錯誤要 Hermes 重新規劃
-      world.draft = { ...world.draft, revision: 1 };
+      world.draft = world.order(id, 1);
       const edited = fake.call(runId);
       await until(() => cardOf(session, runId, edited)?.status === 'sent');
       assert.equal(fake.taken.at(-1).body.ok, false);
@@ -219,7 +221,7 @@ test('dropping while queued, right after a tool call and before a receipt resume
 
 test('stop, timeout, a lost cursor, a reused request id and a refused result each end plainly and leave the draft alone', async t => {
   const world = setup(t, { newId: () => 'req-same' }), { session, fake } = world;
-  const draftBefore = structuredClone(world.draft);
+  const draftBefore = world.draft;
   await session.start();
 
   // 逾時：到期的呼叫不執行、不送
@@ -272,7 +274,7 @@ test('stop, timeout, a lost cursor, a reused request id and a refused result eac
   assert.equal(fake.requests.filter(r => r.method === 'POST').length, posts);
 
   assert.equal(world.reads(), 1); // 只有被拒收的那次讀了布局
-  assert.deepEqual(world.draft, draftBefore);
+  assert.equal(world.draft, draftBefore);
 });
 
 test('production events keep their own state while Hermes queues, drops or stops, and stopping sends no production command', async t => {
