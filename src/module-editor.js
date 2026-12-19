@@ -38,9 +38,10 @@ export function createModuleEditor({canvas,camera,modelRoot,getLayout,getConfig,
   const picker=$('wire-instance'),tools=$('wire-tools'),status=$('wire-status'),joint=$('joint-target'),cards=new Map();
   const angles=[...tools.querySelectorAll('[data-turn]')],quick=[...tools.querySelectorAll('[data-socket]')];
   const ray=new THREE.Raycaster(),plane=new THREE.Plane(new THREE.Vector3(0,1,0),0),uv=new THREE.Vector2(),hit=new THREE.Vector3();
-  const selected={};let type='wire',ready=false,row=null,draft=null,oriented=false,following=false,wide=false,capture=null;
+  const selected={};let type='wire',ready=false,active=false,row=null,draft=null,oriented=false,following=false,wide=false,capture=null;
   let targets=[],arrow=null,outline=null,figure=null,result=null;
   for(const [k,spec] of Object.entries(catalog)){const c=cardFor(k,spec);$('module-cards').append(c);cards.set(k,c);}
+  function syncCards(){for(const c of cards.values()){c.disabled=!(ready&&active);c.draggable=ready&&active;}}
   function message(text,tone=''){
     if(status.textContent!==text)status.textContent=text;
     status.dataset.tone=tone;
@@ -71,6 +72,7 @@ export function createModuleEditor({canvas,camera,modelRoot,getLayout,getConfig,
     $('wire-trial').textContent=spec.group==='rail'?'▷ 回放布局':spec.group==='robot'?'▷ 試播手臂':'▷ 試播上下料';
     $('wire-trial').disabled=!ready||!unit||!canTrial(unit);
     if(!ready)return;
+    if(!active){message('按 3D 畫面上方的「編輯」進入產線佈置。');return;}
     if(!unit){message('拖入場景或按 '+spec.key+'，新增'+spec.label+'。');return;}
     if(spec.group==='rail'){
       const attached=c.layoutRails.find(r=>r.id===unit.id);
@@ -134,7 +136,7 @@ export function createModuleEditor({canvas,camera,modelRoot,getLayout,getConfig,
     catalogState();cards.get(k).closest('details').open=true;
   }
   function start(k=type){
-    if(!ready)return false;
+    if(!ready||!active)return false;
     select(k);if(draft)return true;
     const existing=rowForPicker(),candidate=existing??nextModule(getLayout(),type);
     let pose={...candidate.pose};
@@ -245,7 +247,11 @@ export function createModuleEditor({canvas,camera,modelRoot,getLayout,getConfig,
   });
   fillPicker(getConfig().activeWire);catalogState();
   return {get editing(){return !!draft;},get editedId(){return row?.id;},cancel:finish,refresh,
+    // 布局在編輯器外換掉（套用、捨棄）：重列配置對象、重寫狀態列
+    sync(){if(!draft){fillPicker(selected[type]);standby();}},
     reframe(){if(draft)frameEditor(draft,wide,type);},
-    enable(){ready=true;for(const c of cards.values()){c.disabled=false;c.draggable=true;}picker.disabled=false;standby();},
+    enable(){ready=true;picker.disabled=false;syncCards();standby();},
+    // 「編輯」開關：關著時型錄、快捷鍵與拖入都不能用
+    setActive(on){active=on;if(!on)finish();syncCards();standby();},
     unavailable(){message('模組載入失敗，請重新整理。','blocked');}};
 }

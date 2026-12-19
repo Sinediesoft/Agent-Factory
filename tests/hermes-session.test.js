@@ -117,12 +117,12 @@ async function until(check, what = String(check)) {
   assert.fail(`等不到：${what}`);
 }
 
-const order = (id, recipe) => ({ id: `draft-${id}`, revision: 0, order_id: id, recipe_version: `${recipe}@1` });
+const order = id => ({ id: `draft-${id}`, revision: 0, orderId: id });
 
 function setup(t, over = {}) {
   const fake = new FakeHermes(), layout = restoreFactoryLayout();
   let reads = 0;
-  const world = { fake, draft: order('SO-001', 'PHONE-MOLD-6'), reads: () => reads };
+  const world = { fake, draft: order('SO-001'), reads: () => reads };
   world.session = createHermesSession({
     storage: new MemoryStorage(), fetch: fake.fetch, wait: () => new Promise(resolve => setTimeout(resolve, 0)),
     layout: () => { reads += 1; return layout; }, draft: () => world.draft, ...over,
@@ -146,10 +146,9 @@ test('three orders in one tab make three runs, each answered with its own layout
   const world = setup(t), { session, fake } = world;
   fake.faults.loseMessageResponse = 1; // SO-001 的 202 在路上遺失，session 用同一個 ID 重送
   await session.start();
-  const orders = [['SO-001', 'PHONE-MOLD-6'], ['SO-002', 'SIMPLE-PLATE'], ['SO-003', 'PRECISION-CORE']];
   const runs = [];
-  for (const [id, recipe] of orders) {
-    world.draft = order(id, recipe);
+  for (const id of ['SO-001', 'SO-002', 'SO-003']) {
+    world.draft = order(id);
     const runId = await ask(world, `規劃 ${id}`);
     assert.equal(session.state.run.context.order_id, id);
     fake.emit(runId, 'run_start');
@@ -183,7 +182,7 @@ test('three orders in one tab make three runs, each answered with its own layout
   assert.equal(messages[0].body.client_request_id, messages[1].body.client_request_id);
   assert.equal(new Set(messages.map(m => m.body.client_request_id)).size, 3);
   assert.equal(world.reads(), 3); // 改版的那次沒有讀
-  assert.deepEqual(session.state.turns.filter(t => t.runId).map(t => t.parts.at(-1).text), orders.map(([id]) => `${id} 規劃好了`));
+  assert.deepEqual(session.state.turns.filter(t => t.runId).map(t => t.parts.at(-1).text), ['SO-001', 'SO-002', 'SO-003'].map(id => `${id} 規劃好了`));
 });
 
 test('dropping while queued, right after a tool call and before a receipt resumes from Last-Event-ID and runs the tool once', async t => {

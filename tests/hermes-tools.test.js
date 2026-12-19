@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { commitModule, placementTargets, restoreFactoryLayout } from '../src/factory-layout.js';
-import { createToolRunner, draftContext, restoreDraft, reviseDraft } from '../src/hermes-tools.js';
+import { restoreFactoryLayout } from '../src/factory-layout.js';
+import { createToolRunner, draftContext } from '../src/hermes-tools.js';
 
 import { MemoryStorage } from './memory-storage.js';
 
 const NOW = Date.parse('2026-12-18T12:00:00Z');
-const draft = { id: 'draft-1', revision: 3 };
+const draft = { id: 'draft-1', revision: 3, orderId: 'SO-001' };
 const context = draftContext(draft);
 const call = (over = {}) => ({ run_id: 'run-1', id: 'call-1', name: 'get_layout', arguments: {}, context,
   expires_at: new Date(NOW + 60_000).toISOString(), ...over });
@@ -96,7 +96,7 @@ test('expired, stopped and stale calls do not run and send nothing', async () =>
 
 test('a layout changed after the run started is refused with a reason, not read', async () => {
   const { runner, scene, sent, reads } = setup();
-  await runner.handle(call(), env({ context: draftContext({ id: 'draft-1', revision: 4 }) }), scene).sent;
+  await runner.handle(call(), env({ context: draftContext({ ...draft, revision: 4 }) }), scene).sent;
   assert.equal(reads(), 0);
   assert.equal(sent[0].body.ok, false);
   assert.deepEqual(sent[0].body.context, context); // 回原本的上下文，ToolRelay 才收得下這個錯誤
@@ -112,18 +112,8 @@ test('a rejected result is kept as rejected and not sent again', async () => {
   assert.equal(runner.record('run-1', 'call-1').reason, '這個呼叫已經逾時或執行已經結束');
 });
 
-test('the draft keeps its id across reloads of the same layout and gets a new one otherwise', () => {
-  const layout = restoreFactoryLayout(), ids = ['a', 'b'];
-  const first = restoreDraft(null, layout, () => ids.shift());
-  assert.deepEqual([first.id, first.revision], ['a', 0]);
-  assert.equal(restoreDraft(first, restoreFactoryLayout()), first);
-  const row = layout.modules.find(r => r.id === 'WIRE-01');
-  const moved = commitModule(layout, row, placementTargets(layout, row, 0).find(t => t.id === 'B').pose);
-  const revised = reviseDraft(first, moved);
-  assert.deepEqual([revised.id, revised.revision], ['a', 1]);
-  assert.equal(restoreDraft(revised, moved), revised);
-  assert.equal(restoreDraft(revised, restoreFactoryLayout(JSON.stringify(moved))), revised); // 重新整理後還原的同一個布局
-  assert.deepEqual(restoreDraft(revised, layout, () => ids.shift()).id, 'b'); // 存的布局不見了，舊草稿不能沿用
+test('the context names the order and recipe version the draft is planned for', () => {
+  assert.deepEqual(context, { order_id: 'SO-001', recipe_version: '1.74-cmm-synthetic', draft_id: 'draft-1', draft_revision: 3 });
 });
 
 test('a result above 64 KB is replaced by a small explicit error instead of a cut-down layout', async () => {

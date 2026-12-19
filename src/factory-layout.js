@@ -261,26 +261,29 @@ export function commitModule(layout,row,point){
   return {version:2,modules:exists?layout.modules.map(r=>r.id===row.id?next:r):[...layout.modules,next],
     preferred:groupOf(row)==='machine'&&placement.socket?{...layout.preferred,[row.type]:row.id}:layout.preferred};
 }
+// 存檔裡的一份布局：格式不符就丟例外。草稿與正式布局（plan-state.js）都經過這裡。
+export function parseFactoryLayout(data){
+  const seen=new Set();
+  if(data?.version!==2||!Array.isArray(data.modules))throw Error();
+  const modules=data.modules.map(r=>{
+    if(!Object.hasOwn(catalog,r.type)||typeof r.id!=='string'||!/^[A-Z0-9-]+$/.test(r.id)||seen.has(r.id)||!goodPose(r.pose)||outside(r.pose))throw Error();
+    const original=originals.get(r.id),spec=catalog[r.type];
+    if(original?original.type!==r.type:!r.id.startsWith(spec.prefix)||!/^\d+$/.test(r.id.slice(spec.prefix.length)))throw Error();
+    const row={id:r.id,type:r.type,pose:{x:r.pose.x,z:r.pose.z,turn:r.pose.turn}};
+    if(spec.group==='rail'){
+      if(!Object.hasOwn(railShapes,r.shape)||railShapes[r.shape].type!==r.type||r.shape!==(original?.shape??r.type))throw Error();
+      row.shape=r.shape;
+    }
+    seen.add(r.id);return row;
+  });
+  if(fixedRails.some(id=>!modules.some(r=>r.id===id&&same(r.pose,originals.get(id).pose))))throw Error();
+  const preferred=Object.fromEntries(Object.entries(data.preferred??{}).filter(([type,id])=>modules.some(r=>r.type===type&&r.id===id)));
+  return {version:2,modules,preferred};
+}
 export function restoreFactoryLayout(raw,oldWire){
   const initial=clone();
-  if(raw)try{
-    const data=JSON.parse(raw),seen=new Set();
-    if(data.version!==2||!Array.isArray(data.modules))throw Error();
-    const modules=data.modules.map(r=>{
-      if(!Object.hasOwn(catalog,r.type)||typeof r.id!=='string'||!/^[A-Z0-9-]+$/.test(r.id)||seen.has(r.id)||!goodPose(r.pose)||outside(r.pose))throw Error();
-      const original=originals.get(r.id),spec=catalog[r.type];
-      if(original?original.type!==r.type:!r.id.startsWith(spec.prefix)||!/^\d+$/.test(r.id.slice(spec.prefix.length)))throw Error();
-      const row={id:r.id,type:r.type,pose:{x:r.pose.x,z:r.pose.z,turn:r.pose.turn}};
-      if(spec.group==='rail'){
-        if(!Object.hasOwn(railShapes,r.shape)||railShapes[r.shape].type!==r.type||r.shape!==(original?.shape??r.type))throw Error();
-        row.shape=r.shape;
-      }
-      seen.add(r.id);return row;
-    });
-    if(fixedRails.some(id=>!modules.some(r=>r.id===id&&same(r.pose,originals.get(id).pose))))throw Error();
-    const preferred=Object.fromEntries(Object.entries(data.preferred??{}).filter(([type,id])=>modules.some(r=>r.type===type&&r.id===id)));
-    return {version:2,modules,preferred};
-  }catch{console.warn('布局存檔格式不符，改用預設布局');}
+  if(raw)try{return parseFactoryLayout(JSON.parse(raw));}
+  catch{console.warn('布局存檔格式不符，改用預設布局');}
   const wire=restoreWireLayout(oldWire);
   initial.modules=initial.modules.filter(r=>r.type!=='wire');
   for(const r of wire.instances)initial.modules.push({id:r.id,type:'wire',pose:{...r.pose}});

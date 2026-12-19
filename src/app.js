@@ -2,8 +2,6 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { factoryFloor, ticksToSeconds } from './config.js';
-import { makeTrackLayout, validateTrackLayout } from './track-layout.js';
-import { buildSimulation, validateSimulation } from './sim.js';
 import { stateAt, PlaybackClock } from './playback.js';
 import { machineLampState, machineStatusText, updateMachineLamp } from './machine-status.js';
 import { productionStatus } from './production-status.js';
@@ -15,11 +13,11 @@ import { frontStation, poseFrontRobot, poseMachineDoor, gripOffset, frontFixture
 import {armPose,toolSeat,storeSlot,robotTrial} from './robot-motion.js';
 
 import { wireLayoutKey, moduleBase, sockets, dockPlacement } from './wire-layout.js';
-import { catalog, commitModule, factoryConfig, factoryLayoutKey, groupOf, restoreFactoryLayout } from './factory-layout.js';
+import { catalog, commitModule, factoryLayoutKey, groupOf } from './factory-layout.js';
+import { applyDraft, discardDraft, draftChanges, editDraft, planKey, restorePlan, runLayout } from './plan-state.js';
 import { createModuleEditor } from './module-editor.js';
 import { mapGuides, railModel } from './rail-model.js';
 import { armColor, createRailMap, lightTrack, makeFactoryFloor } from './factory-display.js';
-import { restoreDraft, reviseDraft } from './hermes-tools.js';
 import { mountHermesPanel } from './hermes-panel.js';
 
 const $ = id => document.getElementById(id);
@@ -32,7 +30,7 @@ function paintRange(input) {
 document.addEventListener('input',event=>{
   if(event.target.matches('input[type="range"]')) paintRange(event.target);
 });
-const runText={ready:'排程就緒',running:'模擬回放中',paused:'回放已暫停',blocked:'布局尚未接軌',complete:'六件完成 · 排程通過'};
+const runText={ready:'排程就緒',running:'模擬回放中',paused:'回放已暫停',blocked:'布局尚未接軌',draft:'草稿未套用 · 套用後才能回放',complete:'六件完成 · 排程通過'};
 const armStatusText={offline:'未接軌',idle:'待機',accepted:'已接單',executing:'執行中',travel:'行進中',branch:'進出支軌',turntable:'轉盤定位',action:'取放料',tool:'換爪',wait:'等候'};
 const navLinks=[...document.querySelectorAll('.main-nav a')];
 const navSections=navLinks.map(link=>document.querySelector(link.hash));
@@ -47,20 +45,6 @@ window.addEventListener('scroll',updateNavigation,{passive:true});
 window.addEventListener('resize',updateNavigation);
 updateNavigation();
 const modelUrl = name => `${import.meta.env.BASE_URL}models/${name}.glb`;
-function prepareRun(config) {
-  // An unconnected layout has an empty timeline. stateAt still renders the idle factory.
-  if (config.layoutIssues.length) {
-    return {config, options:{}, pieces:[], spans:[], events:[], tasks:[], durationTicks:0, stats:null};
-  }
-  if(!config.railNetwork){
-    const errors=validateTrackLayout(makeTrackLayout(config),config);
-    if(errors.length) throw new Error(errors.join(' / '));
-  }
-  const result=buildSimulation(config);
-  const errors=validateSimulation(result);
-  if(errors.length) throw new Error(errors.join(' / '));
-  return result;
-}
 function indexRun(run) {
   const processSpans=Object.fromEntries(Object.keys(run.config.stations).map(id=>
     [id,run.spans.filter(span=>span.category==='process'&&span.station===id)]));
@@ -71,13 +55,19 @@ function indexRun(run) {
   return {processSpans,turntableSpans,armTrials};
 }
 function readLayout(key){try{return localStorage.getItem(key);}catch{return null;}}
-let layout=restoreFactoryLayout(readLayout(factoryLayoutKey),readLayout(wireLayoutKey));
-// Hermes 規劃針對的草稿：布局沒變就沿用上次的 ID 與版號，每次套用模組版號加一
-const draftKey='agentFactory.hermes-draft.v1';
-const saveDraft=()=>{try{localStorage.setItem(draftKey,JSON.stringify(draft));}catch{}};
-let draft=(()=>{try{return restoreDraft(JSON.parse(readLayout(draftKey)),layout);}catch{return restoreDraft(null,layout);}})();
-saveDraft();
-let config=factoryConfig(layout), sim=prepareRun(config);
+// 草稿與正式布局（plan-state.js）。live 是正式布局的時刻表：回放、甘特圖與完工時間都讀它。
+// 場景畫的是草稿：layout、config、sim 跟著草稿。草稿有未套用的改動時 sim 是草稿試算，回放鎖住。
+let plan=restorePlan(readLayout(planKey),{legacyLayout:readLayout(factoryLayoutKey),oldWire:readLayout(wireLayoutKey)});
+const savePlan=()=>{try{localStorage.setItem(planKey,JSON.stringify(plan));}catch{}};
+savePlan();
+let live=runLayout(plan.applied.layout,plan.applied.orderId);
+let layout,config,sim,preview,changes,applyProblems=[];
+function showDraft(){
+  layout=plan.draft.layout;changes=draftChanges(plan);
+  preview=changes.length?runLayout(layout,plan.draft.orderId):live;
+  ({config}=preview);sim=preview.run;
+}
+showDraft();
 let {processSpans,turntableSpans,armTrials}=indexRun(sim);
 let playback=new PlaybackClock(sim.durationTicks);
 let orderColors=productionStatus(sim,stateAt(sim,0)).colors;
@@ -101,13 +91,14 @@ function updateRunSummary() {
     dot.className=id.toLowerCase();dot.style.backgroundColor=armColor(id);
     badge.append(dot,id);return badge;
   }));
-  $('piece-goal').textContent=config.recipe.quantity;
-  $('step-goal').textContent=config.recipe.quantity*config.recipe.route.length;
-  $('completion-time').textContent=sim.stats ? sim.stats.completedAtMinutes.toFixed(2)+' 分鐘' : '等待接軌';
-  $('net-process-time').textContent=sim.stats ? sim.stats.netProcessMinutes+' 分鐘' : '—';
-  $('time-end').textContent=sim.stats ? format(sim.durationTicks) : '—';
+  const {recipe}=live.config,{stats}=live.run;
+  $('piece-goal').textContent=recipe.quantity;
+  $('step-goal').textContent=recipe.quantity*recipe.route.length;
+  $('completion-time').textContent=stats ? stats.completedAtMinutes.toFixed(2)+' 分鐘' : '等待接軌';
+  $('net-process-time').textContent=stats ? stats.netProcessMinutes+' 分鐘' : '—';
+  $('time-end').textContent=stats ? format(live.run.durationTicks) : '—';
   $('seek').max=String(sim.durationTicks);
-  $('route-list').innerHTML = config.recipe.route.map((s, i) => `<li data-n="${i + 1}"><b>${s.machines.join(' / ') || '等候機台接軌'}</b>${s.labels.join(' → ')} · ${s.seconds.reduce((a,b)=>a+b,0)/60} 分鐘</li>`).join('');
+  $('route-list').innerHTML = recipe.route.map((s, i) => `<li data-n="${i + 1}"><b>${s.machines.join(' / ') || '等候機台接軌'}</b>${s.labels.join(' → ')} · ${s.seconds.reduce((a,b)=>a+b,0)/60} 分鐘</li>`).join('');
 }
 updateRunSummary();
 
@@ -174,7 +165,7 @@ let monitorMode=false;
 let shellTrialView=false;
 let armTrial=null;
 let trialPieceId=null;
-let monitorView='inside';
+let monitorView='outside';
 const monitorButton=$('monitor-mode-btn'),monitorInsideModeButton=$('monitor-inside-mode-btn'),monitorControls=$('monitor-controls');
 const monitorZoneSelect=$('monitor-zone'),monitorTargetSelect=$('monitor-target');
 const monitorInsideButton=$('monitor-inside'),monitorOutsideButton=$('monitor-outside');
@@ -259,12 +250,15 @@ function applyMonitorCutaway(){
   moduleEditor?.refresh();
 }
 function setFocusButton(button){
-  for (const item of document.querySelectorAll('.scene-focus button')) {
+  for (const item of document.querySelectorAll('.scene-focus button:not(#edit-mode-btn)')) {
     item.classList.toggle('active',item===button);
     item.setAttribute('aria-pressed',String(item===button));
   }
+  controls.enabled=button===globalButton;
 }
-for(const button of document.querySelectorAll('.scene-focus button[data-focus]'))button.addEventListener('click',()=>{
+// 全局檢視：只有這個開關按下時才能拖動、縮放視角。沒按下時固定在機外或機內機位，由監視的下拉選單決定。
+const globalButton=$('global-view-btn');
+function enterGlobalView(){
   moduleEditor?.cancel();
   demoStopTick=null;
   shellTrialView=false;armTrial=null;
@@ -272,9 +266,12 @@ for(const button of document.querySelectorAll('.scene-focus button[data-focus]')
   applyMonitorCutaway();
   camera.fov=45;camera.updateProjectionMatrix();
   monitorControls.hidden=true;$('monitor-feed-badge').hidden=true;sceneScaleControl.hidden=false;
-  sceneWrap.classList.remove('monitor-view');controls.enabled=true;
+  sceneWrap.classList.remove('monitor-view');
   document.querySelector('.scene-overlay span:first-child').textContent='Blender 3D · 點擊機台物件看機內 · 拖曳旋轉 · 滾輪縮放';
-  autoOverview=true;setFocusButton(button);resize();frameOverview();
+  autoOverview=true;setFocusButton(globalButton);resize();frameOverview();
+}
+globalButton.addEventListener('click',()=>{
+  if(globalButton.getAttribute('aria-pressed')==='true')openMonitor(monitorView);else enterGlobalView();
 });
 function openMonitor(view){
   moduleEditor?.cancel();
@@ -368,6 +365,7 @@ function syncRails(reload=false){
     railMeshes.clear();railTemplates.clear();
   }
   turntableRotors.clear();
+  for(const [id,group] of railMeshes)if(!layout.modules.some(r=>r.id===id)){group.removeFromParent();railMeshes.delete(id);}
   for(const row of layout.modules.filter(row=>groupOf(row)==='rail')){
     let group=railMeshes.get(row.id);
     if(!group){
@@ -454,7 +452,7 @@ function fillTrialPicker(selected) {
   if([...trialPicker.options].some(o=>o.value===selected))trialPicker.value=selected;
 }
 function syncPlaybackControls(editing=Boolean(moduleEditor?.editing)) {
-  const locked=editing||!sim.stats;
+  const locked=editing||!sim.stats||changes.length>0;
   for(const id of ['play-btn','reset-btn','seek','speed-select','monitor-demo-btn','cnc-trial-station']) $(id).disabled=locked;
   const needsShell=config.stations[trialPicker.value]?.type==='CNC';
   $('cnc-shell-demo').disabled=locked||!modelsReady||(needsShell&&!cncShellReady);
@@ -516,7 +514,7 @@ function installRobodrillExterior(group, shell, machine) {
 
 $('cnc-shell-demo').addEventListener('click', () => {
   if(armTrials[trialPicker.value]){
-    document.querySelector('[data-focus="all"]').click();
+    enterGlobalView();
     armTrial=armTrials[trialPicker.value];trialMachiningWindow=null;
     demoStopTick=armTrial.stop;
     playback.seek(armTrial.start);playback.play();setFocusButton($('cnc-shell-demo'));
@@ -531,7 +529,7 @@ $('cnc-shell-demo').addEventListener('click', () => {
     e.piece === loading.piece && e.tick > loading.end);
   if (!unloading) return;
   const station = config.stations[shellStationId];
-  document.querySelector('[data-focus="all"]').click();
+  enterGlobalView();
   shellTrialView = true;
   trialPieceId = loading.piece;
   applyMonitorCutaway();
@@ -631,7 +629,7 @@ Promise.all([...Object.values(modelFiles),'robot','track'].map(name=>loadModel(m
         jaw.position.z=Math.sign(jaw.position.z)*(.25+(rough?.055:.060)+.04);
       modelRoot.add(tool);entry.mesh=tool;
     }
-    modelsReady=true;syncPlaybackControls();
+    modelsReady=true;syncPlaybackControls();updateDraftBar();
     try {
       const {scene: shell} = await loadModel(modelUrl('cnc-l01-shell'));
       for (const [id, station] of Object.entries(config.stations)) {
@@ -643,7 +641,7 @@ Promise.all([...Object.values(modelFiles),'robot','track'].map(name=>loadModel(m
       console.error('CNC shell load failed', error);
       if (config.stations[trialPicker.value]?.type==='CNC') $('cnc-shell-demo').title='CNC 外殼載入失敗';
     }
-    moduleEditor.enable();
+    moduleEditor.enable();editButton.disabled=false;
     if(!moduleEditor.editing&&!shellTrialView&&!armTrial) document.querySelector('.scene-overlay span:first-child').textContent=monitorMode
       ?monitorOverlayText():'Blender 3D · 點擊機台物件看機內 · 拖曳旋轉 · 滾輪縮放';
   }).catch(error=>{moduleEditor.unavailable();console.error('Blender model load failed',error);
@@ -856,14 +854,15 @@ function updateScene(state){
   }
 }
 function drawGantt() {
-  const gantt=$('gantt');gantt.replaceChildren();
-  if(!sim.stats) {gantt.textContent=config.layoutIssues.join('、')+'。接軌後可回放工單。';return;}
+  const gantt=$('gantt'),{config,run:sim}=live;gantt.replaceChildren();
+  if(!sim.stats) {gantt.textContent=live.problems.join('、')+'。接軌後可回放工單。';return;}
   for(const id of [...Object.keys(config.stations),...Object.keys(config.armPlacements)]){
     const row=document.createElement('div');row.className='gantt-row';
     const label=document.createElement('label');label.textContent=id;
     const track=document.createElement('div');track.className='gantt-track';
     const bars=config.armPlacements[id] ? sim.tasks.filter(t=>t.arm===id).map(t=>
-      ({start:t.accepted,end:t.finished,category:'travel',label:t.piece+' '+t.source+' → '+t.dest})) : processSpans[id];
+      ({start:t.accepted,end:t.finished,category:'travel',label:t.piece+' '+t.source+' → '+t.dest}))
+      : sim.spans.filter(span=>span.category==='process'&&span.station===id);
     for(const s of bars){
       const bar=document.createElement('i');bar.className='gantt-bar '+s.category;
       bar.style.left=s.start/sim.durationTicks*100+'%';
@@ -980,11 +979,11 @@ function updatePanel(state){
   $('arms-list').innerHTML=Object.values(state.arms).map(a=>`<div class="arm-card"><div class="arm-head"><b>${a.id}</b><span>${armStatusText[a.status]??a.status}</span></div><small>${a.activeLabel||'待機'}<br>${a.tool||'未裝夾爪'}${a.task?` · ${a.task}`:''}</small></div>`).join('');
   $('event-list').innerHTML=state.recent.slice().reverse().map(e=>`<div class="event-row"><time>${format(e.tick)}</time>${config.stations[e.machine]?.type==='CMM'&&e.type==='process_started'?'品檢開始':config.stations[e.machine]?.type==='CMM'&&e.type==='process_completed'?'品檢完成':eventName[e.type]||e.type} · ${e.piece||e.arm||''} ${e.machine||e.dest||e.source||e.tool||''}</div>`).join('');
   for(const cursor of document.querySelectorAll('.gantt-cursor'))cursor.style.left=`${state.tick/sim.durationTicks*100}%`;
-  const run=moduleEditor?.editing?'editing':!sim.stats?'blocked':playback.playing?'running':
+  const run=moduleEditor?.editing?'editing':changes.length?'draft':!sim.stats?'blocked':playback.playing?'running':
     state.tick===sim.durationTicks?'complete':state.tick===0?'ready':'paused';
   document.body.dataset.run=run;
-  $('run-status').textContent=run==='editing'?moduleEditor.editedId+' 擺放預覽':run==='blocked'?config.layoutIssues[0]:runText[run];
-  $('play-btn').textContent=!sim.stats?'等待接軌':playback.playing?'❚❚ 暫停':state.tick===0?'▶ 開始回放':'▶ 繼續回放';
+  $('run-status').textContent=run==='editing'?moduleEditor.editedId+' 擺放預覽':run==='blocked'?preview.problems[0]:runText[run];
+  $('play-btn').textContent=changes.length?'套用後回放':!sim.stats?'等待接軌':playback.playing?'❚❚ 暫停':state.tick===0?'▶ 開始回放':'▶ 繼續回放';
 }
 $('play-btn').addEventListener('click',()=>{if(playback.playing)playback.pause();else {if(playback.tick>=sim.durationTicks)playback.seek(0);playback.play();}updatePanel(stateAt(sim,playback.tick));});
 $('reset-btn').addEventListener('click',()=>{demoStopTick=null;armTrial=null;playback.pause();playback.seek(0);updatePanel(stateAt(sim,0));});
@@ -1029,38 +1028,74 @@ function frame(now){
   if(now-lastPanel>110){updatePanel(state);lastPanel=now;}
   renderer.render(scene,camera);
 }
-function applyModuleLayout(row,pose) {
-  const next=commitModule(layout,row,pose),nextConfig=factoryConfig(next);
-  const nextSim=prepareRun(nextConfig),index=indexRun(nextSim);
-  const clock=new PlaybackClock(nextSim.durationTicks);clock.rate=Number($('speed-select').value);
-  layout=next;config=nextConfig;sim=nextSim;playback=clock;
-  draft=reviseDraft(draft,next);saveDraft();
-  ({processSpans,turntableSpans,armTrials}=index);
-  const state=stateAt(sim,0),id=row.id,group=groupOf(row);
+// 編輯器確定部署只改草稿；套用通過檢查與模擬才換正式布局；捨棄讓草稿回到正式布局。
+function editModule(row,pose){
+  plan=editDraft(plan,commitModule(layout,row,pose));applyProblems=[];savePlan();redraw(row.id);
+}
+function applyPlan(){
+  moduleEditor.cancel();
+  const out=applyDraft(plan);
+  if(out.problems){applyProblems=out.problems;updateDraftBar();return;}
+  plan=out.plan;live=out.result;applyProblems=[];savePlan();redraw();setEditMode(false);
+}
+function discardPlan(){moduleEditor.cancel();plan=discardDraft(plan);applyProblems=[];savePlan();redraw();setEditMode(false);}
+// 「編輯」開關：按下才進入產線佈置，並切到全局檢視。儲存套用或捨棄後自動關掉。
+const editButton=$('edit-mode-btn');
+let editMode=false;
+function setEditMode(on){
+  editMode=on;editButton.classList.toggle('active',on);editButton.setAttribute('aria-pressed',String(on));
+  moduleEditor.setActive(on);
+  if(on&&globalButton.getAttribute('aria-pressed')!=='true')enterGlobalView();
+}
+editButton.addEventListener('click',()=>setEditMode(!editMode));
+function redraw(focusId=trialPicker.value){
+  showDraft();
+  playback=new PlaybackClock(sim.durationTicks);playback.rate=Number($('speed-select').value);
+  ({processSpans,turntableSpans,armTrials}=indexRun(sim));
+  const state=stateAt(sim,0);
   orderColors=productionStatus(sim,state).colors;
   demoStopTick=null;trialMachiningWindow=null;armTrial=null;shellTrialView=false;
-  if(group==='machine'){
-    const station=config.stations[id];
-    if(!machineMeshes[id]){
-      mountStation(id,station,templates[catalog[row.type].model]);
-      const machine=machineMeshes[id];
-      if(station.type==='CNC'&&cadTemplate)installCadShell(machine.group,cadTemplate,machine,id);
-      labelPoints[id]=[station.x,4.25,station.z];addSceneLabel(id);
-    }else{
-      const mesh=machineMeshes[id].group;
-      mesh.position.set(station.x,0,station.z);mesh.rotation.y=station.yaw;
-      labelPoints[id][0]=station.x;labelPoints[id][2]=station.z;
-    }
-  }else if(group==='robot'&&!armMeshes[id]){
-    mountArm(id);labelPoints[id]=[pose.x,2,pose.z];addSceneLabel(id);
-  }
-  syncRails();
-  if(group==='rail')drawRailMap=createRailMap($('rail-map'),mapGuides(config.layoutRails));
+  syncModules();syncRails();
+  drawRailMap=createRailMap($('rail-map'),mapGuides(config.layoutRails));
   monitorAreaList=monitorAreas(config);fillMonitorTargets();
-  dashboardSignature='';fillTrialPicker(id);drawGantt();updateRunSummary();
-  updateScene(state);updatePanel(state);updateLabels();
-  try{localStorage.setItem(factoryLayoutKey,JSON.stringify(layout));}catch{}
+  dashboardSignature='';fillTrialPicker(focusId);drawGantt();updateRunSummary();updateDraftBar();
+  updateScene(state);updatePanel(state);updateLabels();syncPlaybackControls();moduleEditor.sync();
 }
+// 場景裡的機台與手臂跟著草稿：草稿沒有的拿掉，新的裝上，搬過的移到新位置
+function unmount(id){
+  const obj=machineMeshes[id]??armMeshes[id];
+  obj.group?.removeFromParent();for(const part of obj.fallback??[])part.removeFromParent();
+  for(let i=machinePickTargets.length-1;i>=0;i--)if(machinePickTargets[i].userData.machinePickId===id)machinePickTargets.splice(i,1);
+  labelPoints[id]?.el.remove();delete labelPoints[id];delete machineMeshes[id];delete armMeshes[id];
+}
+function syncModules(){
+  for(const id of Object.keys(machineMeshes))if(!config.stations[id])unmount(id);
+  for(const id of Object.keys(armMeshes))if(!config.armPlacements[id])unmount(id);
+  for(const [id,station] of Object.entries(config.stations)){
+    if(machineMeshes[id]){
+      machineMeshes[id].group.position.set(station.x,0,station.z);machineMeshes[id].group.rotation.y=station.yaw;
+      labelPoints[id][0]=station.x;labelPoints[id][2]=station.z;continue;
+    }
+    mountStation(id,station,templates[modelFiles[station.type]]);
+    if(station.type==='CNC'&&cadTemplate)installCadShell(machineMeshes[id].group,cadTemplate,machineMeshes[id],id);
+    labelPoints[id]=[station.x,4.25,station.z];addSceneLabel(id);
+  }
+  for(const id of Object.keys(config.armPlacements))if(!armMeshes[id]){mountArm(id);labelPoints[id]=[0,2,0];addSceneLabel(id);}
+}
+function updateDraftBar(){
+  const dirty=changes.length>0,problems=applyProblems.length?applyProblems:dirty?preview.problems:[];
+  const listed=changes.slice(0,4).join('、')+(changes.length>4?'…':'');
+  $('draft-state').textContent=`草稿 r${plan.draft.revision} · `+(dirty?`和正式布局差 ${changes.length} 處：${listed}`:'和正式布局相同');
+  const minutes=run=>run.stats?run.stats.completedAtMinutes.toFixed(2)+' 分鐘':'無法回放';
+  $('draft-note').textContent=problems.length?'無法套用：'+problems.join('、')
+    :`套用後完工 ${minutes(preview.run)}（目前 ${minutes(live.run)}）`;
+  $('draft-note').dataset.tone=problems.length?'blocked':dirty?'preview':'';
+  // 部署完成（草稿有改動、沒有正在擺放的模組）才在 3D 畫面跳出儲存套用與捨棄
+  $('draft-actions').hidden=!modelsReady||!dirty||Boolean(moduleEditor?.editing);
+  $('draft-apply').disabled=problems.length>0;
+}
+$('draft-apply').addEventListener('click',applyPlan);
+$('draft-discard').addEventListener('click',discardPlan);
 function frameModuleEditor(pose,wide,type) {
   const positions=type==='wire'?[pose,...sockets.map(dockPlacement),{x:19,z:-1}]:[pose];
   const xs=positions.map(p=>p.x),zs=positions.map(p=>p.z),pad=type==='wire'?3:7;
@@ -1088,31 +1123,30 @@ moduleEditor=createModuleEditor({
     machineMeshes[catalog[row.type].source].group,
   beginEditing(pose,id,wide,type){
     playback.pause();trialMachiningWindow=null;
-    document.querySelector('[data-focus="all"]').click();
-    autoOverview=false;scene.fog=null;frameModuleEditor(pose,wide,type);controls.enabled=false;syncPlaybackControls(true);
+    enterGlobalView();
+    autoOverview=false;scene.fog=null;frameModuleEditor(pose,wide,type);controls.enabled=false;syncPlaybackControls(true);updateDraftBar();
     document.querySelector('.scene-overlay span:first-child').textContent=id+' · 半透明預覽';
   },
   endEditing(wide){
     scene.fog=factoryFog;camera.far=250;camera.updateProjectionMatrix();
-    if(wide) document.querySelector('[data-focus="all"]').click();
-    controls.enabled=true;syncPlaybackControls(false);
+    if(wide) enterGlobalView();
+    controls.enabled=globalButton.getAttribute('aria-pressed')==='true';syncPlaybackControls(false);updateDraftBar();
     document.querySelector('.scene-overlay span:first-child').textContent='點擊機台物件看機內 · 拖曳旋轉 · 滾輪縮放';
     updatePanel(stateAt(sim,playback.tick));
   },
-  commit:applyModuleLayout,
+  commit:editModule,
   canTrial(row){
-    if(!sim.stats)return false;
+    if(!sim.stats||changes.length)return false;
     if(groupOf(row)==='rail')return true;
     if(groupOf(row)==='robot')return Boolean(armTrials[row.id]);
-    return Boolean(config.stations[row.id]?.socket);
+    return Boolean(processSpans[row.id]?.length);
   },
   trial(row){
     if(groupOf(row)==='rail'){
-      document.querySelector('[data-focus="all"]').click();playback.seek(0);playback.play();return;
+      enterGlobalView();playback.seek(0);playback.play();return;
     }
-    if(groupOf(row)==='machine'&&!processSpans[row.id]?.length)applyModuleLayout(row,row.pose);
     trialPicker.value=row.id;syncPlaybackControls();$('cnc-shell-demo').click();
   }
 });
-updatePanel(stateAt(sim,0));requestAnimationFrame(frame);
-mountHermesPanel({enabled:import.meta.env.DEV,layout:()=>layout,draft:()=>draft});
+updateDraftBar();updatePanel(stateAt(sim,0));openMonitor('outside');requestAnimationFrame(frame);
+mountHermesPanel({enabled:import.meta.env.DEV,layout:()=>plan.draft.layout,draft:()=>plan.draft});

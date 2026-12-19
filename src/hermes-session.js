@@ -78,7 +78,7 @@ function loadState(storage) {
 const seg = encodeURIComponent; // 路徑段的 ID 來自伺服器與 Hermes，不讓 ../ 之類的字元改變路徑
 const errorOf = async res => { try { return (await res.json()).error ?? `HTTP ${res.status}`; } catch { return `HTTP ${res.status}`; } };
 
-// draft()：目前的草稿（id、revision，以及訂單時的 order_id、recipe_version）。layout()：目前的布局，給 get_layout 讀。
+// draft()：目前的草稿（plan-state.js 的 Draft：id、revision、orderId）。layout()：草稿布局，給 get_layout 讀。
 // clock：單調時鐘，記時間點用；重新整理後 performance.now() 歸零，所以加上 timeOrigin。
 export function createHermesSession({
   layout, draft, storage, onChange = () => {},

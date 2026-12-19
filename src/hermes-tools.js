@@ -1,7 +1,8 @@
 // 前端工具執行器（P1-5）：Hermes 的 factory 工具在這裡執行，結果經 /hermes 送回 Mail-Agent 的 ToolRelay。
 // 同一個呼叫（runId:callId）只執行一次：結果先存進 storage 再送出，收到收據才標成已送達。
 // SSE 重播、重新整理或斷線重連再看到同一個呼叫時，只把存好的結果再送一次。
-// P1 只有唯讀的 get_layout，result_revision 一律等於呼叫帶來的草稿版號。
+// P1 只有唯讀的 get_layout，result_revision 一律等於呼叫帶來的草稿版號。get_layout 讀的是草稿布局。
+import { ORDERS } from './config.js';
 import { layoutSnapshot } from './factory-layout.js';
 
 const BODY_LIMIT = 64 * 1024 - 512; // 送給 /hermes 的 body 上限，留一點給 JSON 外框
@@ -18,23 +19,8 @@ const TOOLS = {
   },
 };
 
-// 草稿：這次規劃針對的訂單與布局。換單或布局無法還原時換新 ID，每次套用布局版號加一。
-// P1 的畫面還沒有訂單，order_id 與 recipe_version 不填（送出 null）；P1-6 的三單測試直接給。
-const digest = layout => {
-  let h = 0x811c9dc5;
-  // 只取布局本身的欄位：剛套用的與重新整理後還原的，物件鍵的順序不同
-  const rows = layout.modules.map(r => [r.id, r.type, r.shape ?? null, r.pose.x, r.pose.z, r.pose.turn]);
-  const text = JSON.stringify([rows, Object.entries(layout.preferred ?? {}).sort()]);
-  for (const ch of text) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193);
-  return (h >>> 0).toString(16);
-};
-export function restoreDraft(saved, layout, newId = () => crypto.randomUUID()) {
-  const hash = digest(layout);
-  return saved?.digest === hash && typeof saved.id === 'string' && Number.isInteger(saved.revision)
-    ? saved : { id: newId(), revision: 0, digest: hash };
-}
-export const reviseDraft = (draft, layout) => ({ ...draft, revision: draft.revision + 1, digest: digest(layout) });
-export const draftContext = draft => ({ order_id: draft.order_id ?? null, recipe_version: draft.recipe_version ?? null,
+// 草稿（plan-state.js 的 Draft）：這次規劃針對的訂單與布局。換單或捨棄換新 ID，每次改動版號加一。
+export const draftContext = draft => ({ order_id: draft.orderId, recipe_version: ORDERS[draft.orderId].recipe.version,
   draft_id: draft.id, draft_revision: draft.revision });
 
 const sameContext = (a, b) => ['order_id', 'recipe_version', 'draft_id', 'draft_revision'].every(k => a?.[k] === b[k]);
