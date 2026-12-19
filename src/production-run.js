@@ -47,6 +47,7 @@ const NATURAL_KEY = {
   'recognition.completed': e => `${e.operation_id}:recognition:${e.attempt}`,
   'mes.track_in': e => `${e.operation_id}:track_in`,
   'mes.track_out': e => `${e.operation_id}:track_out`,
+  'schedule.published': e => `schedule:${e.schedule_revision}`,
 };
 // fields 至少要有 sim_tick；工序事件另帶 operation_id（辨識再帶 attempt）
 export function makeEvent(run, seq, type, fields, now = new Date()) {
@@ -122,6 +123,12 @@ function revisionProblem(run, state, event) {
   return null;
 }
 const GATE_EVENTS = new Set(['recognition.completed', 'mes.track_in', 'mes.track_out']);
+// 還有結果未知的 MES 交易時不能恢復、完成或發布新版（CR-05）。state.pending 由批次帳給，重播時是空的
+const SETTLES = new Set(['production.resumed', 'production.completed', 'schedule.revised']);
+const pendingProblem = (state, event) => SETTLES.has(event.type) && state.pending.length ? 'mes_pending' : null;
+// MES 確認這一版派工：只確認生效中的版本，每版一次
+const publishProblem = (run, state, event) => event.schedule_revision !== state.revision ? 'revision_mismatch'
+  : state.published >= event.schedule_revision ? 'repeat' : null;
 
 // 每種事件在什麼狀態下合法（主企劃 7.1、7.1.1）
 const RULES = {
@@ -132,6 +139,7 @@ const RULES = {
   'interlock.raised': whileRunning,
   'production.resumed': (run, state) => state.status !== 'stopped' ? 'not_stopped' : causeCleared(run, state) ? null : 'cause_unresolved',
   'schedule.revised': revisionProblem,
+  'schedule.published': publishProblem,
   'production.terminated': () => null,
   'production.completed': (run, state, event) => whileRunning(run, state) ?? (openGates(run, state).length ? 'gates_open'
     : event.sim_tick === inEffect(run, state).durationTicks ? null : 'not_at_end'),
@@ -147,7 +155,8 @@ export function check(run, state, event) {
   const rule = RULES[event.type];
   if (!rule) return 'unknown_type';
   if (FINAL.has(state.status)) return 'final';
-  return rule(run, state, event) ?? (GATE_EVENTS.has(event.type) ? gateProblem : timeProblem)(run, state, event);
+  return rule(run, state, event) ?? pendingProblem(state, event)
+    ?? (GATE_EVENTS.has(event.type) ? gateProblem : timeProblem)(run, state, event);
 }
 
 function apply(state, event) {
@@ -163,15 +172,18 @@ function apply(state, event) {
   else if (event.type === 'production.terminated') state.status = 'terminated';
   else if (event.type === 'production.completed') state.status = 'completed';
   else if (event.type === 'schedule.revised') state.revision = event.revision;
+  else if (event.type === 'schedule.published') state.published = event.schedule_revision;
 }
 
-// 回 { status, tick, seq, operations, interlock, done, counts, ignored, fault }；seq 是最後一筆入帳事件的序號
+// 回 { status, tick, seq, operations, interlock, done, counts, ignored, fault, published, pending }；seq 是最後一筆入帳事件的序號
 //   status：ready 還沒開始、running、stopped 停線中、completed、terminated（後兩者是終態）
 //   operations[id] = { recognitions: 事件（依 seq）, trackIn, trackOut }
 //   revision：摺疊到最後生效的排程版本；operations 含各版出現過的工序（ID 改排不換），關卡只看生效版本
 //   done：配方最後一道出站成功的工件（主企劃 7.1 第 4 點）；isolated：隔離的工件
 //   fault：第一筆不合法的事件 { event_id, seq, reason }；有 fault 時狀態停在它之前，nextAction 回 null
-export function foldRun(run, events) {
+//   published：MES 已確認的最新派工版本（0 是還沒確認）
+//   pending：批次帳裡結果未知的 MES 交易（呼叫端傳入），只影響下一筆事件的 check，不影響重播
+export function foldRun(run, events, { pending = [] } = {}) {
   const ignored = { duplicate: 0, other_batch: 0, other_revision: 0 }, unique = new Map();
   for (const event of events) {
     if (belongs(run, event) === 'other_batch') { ignored.other_batch++; continue; }
@@ -181,7 +193,8 @@ export function foldRun(run, events) {
   }
   const every = run.revisions.flatMap(r => r.operations);
   const operations = Object.fromEntries(every.map(op => [op.id, { recognitions: [], trackIn: false, trackOut: false }]));
-  const state = { status: 'ready', tick: 0, seq: 0, revision: run.revisions[0].revision, operations, interlock: null, fault: null };
+  const state = { status: 'ready', tick: 0, seq: 0, revision: run.revisions[0].revision, published: 0, operations,
+    interlock: null, fault: null, pending: [] };
   const ordered = [...unique.values()].sort((a, b) => a.seq - b.seq || a.event_id.localeCompare(b.event_id));
   for (const event of ordered) {
     // 舊版排程的事件佔著 seq，但不推進，只計數供核對原交易
@@ -200,8 +213,8 @@ export function foldRun(run, events) {
     recognition: Object.fromEntries(RESULTS.map(r => [r, recognitions.filter(e => e.result === r).length])),
     trackIn: all.filter(op => op.trackIn).length, trackOut: all.filter(op => op.trackOut).length,
   };
-  const { status, tick, seq, revision, interlock, fault } = state;
-  return { status, tick, seq, revision, operations, interlock, done, isolated, counts, ignored, fault };
+  const { status, tick, seq, revision, published, interlock, fault } = state;
+  return { status, tick, seq, revision, published, operations, interlock, done, isolated, counts, ignored, fault, pending };
 }
 
 // 每道工序兩道關卡：加工起點進站、加工終點出站。同一 tick 先出站再進站。
