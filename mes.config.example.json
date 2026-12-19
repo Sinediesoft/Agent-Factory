@@ -1,0 +1,18 @@
+{
+  "baseUrl": "https://mes.example.com/api/v1",
+  "auth": { "type": "bearer", "tokenEnv": "MES_TOKEN" },
+  "timeoutMs": 3000,
+  "fields": {
+    "event_id": "transactionId",
+    "transaction_id": "mesTransactionId",
+    "production_run_id": "lotId",
+    "order_id": "workOrderId",
+    "schedule_revision": "scheduleRevision",
+    "operation_id": "operationId",
+    "piece": "materialSerial",
+    "station": "equipmentId",
+    "sim_tick": "simTick",
+    "occurred_at": "eventTime",
+    "code": "errorCode"
+  }
+}

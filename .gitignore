@@ -15,3 +15,7 @@ dist/
 
 # Local ComfyUI runtime, weights, downloads and raw inference outputs
 .local-comfy/
+
+# P3 本機批次帳與 MockMes 資料庫、真實 MES 設定（含網址與欄位對照）
+.local/
+mes.config.json
