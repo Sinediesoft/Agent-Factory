@@ -16,8 +16,8 @@ import { wireLayoutKey, moduleBase, sockets, dockPlacement } from './wire-layout
 import { catalog, commitModule, defaultResources, factoryLayoutKey, groupOf, unitLabel } from './factory-layout.js';
 import { KINDS, layoutDiff } from './layout-diff.js';
 import { createLayoutPreview, kindColors, kindLabels } from './layout-preview.js';
-import { applyDraft, discardDraft, draftChanges, editDraft, planKey, restorePlan, runLayout, switchOrder } from './plan-state.js';
-import { SHOWCASE_SCRIPTS, createShowcase, planningMessage } from './changeover.js';
+import { discardDraft, draftChanges, editDraft, planKey, restorePlan, runLayout, switchOrder } from './plan-state.js';
+import { SHOWCASE_SCRIPTS, applyPlan, createShowcase, planningMessage } from './changeover.js';
 import { planTimes } from './hermes-timing.js';
 import { planId } from './plan-options.js';
 import { mountShowcasePanel } from './showcase-panel.js';
@@ -1070,12 +1070,12 @@ function editModule(row,pose){
   layoutPreview.finish();
   plan=editDraft(plan,{layout:commitModule(layout,row,pose,plan.draft.resources.floor)});applyProblems=[];savePlan();redraw(row.id);
 }
-function applyPlan(){
+// 套用走 changeover.js 的正式入口：三單展示的檢查（CR-04）在改寫正式布局之前，和按鈕狀態同一套規則
+function applyDraftNow(){
+  if(showcase?.applyBlock()){updateDraftBar();return;}
   moduleEditor.cancel();layoutPreview.finish();
-  const before=plan.applied,out=applyDraft(plan);
-  if(out.problems){applyProblems=out.problems;updateDraftBar();return;}
-  plan=out.plan;live=out.result;applyProblems=[];savePlan();redraw();setEditMode(false);
-  showcase?.applied(before,plan.applied,live.run.stats);
+  const out=applyPlan(plan,{showcase,commit:out=>{plan=out.plan;live=out.result;applyProblems=[];savePlan();redraw();setEditMode(false);}});
+  if(out.problems){applyProblems=out.problems;updateDraftBar();}
 }
 // 資源面板改的是草稿的場地、庫存與單價，跟拖模組一樣讓版號加一、試算重跑
 function editResources(resources){plan=editDraft(plan,{resources});applyProblems=[];savePlan();redraw();}
@@ -1136,18 +1136,19 @@ function syncModules(){
 }
 function updateDraftBar(){
   const dirty=changes.length>0,problems=applyProblems.length?applyProblems:dirty?preview.problems:[];
+  const blocked=dirty?showcase?.applyBlock()??null:null;
   const listed=changes.slice(0,4).join('、')+(changes.length>4?'…':'');
   $('draft-state').textContent=`草稿 r${plan.draft.revision} · `+(dirty?`和正式布局差 ${changes.length} 處：${listed}`:'和正式布局相同');
   const minutes=run=>run.stats?run.stats.completedAtMinutes.toFixed(2)+' 分鐘':'無法回放';
-  $('draft-note').textContent=problems.length?'無法套用：'+problems.join('、')
+  $('draft-note').textContent=problems.length?'無法套用：'+problems.join('、'):blocked?'還不能套用：'+blocked
     :`套用後完工 ${minutes(preview.run)}（目前 ${minutes(live.run)}）`;
-  $('draft-note').dataset.tone=problems.length?'blocked':dirty?'preview':'';
+  $('draft-note').dataset.tone=problems.length||blocked?'blocked':dirty?'preview':'';
   // 部署完成（草稿有改動、沒有正在擺放的模組）才在 3D 畫面跳出儲存套用與捨棄
   $('draft-actions').hidden=!modelsReady||!dirty||Boolean(moduleEditor?.editing);
   // 動畫播完才算方案可確認
-  $('draft-apply').disabled=problems.length>0||layoutPreview.busy;
+  $('draft-apply').disabled=problems.length>0||layoutPreview.busy||Boolean(blocked);
   $('draft-apply').textContent=showcase?.state?.phase==='confirm'?'確認套用':'儲存套用';
-  $('draft-apply').title=layoutPreview.busy?'改動動畫播完才能套用':'';
+  $('draft-apply').title=blocked??(layoutPreview.busy?'改動動畫播完才能套用':'');
 }
 // 草稿和正式布局（規劃起點）的差異：3D 地面標色，草稿列列出各類數量與庫存變動，滑過看起訖位置
 const spotText=s=>s.dock??`(${s.x}, ${s.z})`;
@@ -1164,7 +1165,7 @@ function markDiff(){
     +(e.kind==='added'?spotText(e.after):e.kind==='removed'?spotText(e.before)+' → 料區':spotText(e.before)+' → '+spotText(e.after))).join('\n');
 }
 
-$('draft-apply').addEventListener('click',applyPlan);
+$('draft-apply').addEventListener('click',applyDraftNow);
 $('draft-discard').addEventListener('click',discardPlan);
 function frameModuleEditor(pose,wide,type) {
   const positions=type==='wire'?[pose,...sockets.map(dockPlacement),{x:19,z:-1}]:[pose];
@@ -1237,7 +1238,7 @@ const toolDraft=()=>({...plan.draft,base:plan.applied.layout,...(showcase?.runni
 // 方案表：選用的方案跟 Hermes 的寫入一樣播動畫、版號加一；有增購的方案在表上先確認庫存變更
 optionTable=mountOptionTable({getDraft:()=>plan.draft,onPick:editByHermes});
 hermes=mountHermesPanel({enabled:import.meta.env.DEV,draft:toolDraft,commit:editByHermes,compared:optionTable.show,
-  onSettled:outcome=>showcase?.settled(outcome.request,outcome)});
+  onSettled:outcome=>{showcase?.settled(outcome.request,outcome);updateDraftBar();}});
 // 開發用：不經 Hermes，用同一條寫回路徑跑工具（P2-6 錄動畫、P2-8 代替 Hermes 跑三單）
 function agentTool(name,args={}){const out=runTool(name,toolDraft(),args);
   if(out.change)editByHermes(out.change);if(out.comparison)optionTable.show(out.comparison);return out;}
@@ -1251,15 +1252,17 @@ const plannerKind=()=>import.meta.env.DEV?plannerSelect.value:'hermes';
 const plannerName=()=>plannerKind()==='script'?'工具腳本':'Hermes ';
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 // 工具腳本代替 Hermes：依序呼叫工具（每個間隔一下，看得到逐步改動），跑完回報答完
+let scriptRequest=null; // 正在跑的工具腳本：跑完、或展示離開這一單的規劃（暫停、停止）就停
 function runScript(orderId){
-  const request='script-'+crypto.randomUUID();
+  const request='script-'+crypto.randomUUID();scriptRequest=request;
+  const current=()=>showcase.state?.request===request&&showcase.state.phase==='planning';
   (async()=>{
-    for(const [name,args] of SHOWCASE_SCRIPTS[orderId]){
+    try{for(const [name,args] of SHOWCASE_SCRIPTS[orderId]){
       await sleep(700);
-      if(showcase.state?.request!==request)return;
+      if(!current())return;
       const out=agentTool(name,args);
       if(!out.ok)return showcase.settled(request,{phase:'error',error:out.text.split('\n')[0]});
-    }
+    }}finally{if(scriptRequest===request){scriptRequest=null;updateDraftBar();}}
     showcase.settled(request,{phase:'done'});
   })();
   return {request};
@@ -1279,7 +1282,8 @@ const showcaseHost={
   status(){
     const comparison=optionTable.comparison;
     return {dirty:changes.length>0,problems:applyProblems.length?applyProblems:changes.length?preview.problems:[],
-      busy:layoutPreview.busy||Boolean(moduleEditor?.editing),appliedOrder:plan.applied.orderId,
+      busy:layoutPreview.busy||Boolean(moduleEditor?.editing),planning:Boolean(hermes?.active()||scriptRequest),
+      draft:plan.draft,appliedOrder:plan.applied.orderId,
       playbackDone:!changes.length&&Boolean(sim.stats)&&playback.tick>=sim.durationTicks,
       comparison:comparison&&{...comparison,fresh:comparison.planId===planId(plan.draft)}};
   },

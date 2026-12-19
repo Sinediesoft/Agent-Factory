@@ -12,6 +12,7 @@ import { ORDERS } from './config.js';
 import { catalog, groupOf } from './factory-layout.js';
 import { mark } from './hermes-timing.js';
 import { layoutDiff, motionSchedule } from './layout-diff.js';
+import { applyDraft } from './plan-state.js';
 
 export const SHOWCASE_ORDERS = Object.freeze(['SO-001', 'SO-002', 'SO-003']);
 // 三單共用的站：設備沿用率另外看這三類有沒有沿用原機台
@@ -123,6 +124,36 @@ export function presetRow(comparison) {
   return { pause: `推薦方案要增購（${picks.map(r => r.label).join('、')}），展示不自動增購，請在方案表確認或重新規劃` };
 }
 
+// ── 套用檢查（CR-04）──
+//
+// 展示中只有兩種情況能套用：confirm（確認時的草稿沒再改過），或 paused 後重新驗證通過（使用者手動修正）。
+// 規劃中、回放中、規劃者還在改草稿、動畫或編輯中、草稿不是這一單、場上留著用不到的機型都擋下。
+// 展示沒在跑（沒開始、結束、按了停止）時不擋，一般換單仍可保留閒置機台。
+const sameDraft = (a, b) => Boolean(a) && a.id === b.id && a.revision === b.revision;
+export function applyBlock(state, status) {
+  if (!state || ['finished', 'stopped'].includes(state.phase)) return null;
+  const order = SHOWCASE_ORDERS[state.index];
+  if (state.phase === 'planning') return '三單展示：規劃還沒結束，方案可確認後才能套用';
+  if (state.phase === 'producing') return `三單展示：${order} 生產中，完成後才換下一單`;
+  if (status.planning) return '三單展示：規劃者還在改草稿';
+  if (status.busy) return '改動動畫播完、擺放結束才能套用';
+  if (status.draft.orderId !== order) return `三單展示：這一單是 ${order}，草稿是 ${status.draft.orderId}`;
+  if (state.phase === 'confirm' && !sameDraft(state.confirmed, status.draft)) return '三單展示：確認後草稿又改了，重新檢查後才能套用';
+  return showcaseProblem(status.draft.layout, order) ?? status.problems[0] ?? null;
+}
+
+// 正式套用入口：套用按鈕只走這裡。先過展示的檢查與 applyDraft，全過才 commit（呼叫端換掉 plan、重畫），
+// 最後通知展示記換線紀錄並開始回放。被擋下時 plan 原封不動，problems 是原因。
+export function applyPlan(plan, { showcase = null, commit = () => {}, now } = {}) {
+  const blocked = showcase?.applyBlock();
+  if (blocked) return { plan, problems: [blocked] };
+  const out = applyDraft(plan, { now });
+  if (out.problems) return out;
+  commit(out);
+  showcase?.applied(plan.applied, out.plan.applied, out.result.run.stats);
+  return out;
+}
+
 // ── 控制器 ──
 //
 // phase：planning 規劃中 → confirm 等確認套用 → producing 回放中 → 下一單的 planning … → finished；
@@ -131,7 +162,8 @@ export function presetRow(comparison) {
 //   beginOrder(orderId, { reset })  換新草稿；reset 時資源換回固定的預設值（只有第一單）
 //   ask(orderId, index)             請規劃者規劃，回 { request } 或 { error }；結束時由 app 呼叫 settled(request, outcome)
 //   pick(index)                     方案表選用這一列（寫進草稿、播動畫），回錯誤字串或 null
-//   status()                        { dirty, problems, busy, appliedOrder, playbackDone, comparison }
+//   status()                        { dirty, problems, busy, planning, draft, appliedOrder, playbackDone, comparison }
+//                                   planning：規劃者（Hermes 或工具腳本）還在跑；draft：目前的草稿（plan-state.js 的 Draft）
 //   play()                          從頭回放正式布局
 //   ready(request)                  方案可確認（hermes-timing 記 plan_ready）
 export function createShowcase({ storage, host, clock = () => performance.timeOrigin + performance.now(),
@@ -182,9 +214,14 @@ export function createShowcase({ storage, host, clock = () => performance.timeOr
     }
     if (status.problems.length) return pause(`驗證失敗：${status.problems.join('、')}`);
     if (!status.dirty) return pause('Hermes 沒有給方案：草稿和正式布局相同');
+    const idle = showcaseProblem(status.draft.layout, orderId());
+    if (idle) return pause(idle);
+    // 方案可確認只記第一次：確認後改草稿、重新檢查再回到 confirm 不算新的規劃
+    const first = !state.timeline.some(m => m.request === key() && m.point === 'plan_ready');
     at('plan_ready');
-    host.ready(state.request);
-    Object.assign(state, { phase: 'confirm' });
+    if (first) host.ready(state.request);
+    // 記下確認的是哪一版草稿：之後草稿又改，這次確認就失效（CR-04）
+    Object.assign(state, { phase: 'confirm', confirmed: { id: status.draft.id, revision: status.draft.revision } });
     save();
   }
 
@@ -219,20 +256,26 @@ export function createShowcase({ storage, host, clock = () => performance.timeOr
     tick() {
       if (!state) return;
       if (state.phase === 'planning' && state.settled) return review();
+      // 確認後草稿又改了：退回規劃完成的狀態重新檢查（不重新預選），通過就以新版號回到 confirm
+      if (state.phase === 'confirm' && !sameDraft(state.confirmed, host.status().draft)) {
+        Object.assign(state, { phase: 'planning', settled: true, preset: true, confirmed: null });
+        return review();
+      }
       if (state.phase === 'producing') {
         const status = host.status();
         if (status.playbackDone && status.appliedOrder === orderId()) nextBatch();
       }
     },
-    // 使用者按了確認套用，正式布局已經換成 after；stats 是新正式布局的模擬結果（批次履歷用）
+    applyBlock: () => applyBlock(state, host.status()),
+    // applyPlan 通過檢查、正式布局已經換成 after；stats 是新正式布局的模擬結果（批次履歷用）
     applied(before, after, stats = null) {
-      if (!state || !['planning', 'confirm', 'paused'].includes(state.phase) || after.orderId !== orderId()) return;
+      if (!state || !['confirm', 'paused'].includes(state.phase) || after.orderId !== orderId()) return;
       at('plan_ready'); at('confirmed'); at('producing');
       state.records[state.index] = { index: state.index, key: key(), request: state.requests[state.index] ?? null,
         initial: state.index === 0, ...changeoverRecord(before, after),
         batch: stats && { pieces: stats.piecesDone, operations: stats.processCompletions, completedMinutes: Math.round(stats.completedAtMinutes * 10) / 10,
           lateMinutes: Math.max(0, Math.round((stats.completedAtMinutes - ORDERS[after.orderId].dueMinutes) * 10) / 10) } };
-      Object.assign(state, { phase: 'producing', reason: null });
+      Object.assign(state, { phase: 'producing', reason: null, confirmed: null });
       save();
       host.play();
     },

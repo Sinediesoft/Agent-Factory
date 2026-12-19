@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runTool } from '../src/agent-tools.js';
-import { SHOWCASE_SCRIPTS, changeoverTimes, createShowcase, planningMessage } from '../src/changeover.js';
+import { SHOWCASE_SCRIPTS, applyPlan, changeoverTimes, createShowcase, planningMessage, showcaseProblem } from '../src/changeover.js';
 import { defaultResources } from '../src/factory-layout.js';
 import { mark } from '../src/hermes-timing.js';
 import { pickOption, planId } from '../src/plan-options.js';
@@ -13,7 +13,7 @@ import { MemoryStorage } from './memory-storage.js';
 function world({ storage = new MemoryStorage(), plan: start } = {}) {
   let n = 0, now = 0;
   const w = { plan: start ?? restorePlan(null, { newId: () => `draft-${++n}`, now: new Date(0) }),
-    comparison: null, playbackDone: false, asked: [], ready: [], storage };
+    comparison: null, playbackDone: false, busy: false, asked: [], ready: [], storage };
   const newId = () => `draft-${++n}`;
   w.host = {
     beginOrder(orderId, { reset }) {
@@ -29,7 +29,7 @@ function world({ storage = new MemoryStorage(), plan: start } = {}) {
     },
     status() {
       const dirty = draftChanges(w.plan).length > 0;
-      return { dirty, busy: false, appliedOrder: w.plan.applied.orderId, playbackDone: w.playbackDone,
+      return { dirty, busy: w.busy, planning: false, draft: w.plan.draft, appliedOrder: w.plan.applied.orderId, playbackDone: w.playbackDone,
         problems: dirty ? runLayout(w.plan.draft.layout, w.plan.draft.orderId, w.plan.draft.resources).problems : [],
         comparison: w.comparison && { ...w.comparison, fresh: w.comparison.planId === planId(w.plan.draft) } };
     },
@@ -49,11 +49,11 @@ function world({ storage = new MemoryStorage(), plan: start } = {}) {
     }
     w.showcase.settled(request, outcome);
   };
+  // 正式套用入口：和 app.js 的套用按鈕同一個
+  w.tryApply = () => applyPlan(w.plan, { showcase: w.showcase, commit: out => { w.plan = out.plan; } });
   w.apply = () => {
-    const before = w.plan.applied, out = applyDraft(w.plan);
+    const out = w.tryApply();
     assert.equal(out.problems, undefined, String(out.problems));
-    w.plan = out.plan;
-    w.showcase.applied(before, w.plan.applied, out.result.run.stats);
     return out.result;
   };
   return w;
@@ -200,4 +200,88 @@ test('switching the order makes a new draft from the applied layout; applying mo
   assert.deepEqual([plan.applied.orderId, plan.applied.recipeVersion], ['SO-002', '1.0-synthetic']);
   assert.deepEqual(draftChanges(plan), []);
   assert.deepEqual(restorePlan(JSON.stringify(plan)).applied.orderId, 'SO-002');
+});
+
+// CR-04：附錄 B 改走正式入口。套用被擋下時正式布局、計時、換線紀錄都不動
+function frozen(w) {
+  return JSON.stringify([w.plan.applied, w.showcase.state.timeline, w.showcase.state.records, w.showcase.state.phase]);
+}
+function firstOrderDone(w) {
+  w.setClock(1000); w.showcase.start();
+  w.setClock(2000); w.plan_();
+  w.setClock(3000); w.apply();
+  w.setClock(4000); w.playbackDone = true; w.showcase.tick();
+  assert.deepEqual([w.showcase.state.phase, w.plan.draft.orderId], ['planning', 'SO-002']);
+}
+
+test('CR-04: while the next order is still planning, the apply entry changes nothing even though the draft would run', () => {
+  const w = world(); firstOrderDone(w);
+  assert.match(showcaseProblem(w.plan.draft.layout, 'SO-002'), /展示限定/); // 附錄 B：場上還留著四台專用機
+  const before = frozen(w);
+  const out = w.tryApply();
+  assert.match(out.problems[0], /規劃還沒結束/);
+  assert.equal(frozen(w), before);
+  assert.equal(w.plan.applied.orderId, 'SO-001');
+  assert.equal(w.showcase.state.records.length, 1);
+  assert.equal(w.showcase.times(1, 5000).done, false);
+
+  // 回放中的這一單也不能被換掉
+  w.plan_(); w.showcase.tick(); w.apply();
+  assert.equal(w.showcase.state.phase, 'producing');
+  w.plan = editDraft(w.plan, { resources: { ...w.plan.draft.resources, prices: { ...w.plan.draft.resources.prices } } });
+  const producing = frozen(w);
+  assert.match(w.tryApply().problems[0], /SO-002 生產中/);
+  assert.equal(frozen(w), producing);
+});
+
+test('CR-04: editing the draft after confirm voids the confirmation until it is checked again', () => {
+  const w = world(); firstOrderDone(w);
+  w.plan_(); w.showcase.tick();
+  assert.equal(w.showcase.state.phase, 'confirm');
+  const confirmed = w.plan.draft.revision;
+
+  // 改單價（仍可套用）：確認失效，重新檢查後以新版號回到 confirm
+  w.plan = editDraft(w.plan, { resources: { ...w.plan.draft.resources, prices: { ...w.plan.draft.resources.prices, rough: 1 } } });
+  const before = frozen(w);
+  assert.match(w.tryApply().problems[0], /確認後草稿又改了/);
+  assert.equal(frozen(w), before);
+  w.showcase.tick();
+  assert.equal(w.showcase.state.phase, 'confirm');
+  assert.equal(w.showcase.state.confirmed.revision, confirmed + 1);
+  assert.deepEqual(w.ready, ['req-1', 'req-2']); // 方案可確認只記一次
+
+  // 把線割機放回來：違反展示限定，重新檢查後暫停，套用照樣擋
+  const out = runTool('place_machines', { ...w.plan.draft, base: w.plan.applied.layout }, { machines: [{ type: 'wire', dock: 'SPUR-07' }] });
+  assert.ok(out.ok, out.text);
+  w.plan = editDraft(w.plan, out.change);
+  w.showcase.tick();
+  assert.equal(w.showcase.state.phase, 'paused');
+  assert.match(w.showcase.state.reason, /展示限定：SO-002 用不到線切割機/);
+  const paused = frozen(w);
+  assert.match(w.tryApply().problems[0], /展示限定/);
+  assert.equal(frozen(w), paused);
+
+  // 暫停後手動改回去：重新驗證通過就能套用
+  w.busy = true;
+  assert.match(w.tryApply().problems[0], /動畫/);
+  w.busy = false;
+  const back = runTool('remove_module', { ...w.plan.draft, base: w.plan.applied.layout }, { ids: ['WIRE-01', 'WIRE-02'].filter(id => w.plan.draft.layout.modules.some(r => r.id === id)) });
+  assert.ok(back.ok, back.text);
+  w.plan = editDraft(w.plan, back.change);
+  w.apply();
+  assert.deepEqual([w.showcase.state.phase, w.plan.applied.orderId, w.showcase.state.records[1].to], ['producing', 'SO-002', 'SO-002']);
+});
+
+test('CR-04: outside the showcase an order may still keep idle machines', () => {
+  const w = world();
+  w.plan = switchOrder(w.plan, 'SO-002', { newId: () => 'draft-x' });
+  assert.match(showcaseProblem(w.plan.draft.layout, 'SO-002'), /展示限定/);
+  const alone = applyPlan(w.plan, {});
+  assert.deepEqual([alone.problems, alone.plan.applied.orderId], [undefined, 'SO-002']);
+
+  // 展示按了結束之後也一樣
+  firstOrderDone(w);
+  w.showcase.stop();
+  const out = w.tryApply();
+  assert.deepEqual([out.problems, w.plan.applied.orderId], [undefined, 'SO-002']);
 });
