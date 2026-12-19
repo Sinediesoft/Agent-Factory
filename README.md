@@ -26,7 +26,7 @@
 | 最後一件入庫 | **第 257.44 分鐘**（加工與品檢工作量共 300 機台分鐘，靠平行作業壓縮） |
 | 軌道路網 | 36 個模組、6 座轉盤、16 個停靠端點 |
 | 時間精度 | 0.1 模擬秒 |
-| 自動測試 | **61 項全部通過**（`npm test`） |
+| 自動測試 | **68 項全部通過**（`npm test`） |
 
 ⚠️ 機台幾何、工時與工件都是合成示範資料（`synthetic_demo`），3D 模型是概念外觀，不是原廠 CAD。
 
@@ -171,7 +171,9 @@ Blender 可編輯場景與 GLB 見 [docs/BLENDER_MODELS.md](docs/BLENDER_MODELS.
 | `src/machining-animation.js` | 隨模擬 tick 重現的加工動作與連續工序範圍 |
 | `src/execution-ledger.js` | 執行確認與占用保留契約 |
 | `src/hermes-server.js` | dev server 的 `/hermes/*` 中介：白名單、簽章、SSE 轉送 |
-| `src/hermes-panel.js`, `src/hermes-tools.js` | Hermes 面板：串流、續傳、排隊順位；工具執行器：草稿版號檢查、同一呼叫只執行一次 |
+| `src/hermes-panel.js`, `src/hermes-session.js` | Hermes 面板畫面；對話通訊與狀態：串流、續傳、補送工具結果、排隊順位 |
+| `src/hermes-tools.js`, `src/hermes-timing.js` | 工具執行器：訂單與草稿版號檢查、同一呼叫只執行一次；規劃計時：送出、排隊、工具往返、方案可確認 |
+| `src/production-events.js` | 當前批次的生產事件接收端：只收當批當版、同一事件只算一次 |
 | `tests/sim.test.js` | 新模擬核心測試 |
 | `factory-agent-proposal.html`, `test-demo.cjs` | v1.74 企劃書與舊 2D 原型 |
 

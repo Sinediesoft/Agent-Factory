@@ -1,0 +1,338 @@
+// 面板整合測試（P1-6）：Hermes session 對一個假的 /hermes 伺服器跑三單、斷線、失敗狀態與計時。
+// 假伺服器照 Mail-Agent /factory 的行為：送訊息依 client_request_id 去重、SSE 依 Last-Event-ID 續傳、
+// 工具結果核對上下文並回同一張收據。斷線、回應遺失、收據遺失由測試決定在哪一刻發生。
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { restoreFactoryLayout } from '../src/factory-layout.js';
+import { createHermesSession } from '../src/hermes-session.js';
+import { planTimes } from '../src/hermes-timing.js';
+import { createBatchReceiver } from '../src/production-events.js';
+import { MemoryStorage } from './memory-storage.js';
+
+const encoder = new TextEncoder();
+const sse = (id, type, data) => encoder.encode(`id: ${id}\nevent: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+const json = (status, data) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
+const later = () => new Date(Date.now() + 60_000).toISOString();
+
+class FakeHermes {
+  requests = []; runs = new Map(); taken = []; conversations = new Set(); sends = new Map();
+  faults = { loseMessageResponse: 0, loseReceipt: 0, resultStatus: null };
+  #n = 0;
+
+  fetch = async (url, { method = 'GET', body, headers = {}, signal } = {}) => {
+    const path = url.replace(/^\/hermes/, ''), payload = body ? JSON.parse(body) : null;
+    this.requests.push({ method, path, headers, body: payload });
+    let m;
+    if (method === 'GET' && path === '/queue') return json(200, { mode: 'fifo' });
+    if (method === 'POST' && path === '/conversations') {
+      const id = `conv-${++this.#n}`;
+      this.conversations.add(id);
+      return json(201, { id });
+    }
+    if (method === 'POST' && (m = path.match(/^\/conversations\/([^/]+)\/messages$/))) return this.#message(m[1], payload);
+    if (method === 'GET' && (m = path.match(/^\/runs\/([^/]+)\/events$/))) return this.#events(m[1], headers['Last-Event-ID'], signal);
+    if (method === 'POST' && (m = path.match(/^\/runs\/([^/]+)\/stop$/))) return json(200, { stopped: this.runs.has(m[1]) });
+    if (method === 'POST' && (m = path.match(/^\/runs\/([^/]+)\/tool-results\/([^/]+)$/))) return this.#result(m[1], m[2], payload);
+    return json(404, { error: 'not found' });
+  };
+
+  #message(cid, { text, client_request_id: requestId, context }) {
+    if (!this.conversations.has(cid)) return json(404, { error: '找不到對話' });
+    const key = `${cid}:${requestId}`, content = JSON.stringify([text, context]), same = this.sends.get(key);
+    if (same && same.content !== content) return json(409, { error: '同一個 client_request_id 的內容不同' });
+    if (!same) {
+      const id = `run-${++this.#n}`;
+      this.runs.set(id, { id, context, events: [], streams: new Set(), calls: new Map(), done: false });
+      this.sends.set(key, { content, id });
+      if (this.faults.loseMessageResponse) { this.faults.loseMessageResponse -= 1; throw new TypeError('回應遺失'); }
+    }
+    return json(202, { run_id: this.sends.get(key).id });
+  }
+
+  #events(runId, lastEventId, signal) {
+    const run = this.runs.get(runId);
+    if (!run) return json(404, { error: '無法續傳：這次執行的事件已不在記憶體' });
+    const after = lastEventId === undefined ? 0 : Number(lastEventId);
+    if (!/^\d+$/.test(lastEventId ?? '0') || after > run.events.length) return json(409, { error: `無法續傳：${lastEventId}` });
+    let controller;
+    const stream = new ReadableStream({ start: c => {
+      controller = c;
+      for (const e of run.events.slice(after)) c.enqueue(sse(e.id, e.type, e.data));
+      if (run.done) { c.enqueue(encoder.encode('event: end\ndata: {}\n\n')); c.close(); } else run.streams.add(c);
+    } });
+    signal?.addEventListener('abort', () => run.streams.delete(controller));
+    return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  }
+
+  #result(runId, callId, body) {
+    const call = this.runs.get(runId)?.calls.get(callId), run = this.runs.get(runId);
+    if (!call) return json(404, { error: '找不到這個呼叫', status: 'unknown' });
+    if (this.faults.resultStatus) return json(this.faults.resultStatus, { error: `HTTP ${this.faults.resultStatus}` });
+    if (call.state === 'accepted') return JSON.stringify(call.body) === JSON.stringify(body)
+      ? json(200, { run_id: runId, call_id: callId, status: 'accepted' }) : json(409, { error: '內容不同', status: 'conflict' });
+    if (run.done) return json(409, { error: '已逾時或執行已結束', status: 'expired' });
+    if (JSON.stringify(body.context) !== JSON.stringify(run.context) || body.result_revision !== run.context.draft_revision) {
+      return json(409, { error: '上下文不符', status: 'conflict' });
+    }
+    Object.assign(call, { state: 'accepted', body });
+    this.taken.push({ runId, callId, body });
+    if (this.faults.loseReceipt) { this.faults.loseReceipt -= 1; throw new TypeError('收據遺失'); }
+    return json(200, { run_id: runId, call_id: callId, status: 'accepted' });
+  }
+
+  emit(runId, type, data = {}) {
+    const run = this.runs.get(runId), id = run.events.length + 1;
+    run.events.push({ id, type, data });
+    for (const c of run.streams) c.enqueue(sse(id, type, data));
+    return id;
+  }
+  call(runId, over = {}) {
+    const run = this.runs.get(runId), id = `call-${run.events.length + 1}`;
+    run.calls.set(id, { state: 'pending' });
+    this.emit(runId, 'tool_call', { id, name: 'get_layout', arguments: {}, run_id: runId, context: run.context, expires_at: later(), ...over });
+    return id;
+  }
+  finish(runId, status = 'done') {
+    const run = this.runs.get(runId);
+    this.emit(runId, 'run_done', { status });
+    run.done = true;
+    for (const c of run.streams) { c.enqueue(encoder.encode('event: end\ndata: {}\n\n')); c.close(); }
+    run.streams.clear();
+  }
+  drop(runId) {
+    const run = this.runs.get(runId);
+    for (const c of run.streams) c.error(new TypeError('斷線'));
+    run.streams.clear();
+  }
+  connected = runId => this.runs.get(runId).streams.size > 0;
+  eventRequests = runId => this.requests.filter(r => r.method === 'GET' && r.path === `/runs/${runId}/events`);
+  resultPosts = (runId, callId) => this.requests.filter(r => r.path === `/runs/${runId}/tool-results/${callId}`);
+}
+
+async function until(check, what = String(check)) {
+  for (let i = 0; i < 500; i++) {
+    if (check()) return;
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  assert.fail(`等不到：${what}`);
+}
+
+const order = (id, recipe) => ({ id: `draft-${id}`, revision: 0, order_id: id, recipe_version: `${recipe}@1` });
+
+function setup(t, over = {}) {
+  const fake = new FakeHermes(), layout = restoreFactoryLayout();
+  let reads = 0;
+  const world = { fake, draft: order('SO-001', 'PHONE-MOLD-6'), reads: () => reads };
+  world.session = createHermesSession({
+    storage: new MemoryStorage(), fetch: fake.fetch, wait: () => new Promise(resolve => setTimeout(resolve, 0)),
+    layout: () => { reads += 1; return layout; }, draft: () => world.draft, ...over,
+  });
+  t.after(() => world.session.close());
+  return world;
+}
+
+// 送一則訊息，等到 session 拿到 run_id 並接上串流
+async function ask(world, text) {
+  const { session, fake } = world;
+  assert.equal(session.send(text), true);
+  await until(() => session.state.run?.request && !session.state.outbox && fake.connected(session.state.run.id), `${text} 接上串流`);
+  return session.state.run.id;
+}
+
+const turnOf = (session, runId) => session.state.turns.find(t => t.runId === runId);
+const cardOf = (session, runId, callId) => turnOf(session, runId).parts.find(p => p.callId === callId);
+
+test('three orders in one tab make three runs, each answered with its own layout and none taking another order\'s call', async t => {
+  const world = setup(t), { session, fake } = world;
+  fake.faults.loseMessageResponse = 1; // SO-001 的 202 在路上遺失，session 用同一個 ID 重送
+  await session.start();
+  const orders = [['SO-001', 'PHONE-MOLD-6'], ['SO-002', 'SIMPLE-PLATE'], ['SO-003', 'PRECISION-CORE']];
+  const runs = [];
+  for (const [id, recipe] of orders) {
+    world.draft = order(id, recipe);
+    const runId = await ask(world, `規劃 ${id}`);
+    assert.equal(session.state.run.context.order_id, id);
+    fake.emit(runId, 'run_start');
+    fake.emit(runId, 'started');
+    if (runs.length) { // 舊單的呼叫混進這條串流：不執行、不送出
+      const previous = runs.at(-1), before = fake.requests.length;
+      const stale = fake.call(runId, { run_id: previous, context: fake.runs.get(previous).context });
+      await until(() => cardOf(session, runId, stale)?.status === 'stale');
+      assert.equal(fake.requests.length, before);
+      assert.equal(fake.connected(runs.at(-1)), false); // 舊單的串流已關
+    }
+    const callId = fake.call(runId); // 每單的呼叫 ID 都從同一個編號開始，靠 run_id 分開
+    await until(() => cardOf(session, runId, callId)?.status === 'sent');
+    const { body } = fake.taken.at(-1);
+    assert.deepEqual([body.ok, body.context.order_id, body.context.draft_id, body.data.modules.length], [true, id, `draft-${id}`, 46]);
+    if (id === 'SO-002') { // 同單規劃途中手動改版：舊版號的呼叫不讀布局，回錯誤要 Hermes 重新規劃
+      world.draft = { ...world.draft, revision: 1 };
+      const edited = fake.call(runId);
+      await until(() => cardOf(session, runId, edited)?.status === 'sent');
+      assert.equal(fake.taken.at(-1).body.ok, false);
+      assert.match(fake.taken.at(-1).body.text, /0 → 1.*重新規劃/);
+    }
+    fake.emit(runId, 'text', { text: `${id} 規劃好了` });
+    fake.finish(runId);
+    await until(() => !session.active());
+    runs.push(runId);
+  }
+  assert.equal(fake.runs.size, 3);
+  const messages = fake.requests.filter(r => r.path.endsWith('/messages'));
+  assert.equal(messages.length, 4);
+  assert.equal(messages[0].body.client_request_id, messages[1].body.client_request_id);
+  assert.equal(new Set(messages.map(m => m.body.client_request_id)).size, 3);
+  assert.equal(world.reads(), 3); // 改版的那次沒有讀
+  assert.deepEqual(session.state.turns.filter(t => t.runId).map(t => t.parts.at(-1).text), orders.map(([id]) => `${id} 規劃好了`));
+});
+
+test('dropping while queued, right after a tool call and before a receipt resumes from Last-Event-ID and runs the tool once', async t => {
+  const world = setup(t), { session, fake } = world;
+  await session.start();
+  const runId = await ask(world, '場上有幾台模組');
+  fake.emit(runId, 'run_start');
+  fake.emit(runId, 'queued', { ahead: 1 });
+  await until(() => session.state.run.phase === 'queued');
+  fake.drop(runId); // 排隊時斷線
+  await until(() => fake.connected(runId));
+  fake.emit(runId, 'started');
+  fake.faults.loseReceipt = 1; // 結果送到了，收據在路上遺失
+  const callId = fake.call(runId);
+  await until(() => fake.taken.length === 1 && session.state.run.cursor === 4);
+  assert.equal(cardOf(session, runId, callId).status, 'sending');
+  fake.drop(runId); // 收到工具事件、收據還沒回來時斷線
+  await until(() => cardOf(session, runId, callId).status === 'sent', '重連後補送拿到收據');
+  fake.emit(runId, 'tool_result', { call_id: callId, is_error: false, text: '場上 46 個模組' });
+  fake.emit(runId, 'text', { text: '場上有 46 個模組。' });
+  await until(() => session.state.run.cursor === 6);
+  fake.drop(runId);
+  await until(() => fake.connected(runId));
+  fake.finish(runId);
+  await until(() => !session.active());
+
+  assert.deepEqual(fake.eventRequests(runId).map(r => r.headers['Last-Event-ID']), [undefined, '2', '4', '6']);
+  assert.equal(world.reads(), 1);
+  assert.equal(fake.taken.length, 1);
+  assert.equal(fake.resultPosts(runId, callId).length, 2); // 補送一次，伺服器回原收據
+  assert.deepEqual(turnOf(session, runId).parts.map(p => p.type === 'text' ? p.text : p.status), ['done', '場上有 46 個模組。']);
+  assert.equal(session.state.run.phase, 'done');
+});
+
+test('stop, timeout, a lost cursor, a reused request id and a refused result each end plainly and leave the draft alone', async t => {
+  const world = setup(t, { newId: () => 'req-same' }), { session, fake } = world;
+  const draftBefore = structuredClone(world.draft);
+  await session.start();
+
+  // 逾時：到期的呼叫不執行、不送
+  let runId = await ask(world, '第一題');
+  const firstRun = runId;
+  fake.emit(runId, 'started');
+  const expired = fake.call(runId, { expires_at: new Date(Date.now() - 1).toISOString() });
+  await until(() => cardOf(session, runId, expired)?.status === 'expired');
+  // 伺服器拒收（例如 413）：標成拒收，重連也不再送
+  fake.faults.resultStatus = 413;
+  const refused = fake.call(runId);
+  await until(() => cardOf(session, runId, refused)?.status === 'rejected');
+  fake.faults.resultStatus = null;
+  fake.drop(runId);
+  await until(() => fake.connected(runId));
+  assert.deepEqual([fake.resultPosts(runId, expired).length, fake.resultPosts(runId, refused).length], [0, 1]);
+  fake.finish(runId);
+  await until(() => !session.active());
+
+  // 同一個 client_request_id 換了內容：409，留在送出失敗，不開新執行
+  assert.equal(session.send('換一題'), true);
+  await until(() => session.state.outbox?.failed);
+  assert.match(session.state.outbox.failed, /內容不同/);
+  assert.equal(fake.runs.size, 1);
+
+  // 停止：只送 stop，停止中收到的呼叫不執行
+  fake.sends.clear();
+  runId = await ask(world, '第三題');
+  fake.emit(runId, 'started');
+  await until(() => session.state.run.phase === 'running');
+  await session.stop();
+  const late = fake.call(runId);
+  await until(() => cardOf(session, runId, late)?.status === 'stopped');
+  fake.finish(runId, 'stopped');
+  await until(() => session.state.run.phase === 'stopped');
+  assert.deepEqual(fake.requests.filter(r => r.method === 'POST' && r.path.startsWith('/runs/')).map(r => r.path), [
+    `/runs/${firstRun}/tool-results/${refused}`, `/runs/${runId}/stop`]);
+
+  // 游標失效：停在 lost，不自動重送新任務
+  fake.sends.clear();
+  runId = await ask(world, '第四題');
+  fake.emit(runId, 'started');
+  await until(() => session.state.run.cursor === 1);
+  const posts = fake.requests.filter(r => r.method === 'POST').length;
+  fake.runs.get(runId).events.length = 0; // 伺服器的事件歷史沒了
+  fake.drop(runId);
+  await until(() => session.state.run.phase === 'lost');
+  assert.match(turnOf(session, runId).error, /無法續傳/);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(fake.requests.filter(r => r.method === 'POST').length, posts);
+
+  assert.equal(world.reads(), 1); // 只有被拒收的那次讀了布局
+  assert.deepEqual(world.draft, draftBefore);
+});
+
+test('production events keep their own state while Hermes queues, drops or stops, and stopping sends no production command', async t => {
+  const world = setup(t), { session, fake } = world;
+  const batch = { order_id: 'SO-002', production_run_id: 'prod-002', schedule_revision: 1 };
+  const receiver = createBatchReceiver(batch);
+  const event = (id, over) => ({ event_id: id, ...batch, operation_id: 'P03-ROUGH-01', type: 'recognition.completed', ...over });
+  await session.start();
+  const runId = await ask(world, '規劃 SO-003');
+  fake.emit(runId, 'queued', { ahead: 1 });
+  await until(() => session.state.run.phase === 'queued');
+  fake.drop(runId); // Hermes 排隊中又斷線，生產回應照常進來
+
+  const verdicts = [
+    receiver.receive(event('e1')),
+    receiver.receive(event('old-1', { order_id: 'SO-001', production_run_id: 'prod-001' })), // 前批 P03 的辨識
+    receiver.receive(event('e2', { type: 'mes.track_in' })),
+    receiver.receive(event('e2', { type: 'mes.track_in' })), // 同次報工重送
+    receiver.receive(event('old-2', { production_run_id: 'prod-001', type: 'mes.track_out' })), // 前批延遲的報工
+    receiver.receive(event('e3', { schedule_revision: 0, type: 'mes.track_out' })), // 舊版排程
+  ];
+  assert.deepEqual(verdicts, ['applied', 'other_batch', 'applied', 'duplicate', 'other_batch', 'other_revision']);
+  const progress = receiver.progress();
+  assert.deepEqual(progress, { 'P03-ROUGH-01': ['recognition.completed', 'mes.track_in'] });
+
+  await until(() => fake.connected(runId));
+  await session.stop();
+  fake.finish(runId, 'stopped');
+  await until(() => !session.active());
+  assert.deepEqual(fake.requests.filter(r => r.method !== 'GET').map(r => `${r.method} ${r.path}`),
+    ['POST /conversations', `POST /conversations/conv-1/messages`, `POST /runs/${runId}/stop`]);
+  assert.deepEqual(receiver.progress(), progress);
+});
+
+test('the plan timeline keeps its start through reconnects and a second tool call', async t => {
+  let now = 0;
+  const world = setup(t, { clock: () => now }), { session, fake } = world;
+  await session.start();
+  const runId = await ask(world, '規劃 SO-001'); // 送出在 0
+  const request = session.state.run.request;
+  now = 500; fake.emit(runId, 'queued', { ahead: 2 });
+  await until(() => session.state.run.cursor === 1);
+  now = 700; fake.drop(runId);
+  await until(() => fake.connected(runId));
+  now = 1000; fake.emit(runId, 'queued', { ahead: 1 }); // 順位往前，排隊仍從 500 算
+  now = 1500; fake.emit(runId, 'started');
+  await until(() => session.state.run.cursor === 3);
+  now = 2000; const first = fake.call(runId); // 收到與送達都在 2000
+  await until(() => cardOf(session, runId, first)?.status === 'sent');
+  now = 3000; fake.faults.loseReceipt = 1;
+  const second = fake.call(runId);
+  await until(() => fake.taken.length === 2 && session.state.run.cursor === 5);
+  now = 4000; fake.drop(runId); // 重連後補送，4000 拿到收據
+  await until(() => cardOf(session, runId, second)?.status === 'sent');
+  now = 5000; fake.finish(runId);
+  await until(() => !session.active());
+
+  assert.deepEqual(planTimes(session.state.timeline, request), {
+    start: 1500, queued: 1000, plan: 5000,
+    tools: [{ call: first, received: 2000, round: 0 }, { call: second, received: 3000, round: 1000 }],
+  });
+});

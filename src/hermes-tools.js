@@ -18,7 +18,8 @@ const TOOLS = {
   },
 };
 
-// 草稿：這次規劃針對的布局。換單或布局無法還原時換新 ID，每次套用布局版號加一（P1 沒有訂單與配方版本）。
+// 草稿：這次規劃針對的訂單與布局。換單或布局無法還原時換新 ID，每次套用布局版號加一。
+// P1 的畫面還沒有訂單，order_id 與 recipe_version 不填（送出 null）；P1-6 的三單測試直接給。
 const digest = layout => {
   let h = 0x811c9dc5;
   // 只取布局本身的欄位：剛套用的與重新整理後還原的，物件鍵的順序不同
@@ -32,9 +33,9 @@ export function restoreDraft(saved, layout, newId = () => crypto.randomUUID()) {
   return saved?.digest === hash && typeof saved.id === 'string' && Number.isInteger(saved.revision)
     ? saved : { id: newId(), revision: 0, digest: hash };
 }
-export const reviseDraft = (draft, layout) => ({ id: draft.id, revision: draft.revision + 1, digest: digest(layout) });
-export const draftContext = draft =>
-  ({ order_id: null, recipe_version: null, draft_id: draft.id, draft_revision: draft.revision });
+export const reviseDraft = (draft, layout) => ({ ...draft, revision: draft.revision + 1, digest: digest(layout) });
+export const draftContext = draft => ({ order_id: draft.order_id ?? null, recipe_version: draft.recipe_version ?? null,
+  draft_id: draft.id, draft_revision: draft.revision });
 
 const sameContext = (a, b) => ['order_id', 'recipe_version', 'draft_id', 'draft_revision'].every(k => a?.[k] === b[k]);
 
@@ -95,10 +96,10 @@ export function createToolRunner({ storage, send }) {
         ? failure(call, `布局在這次規劃開始後改了（草稿版號 ${call.context.draft_revision} → ${env.context.draft_revision}），`
           + '這個呼叫的結果已經不準。請重新規劃，不要沿用之前讀到的布局。')
         : execute(call, scene);
-      const record = save(key, { name: call.name, state: 'pending', body });
+      const record = save(key, { name: call.name, callId: call.id, state: 'pending', body });
       return { record, sent: deliver(call.run_id, call.id, record) };
     },
-    // 重連或重新整理後：把這次執行存著、還沒收到收據的結果再送一次
+    // 重連或重新整理後：把這次執行存著、還沒收到收據的結果再送一次。回傳每個呼叫的紀錄（含 callId）
     resend(runId) {
       return Promise.all(keysOf(runId).map(k => {
         const record = load(k.slice(KEY.length));

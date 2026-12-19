@@ -3,14 +3,7 @@ import test from 'node:test';
 import { commitModule, placementTargets, restoreFactoryLayout } from '../src/factory-layout.js';
 import { createToolRunner, draftContext, restoreDraft, reviseDraft } from '../src/hermes-tools.js';
 
-class MemoryStorage {
-  #items = new Map();
-  get length() { return this.#items.size; }
-  key(i) { return [...this.#items.keys()][i] ?? null; }
-  getItem(k) { return this.#items.get(k) ?? null; }
-  setItem(k, v) { this.#items.set(k, String(v)); }
-  removeItem(k) { this.#items.delete(k); }
-}
+import { MemoryStorage } from './memory-storage.js';
 
 const NOW = Date.parse('2026-12-18T12:00:00Z');
 const draft = { id: 'draft-1', revision: 3 };
@@ -131,4 +124,15 @@ test('the draft keeps its id across reloads of the same layout and gets a new on
   assert.equal(restoreDraft(revised, moved), revised);
   assert.equal(restoreDraft(revised, restoreFactoryLayout(JSON.stringify(moved))), revised); // 重新整理後還原的同一個布局
   assert.deepEqual(restoreDraft(revised, layout, () => ids.shift()).id, 'b'); // 存的布局不見了，舊草稿不能沿用
+});
+
+test('a result above 64 KB is replaced by a small explicit error instead of a cut-down layout', async () => {
+  const base = restoreFactoryLayout(), sent = [];
+  const huge = { ...base, modules: [...Array(8)].flatMap((_, i) => base.modules.map(m => ({ ...m, id: `${m.id}-${i}` }))) };
+  const runner = createToolRunner({ storage: new MemoryStorage(), send: async (runId, callId, body) => { sent.push(body); return { status: 'accepted' }; } });
+  await runner.handle(call(), env(), { layout: () => huge }).sent;
+  assert.equal(sent[0].ok, false);
+  assert.deepEqual(sent[0].data, {});
+  assert.match(sent[0].text, /超過 64 KB/);
+  assert.ok(JSON.stringify(sent[0]).length < 1024);
 });

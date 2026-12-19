@@ -1,0 +1,279 @@
+// Hermes 對話的通訊與狀態（P1-5 寫成，P1-6 從面板拆出來，才能不靠 DOM 測重連與跨單）。
+// 經 Vite 中介 /hermes/* 跟 Mail-Agent 的 factory 對話，Hermes 呼叫的工具交給 hermes-tools.js。
+//
+// 狀態存在 storage（sessionStorage），重新整理後接著用：
+// - outbox：已決定送出、還沒拿到 run_id 的訊息。斷線或重新整理都用同一個 client_request_id 重送，伺服器回原本的 run_id。
+// - run：目前跟著的執行與最後處理完的 SSE 游標。重連時帶 Last-Event-ID 從游標後面接，續傳不了就停在 lost，不自動重送。
+// - turns：畫面上的對話。只有目前這次執行的事件會寫進它的回合，舊執行的事件丟掉。
+// - timeline：送出、排隊、開始、工具收到與回傳、方案可確認的時間點，依請求與呼叫 ID 關聯（hermes-timing.js）。
+// Hermes 連線狀態只描述這條通訊，跟本機的生產狀態無關；停止對話只送 /runs/{id}/stop，不會動到生產。
+import { createToolRunner, draftContext } from './hermes-tools.js';
+import { mark } from './hermes-timing.js';
+
+const API = '/hermes';
+const STATE_KEY = 'agentFactory.hermes.v1';
+const KEEP_TURNS = 30;
+const KEEP_MARKS = 300;
+const ACTIVE = new Set(['waiting', 'queued', 'running', 'stopping']);
+const RETRY_MS = [1000, 2000, 4000, 8000, 15000];
+const PHASE_OF = { done: 'done', stopped: 'stopped', interrupted: 'stopped', error: 'error' };
+const FINAL = new Set([400, 404, 409, 413, 422]); // 重送也不會過
+
+// SSE：把位元組串流切成 { id, event, data }。註解（: ping）略過。
+export async function* sseFrames(stream) {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '', frame = { data: [] };
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += value;
+    for (let nl = buffer.indexOf('\n'); nl >= 0; nl = buffer.indexOf('\n')) {
+      const line = buffer.slice(0, nl).replace(/\r$/, '');
+      buffer = buffer.slice(nl + 1);
+      if (line === '') {
+        if (frame.event || frame.data.length) yield { id: frame.id, event: frame.event ?? 'message', data: frame.data.join('\n') };
+        frame = { data: [] };
+      } else if (!line.startsWith(':')) {
+        const i = line.indexOf(':'), field = i < 0 ? line : line.slice(0, i), val = i < 0 ? '' : line.slice(i + 1).replace(/^ /, '');
+        if (field === 'data') frame.data.push(val);
+        else if (field === 'event' || field === 'id') frame[field] = val;
+      }
+    }
+  }
+}
+
+// 一個 SSE 事件寫進目前的執行與它的回合
+function apply(state, type, data) {
+  const run = state.run, turn = state.turns.findLast(t => t.runId === run.id);
+  const card = id => turn.parts.find(p => p.type === 'tool' && p.callId === id);
+  switch (type) {
+    case 'queued': if (run.phase !== 'stopping') Object.assign(run, { phase: 'queued', ahead: data.ahead }); break;
+    case 'started': if (run.phase !== 'stopping') Object.assign(run, { phase: 'running', ahead: 0 }); break;
+    case 'text': {
+      const last = turn.parts.at(-1);
+      if (last?.type === 'text') last.text += data.text; else turn.parts.push({ type: 'text', text: data.text });
+      break;
+    }
+    case 'tool_call': turn.parts.push({ type: 'tool', callId: data.id, name: data.name, status: 'running' }); break;
+    case 'tool_result': {
+      const c = card(data.call_id);
+      if (c) Object.assign(c, { status: data.is_error ? 'error' : 'done', note: data.text.split('\n')[0] });
+      break;
+    }
+    case 'run_done':
+      Object.assign(run, { phase: PHASE_OF[data.status] ?? 'done', error: data.error });
+      Object.assign(turn, { end: run.phase, error: data.error });
+      break;
+  }
+}
+
+function loadState(storage) {
+  try {
+    const saved = JSON.parse(storage.getItem(STATE_KEY));
+    if (saved && Array.isArray(saved.turns)) return { timeline: [], ...saved };
+  } catch { /* 壞掉就重來 */ }
+  return { conversationId: null, outbox: null, run: null, turns: [], timeline: [] };
+}
+
+const seg = encodeURIComponent; // 路徑段的 ID 來自伺服器與 Hermes，不讓 ../ 之類的字元改變路徑
+const errorOf = async res => { try { return (await res.json()).error ?? `HTTP ${res.status}`; } catch { return `HTTP ${res.status}`; } };
+
+// draft()：目前的草稿（id、revision，以及訂單時的 order_id、recipe_version）。layout()：目前的布局，給 get_layout 讀。
+// clock：單調時鐘，記時間點用；重新整理後 performance.now() 歸零，所以加上 timeOrigin。
+export function createHermesSession({
+  layout, draft, storage, onChange = () => {},
+  fetch: fetchFn = (...args) => fetch(...args),
+  wait = ms => new Promise(resolve => setTimeout(resolve, ms)),
+  now = Date.now,
+  clock = () => performance.timeOrigin + performance.now(),
+  newId = () => crypto.randomUUID(),
+}) {
+  let state = loadState(storage), link = { status: 'checking', text: '檢查連線…' }, demo = false, follower = null;
+
+  const save = () => {
+    state.turns = state.turns.slice(-KEEP_TURNS);
+    state.timeline = state.timeline.slice(-KEEP_MARKS);
+    try { storage.setItem(STATE_KEY, JSON.stringify(state)); } catch { /* 存不下就只留在記憶體 */ }
+  };
+  const changed = () => onChange();
+  const setLink = (status, text) => { link = { status, text }; changed(); };
+  const active = () => Boolean(state.run && ACTIVE.has(state.run.phase));
+  const at = (point, request, call) => mark(state.timeline, point, request, clock(), call);
+  const api = (method, path, body, headers = {}, signal) => fetchFn(API + path, {
+    method, signal, body: body && JSON.stringify(body),
+    headers: { ...(body && { 'content-type': 'application/json' }), ...headers },
+  });
+
+  const runner = createToolRunner({
+    storage,
+    send: async (runId, callId, body) => {
+      const res = await api('POST', `/runs/${seg(runId)}/tool-results/${seg(callId)}`, body);
+      if (res.ok) return { status: 'accepted' };
+      if (FINAL.has(res.status)) return { status: 'rejected', error: await errorOf(res) };
+      throw new Error(`HTTP ${res.status}`); // 502、503：之後重送
+    },
+  });
+
+  function setCard(runId, callId, patch) {
+    const card = state.turns.findLast(t => t.runId === runId)?.parts.find(p => p.type === 'tool' && p.callId === callId);
+    if (card && !['done', 'error'].includes(card.status)) Object.assign(card, patch);
+  }
+  const cardPatch = record => record.state === 'delivered' ? { status: 'sent' }
+    : record.state === 'rejected' ? { status: 'rejected', note: record.reason }
+    : { status: 'sending', note: record.body.ok ? undefined : record.body.text };
+
+  // 送達（收據回來）時記回傳時間；補送的也算，同一個呼叫只記第一次
+  function delivered(runId, request, callId, done) {
+    if (done.state === 'delivered' && request) at('tool_returned', request, callId);
+    setCard(runId, callId, cardPatch(done)); save(); changed();
+  }
+
+  function runTool(call) {
+    const run = state.run;
+    at('tool_received', run.request, call.id);
+    const env = { runId: run.id, stopped: run.phase === 'stopping', context: draftContext(draft()), now: now() };
+    const { record, skipped, sent } = runner.handle(call, env, { layout });
+    if (skipped) return setCard(run.id, call.id, { status: skipped });
+    setCard(run.id, call.id, cardPatch(record));
+    sent.then(done => delivered(call.run_id, run.request, call.id, done));
+  }
+
+  function resend(run) {
+    const request = run.request;
+    return runner.resend(run.id).then(records => records.forEach(done => done && delivered(run.id, request, done.callId, done)));
+  }
+
+  // 一個 SSE 事件：先處理（工具結果先存好），再推進游標並存檔，重新整理時才不會漏掉或重做
+  function onFrame(runId, frame) {
+    if (state.run?.id !== runId) return false;
+    if (frame.event === 'end') return true;
+    const seq = Number(frame.id);
+    if (!(seq > state.run.cursor)) return false; // 已處理過的重播
+    const data = JSON.parse(frame.data);
+    apply(state, frame.event, data);
+    const request = state.run.request;
+    if (frame.event === 'queued') at('queued', request);
+    if (frame.event === 'started') at('started', request);
+    if (frame.event === 'run_done' && data.status === 'done') at('plan_ready', request);
+    if (frame.event === 'tool_call') runTool(data);
+    state.run.cursor = seq;
+    if (!active()) runner.forget(runId);
+    save(); changed();
+    return !active();
+  }
+
+  async function follow(runId) {
+    follower?.abort();
+    const controller = follower = new AbortController();
+    for (let attempt = 0; state.run?.id === runId && active() && !controller.signal.aborted; attempt++) {
+      if (attempt) await wait(RETRY_MS[Math.min(attempt - 1, RETRY_MS.length - 1)]);
+      if (controller.signal.aborted) return;
+      let res;
+      try {
+        const cursor = state.run.cursor;
+        res = await api('GET', `/runs/${seg(runId)}/events`, null, cursor ? { 'Last-Event-ID': String(cursor) } : {}, controller.signal);
+      } catch {
+        if (controller.signal.aborted) return;
+        setLink('reconnecting', '串流中斷，重新連線中…'); continue;
+      }
+      if (res.status === 404 || res.status === 409) { // 續傳不了：停在這裡，不自動重送新任務
+        Object.assign(state.run, { phase: 'lost', error: await errorOf(res) });
+        Object.assign(state.turns.findLast(t => t.runId === runId) ?? {}, { end: 'lost', error: state.run.error });
+        runner.forget(runId); save(); changed(); return;
+      }
+      if (!res.ok) { setLink('reconnecting', `Hermes 暫時連不上（${await errorOf(res)}），重新連線中…`); continue; }
+      attempt = 0;
+      setLink('online', '已連線');
+      resend(state.run); // 斷線前送出、收據沒回來的結果再送一次（伺服器回原收據，不會重算）
+      try {
+        for await (const frame of sseFrames(res.body)) if (onFrame(runId, frame)) { controller.abort(); return; }
+      } catch { if (controller.signal.aborted) return; }
+      setLink('reconnecting', '串流中斷，重新連線中…');
+    }
+  }
+
+  // 用 outbox 的 client_request_id 送出；網路或 Hermes 暫時不通時重試，伺服器回原本的 run_id
+  async function post() {
+    const box = state.outbox;
+    delete box.failed;
+    changed();
+    for (let attempt = 0; state.outbox === box; attempt++) {
+      if (attempt >= RETRY_MS.length) { box.failed = '送不出去，Hermes 一直沒有回應。'; save(); return changed(); }
+      if (attempt) await wait(RETRY_MS[attempt - 1]);
+      try {
+        if (!state.conversationId) {
+          const res = await api('POST', '/conversations', {});
+          if (res.status !== 201) { if (res.status >= 500) continue; box.failed = await errorOf(res); save(); return changed(); }
+          state.conversationId = (await res.json()).id; save();
+        }
+        const res = await api('POST', `/conversations/${seg(state.conversationId)}/messages`,
+          { text: box.text, client_request_id: box.id, context: box.context });
+        if (res.status === 202) {
+          const { run_id: runId } = await res.json();
+          state.outbox = null;
+          state.run = { id: runId, request: box.id, context: box.context, cursor: 0, phase: 'waiting', ahead: 0 };
+          state.turns.push({ user: box.text }, { runId, parts: [] });
+          save(); changed(); follow(runId); return;
+        }
+        if (res.status === 404) { state.conversationId = null; continue; } // 對話不見了：開新的，同一個 ID 再送
+        if (res.status >= 500) { setLink('reconnecting', `Hermes 暫時連不上（${await errorOf(res)}）`); continue; }
+        box.failed = await errorOf(res); save(); return changed(); // 400、409、413、422：重送也不會過
+      } catch {
+        setLink('reconnecting', '送出時斷線，重試中…');
+      }
+    }
+  }
+
+  async function checkLink() {
+    setLink('checking', '檢查連線…');
+    try {
+      const res = await api('GET', '/queue');
+      if (!res.ok) return setLink('offline', res.status === 503 ? '未設定 Hermes 密鑰（.env.local）' : await errorOf(res));
+      demo = (await res.json()).mode === 'demo';
+      setLink('online', '已連線');
+    } catch {
+      setLink('offline', '連不上本機 dev server');
+    }
+  }
+
+  return {
+    get state() { return state; },
+    get link() { return link; },
+    get demo() { return demo; },
+    active,
+    // 開頁時：確認連線，接著送還沒送出的訊息或接回進行中的執行
+    async start() {
+      await checkLink();
+      if (state.outbox && !state.outbox.failed) return post();
+      if (active()) return follow(state.run.id); // 接上後會補送
+    },
+    // 回傳是否送出；有執行在跑或訊息還沒送出時不收新的
+    send(text) {
+      if (!text || active() || (state.outbox && !state.outbox.failed)) return false;
+      if (state.outbox?.failed) state.turns.push({ user: state.outbox.text, failed: state.outbox.failed });
+      state.outbox = { id: newId(), text, context: draftContext(draft()) };
+      at('sent', state.outbox.id);
+      save(); post();
+      return true;
+    },
+    async stop() {
+      if (!active()) return;
+      state.run.phase = 'stopping'; save(); changed();
+      try { await api('POST', `/runs/${seg(state.run.id)}/stop`, {}); } catch { /* 串流會帶回 run_done；斷線時重連後再看 */ }
+    },
+    async setDemo(on) {
+      try {
+        const res = await api('PUT', '/queue', { mode: on ? 'demo' : 'fifo' });
+        if (!res.ok) throw new Error();
+        demo = on;
+      } catch { /* 維持原本的模式 */ }
+      changed();
+      return demo;
+    },
+    async retry() {
+      await checkLink();
+      if (state.outbox?.failed && link.status === 'online') return post();
+    },
+    close() { follower?.abort(); },
+  };
+}
