@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { factoryFloor, ticksToSeconds } from './config.js';
+import { ticksToSeconds } from './config.js';
 import { stateAt, PlaybackClock } from './playback.js';
 import { machineLampState, machineStatusText, updateMachineLamp } from './machine-status.js';
 import { productionStatus } from './production-status.js';
@@ -19,6 +19,7 @@ import { createModuleEditor } from './module-editor.js';
 import { mapGuides, railModel } from './rail-model.js';
 import { armColor, createRailMap, lightTrack, makeFactoryFloor } from './factory-display.js';
 import { mountHermesPanel } from './hermes-panel.js';
+import { mountResourcePanel } from './resource-panel.js';
 
 const $ = id => document.getElementById(id);
 const playbackGauge=$('playback-gauge'), gaugeValue=$('gauge-value');
@@ -60,11 +61,11 @@ function readLayout(key){try{return localStorage.getItem(key);}catch{return null
 let plan=restorePlan(readLayout(planKey),{legacyLayout:readLayout(factoryLayoutKey),oldWire:readLayout(wireLayoutKey)});
 const savePlan=()=>{try{localStorage.setItem(planKey,JSON.stringify(plan));}catch{}};
 savePlan();
-let live=runLayout(plan.applied.layout,plan.applied.orderId);
+let live=runLayout(plan.applied.layout,plan.applied.orderId,plan.applied.resources);
 let layout,config,sim,preview,changes,applyProblems=[];
 function showDraft(){
   layout=plan.draft.layout;changes=draftChanges(plan);
-  preview=changes.length?runLayout(layout,plan.draft.orderId):live;
+  preview=changes.length?runLayout(layout,plan.draft.orderId,plan.draft.resources):live;
   ({config}=preview);sim=preview.run;
 }
 showDraft();
@@ -348,7 +349,15 @@ const key = new THREE.DirectionalLight(0xfff2dd, 2.15); key.position.set(-16, 30
 key.castShadow=true;key.shadow.mapSize.set(2048,2048);key.shadow.camera.left=-36*modelScale;key.shadow.camera.right=36*modelScale;
 key.shadow.camera.top=32*modelScale;key.shadow.camera.bottom=-32*modelScale;key.shadow.camera.far=90;scene.add(key);
 const fill = new THREE.DirectionalLight(0xb2d1e3, 1.25); fill.position.set(25, 18, -18); scene.add(fill);
-modelRoot.add(makeFactoryFloor(renderer));
+// 地板跟著草稿的場地大小重畫
+let floorMesh=null;
+function syncFloor(){
+  const {floor}=plan.draft.resources;
+  if(floorMesh?.userData.width===floor.width&&floorMesh.userData.depth===floor.depth)return;
+  if(floorMesh){floorMesh.removeFromParent();floorMesh.material.map.dispose();floorMesh.material.dispose();floorMesh.geometry.dispose();}
+  floorMesh=makeFactoryFloor(renderer,floor);floorMesh.userData={width:floor.width,depth:floor.depth};modelRoot.add(floorMesh);
+}
+syncFloor();
 const railMeshes=new Map(),railTemplates=new Map(),turntableRotors=new Map();
 let templates=null,cadTemplate=null;
 let drawRailMap=createRailMap($('rail-map'),mapGuides(config.layoutRails));
@@ -1030,7 +1039,7 @@ function frame(now){
 }
 // 編輯器確定部署只改草稿；套用通過檢查與模擬才換正式布局；捨棄讓草稿回到正式布局。
 function editModule(row,pose){
-  plan=editDraft(plan,commitModule(layout,row,pose));applyProblems=[];savePlan();redraw(row.id);
+  plan=editDraft(plan,{layout:commitModule(layout,row,pose,plan.draft.resources.floor)});applyProblems=[];savePlan();redraw(row.id);
 }
 function applyPlan(){
   moduleEditor.cancel();
@@ -1038,6 +1047,9 @@ function applyPlan(){
   if(out.problems){applyProblems=out.problems;updateDraftBar();return;}
   plan=out.plan;live=out.result;applyProblems=[];savePlan();redraw();setEditMode(false);
 }
+// 資源面板改的是草稿的場地、庫存與單價，跟拖模組一樣讓版號加一、試算重跑
+function editResources(resources){plan=editDraft(plan,{resources});applyProblems=[];savePlan();redraw();}
+const resourcePanel=mountResourcePanel({getDraft:()=>plan.draft,onChange:editResources});
 function discardPlan(){moduleEditor.cancel();plan=discardDraft(plan);applyProblems=[];savePlan();redraw();setEditMode(false);}
 // 「編輯」開關：按下才進入產線佈置，並切到全局檢視。儲存套用或捨棄後自動關掉。
 const editButton=$('edit-mode-btn');
@@ -1055,10 +1067,10 @@ function redraw(focusId=trialPicker.value){
   const state=stateAt(sim,0);
   orderColors=productionStatus(sim,state).colors;
   demoStopTick=null;trialMachiningWindow=null;armTrial=null;shellTrialView=false;
-  syncModules();syncRails();
+  syncFloor();syncModules();syncRails();
   drawRailMap=createRailMap($('rail-map'),mapGuides(config.layoutRails));
   monitorAreaList=monitorAreas(config);fillMonitorTargets();
-  dashboardSignature='';fillTrialPicker(focusId);drawGantt();updateRunSummary();updateDraftBar();
+  dashboardSignature='';fillTrialPicker(focusId);drawGantt();updateRunSummary();updateDraftBar();resourcePanel.sync();
   updateScene(state);updatePanel(state);updateLabels();syncPlaybackControls();moduleEditor.sync();
 }
 // 場景裡的機台與手臂跟著草稿：草稿沒有的拿掉，新的裝上，搬過的移到新位置
@@ -1099,8 +1111,9 @@ $('draft-discard').addEventListener('click',discardPlan);
 function frameModuleEditor(pose,wide,type) {
   const positions=type==='wire'?[pose,...sockets.map(dockPlacement),{x:19,z:-1}]:[pose];
   const xs=positions.map(p=>p.x),zs=positions.map(p=>p.z),pad=type==='wire'?3:7;
-  const x0=wide?-factoryFloor.width/2:Math.min(...xs)-pad,x1=wide?factoryFloor.width/2:Math.max(...xs)+pad;
-  const z0=wide?-factoryFloor.depth/2:Math.min(...zs)-pad,z1=wide?factoryFloor.depth/2:Math.max(...zs)+pad;
+  const {floor}=plan.draft.resources;
+  const x0=wide?-floor.width/2:Math.min(...xs)-pad,x1=wide?floor.width/2:Math.max(...xs)+pad;
+  const z0=wide?-floor.depth/2:Math.min(...zs)-pad,z1=wide?floor.depth/2:Math.max(...zs)+pad;
   const center=new THREE.Vector3((x0+x1)/2,2,(z0+z1)/2);
   const direction=new THREE.Vector3(0,.85,.53).normalize();
   const up=new THREE.Vector3(0,direction.z,-direction.y);
@@ -1117,7 +1130,7 @@ function frameModuleEditor(pose,wide,type) {
   camera.lookAt(controls.target);camera.updateMatrixWorld();
 }
 moduleEditor=createModuleEditor({
-  canvas,camera,modelRoot,getLayout:()=>layout,getConfig:()=>config,frameEditor:frameModuleEditor,
+  canvas,camera,modelRoot,getLayout:()=>layout,getFloor:()=>plan.draft.resources.floor,getConfig:()=>config,frameEditor:frameModuleEditor,
   getObject:id=>machineMeshes[id]?.group??armMeshes[id]?.group??railMeshes.get(id),
   getTemplate:row=>groupOf(row)==='rail'?railTemplate(row.shape):groupOf(row)==='robot'?templates.robot:
     machineMeshes[catalog[row.type].source].group,

@@ -191,6 +191,20 @@
             </div>
           </form>
         </section>
+        <section class="panel resource-panel" aria-labelledby="resource-title">
+          <div class="dashboard-heading"><h3 id="resource-title">場地與庫存</h3><span class="dashboard-count">草稿 · 改動要儲存套用才生效</span></div>
+          <div class="resource-floor">
+            <label for="floor-width">場地寬</label><input id="floor-width" type="number" step="1"><span>m</span>
+            <label for="floor-depth">深</label><input id="floor-depth" type="number" step="1"><span>m</span>
+            <p class="resource-sum">庫存總值 <b id="resource-total">—</b><small>模擬估價，非報價</small></p>
+          </div>
+          <table class="resource-table">
+            <thead><tr><th scope="col">設備</th><th scope="col">庫存</th><th scope="col">已配置</th><th scope="col">可用</th><th scope="col">示範單價（萬元）</th></tr></thead>
+            <tbody id="resource-rows"></tbody>
+          </table>
+          <p class="resource-issues" id="resource-issues" role="status" hidden></p>
+          <p class="helper">料倉與換爪站的停靠支軌屬於場地，不占庫存。超量或超出場地時不能套用，但可以先改草稿。</p>
+        </section>
       </div>
     </section>
   </main>

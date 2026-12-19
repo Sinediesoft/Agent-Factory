@@ -1,4 +1,4 @@
-import {DEMO,ORDERS,factoryFloor} from './config.js';
+import {DEMO,ORDERS,demoPrices,factoryFloor} from './config.js';
 import {fixedEquipment,loadingLane,moduleBase,nearestSide,overlaps,railCrosses,restoreWireLayout,wireBounds} from './wire-layout.js';
 import {at,dist,initialRails,placedRail,pointKey,quarter,railLegs,railShapes,rotate,yawOf} from './rail-modules.js';
 import {buildRailNetwork} from './rail-network.js';
@@ -47,7 +47,7 @@ const fixedRails=initialRails.filter(r=>placedRail(r).stop?.use==='fixed').map(r
 const clone=()=>({version:2,modules:defaults.map(r=>({...r,pose:{...r.pose}})),preferred:{wire:'WIRE-01'}});
 const same=(a,b)=>a.turn===b.turn&&Math.hypot(a.x-b.x,a.z-b.z)<.0001;
 const goodPose=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.z)&&Number.isInteger(p.turn)&&p.turn>=0&&p.turn<4;
-const limit=(p,margin=0)=>Math.abs(p[0])+margin<=factoryFloor.width/2+.0001&&Math.abs(p[1])+margin<=factoryFloor.depth/2+.0001;
+const limit=(p,floor,margin=0)=>Math.abs(p[0])+margin<=floor.width/2+.0001&&Math.abs(p[1])+margin<=floor.depth/2+.0001;
 const offset=type=>{const s=DEMO.stations[catalog[type].source];return [s.dock[0]-s.x,s.dock[1]-s.z];};
 const origin=p=>[p.x,p.z];
 const typeMemo=new WeakMap();
@@ -100,7 +100,7 @@ function stopTarget(row,s,turn=row.pose.turn){
 function alignedStop(row,stops){
   return stops.find(s=>allowedStop(row,s)&&same(row.pose,stopTarget(row,s)));
 }
-const outside=pose=>!limit(origin(pose));
+const outside=(pose,floor)=>!limit(origin(pose),floor);
 const bad=(pose,message)=>({pose,message,kind:'invalid',valid:false});
 const good=(pose,kind,message,extra={})=>({pose,kind,message,valid:true,...extra});
 const opposite=(a,b)=>!a||!b||a[0]*b[0]+a[1]*b[1]<-.96;
@@ -159,7 +159,7 @@ function collidingRails(a,b,c,d,clearance){
   if(t<-.0001||t>1.0001||u<-.0001||u>1.0001)return false;
   return t>.0001&&t<.9999||u>.0001&&u<.9999;
 }
-function checkRail(row,pose,ctx){
+function checkRail(row,pose,ctx,floor){
   const rail=placedRail({...row,pose}),legs=railLegs(rail,true);
   const anchor=fixedAnchor(rail.stop);
   const fixed=ctx.obstacles.filter(o=>o.id!==anchor?.code);
@@ -172,7 +172,7 @@ function checkRail(row,pose,ctx){
     joints.add(key);
   }
   for(const [a,b] of legs){
-    if(!limit(a,.45)||!limit(b,.45))return '軌道超出地板範圍';
+    if(!limit(a,floor,.45)||!limit(b,floor,.45))return '軌道超出地板範圍';
     for(const o of fixed)if(railCrosses(o.box,a,b))return '軌道與 '+o.id+' 重疊';
     for(const arm of ctx.carriages){
       if(rail.stop&&dist(arm.p,rail.stop.p)<.001)continue;
@@ -189,15 +189,15 @@ function checkRail(row,pose,ctx){
   }
   return '';
 }
-function inspectRail(row,point,ctx){
+function inspectRail(row,point,ctx,floor){
   const targets=railTargets(row,ctx,point.turn,point).sort((a,b)=>dist(origin(a.pose),origin(point))-dist(origin(b.pose),origin(point)));
   if(targets.length){
     for(const target of targets){
-      const error=checkRail(row,target.pose,ctx);
+      const error=checkRail(row,target.pose,ctx,floor);
       if(!error)return good(target.pose,'joint','軌端已對齊 '+target.id,{rail:target.id,joint:target.joint});
     }
   }
-  const error=checkRail(row,point,ctx);
+  const error=checkRail(row,point,ctx,floor);
   if(error)return bad(point,error);
   const placed=placedRail({...row,pose:point});
   for(const r of ctx.rails)for(const a of placed.ports)for(const b of r.ports){
@@ -206,11 +206,12 @@ function inspectRail(row,point,ctx){
   return good(point,'free','獨立軌段，接入路網後可通行');
 }
 
-export function inspectModule(layout,row,point){
-  if(!goodPose(point)||outside(point))return bad(point,'位置或朝向超出廠區範圍');
+// floor：草稿的場地邊界（plan-state 的 resources.floor）。新放的模組要在場地內；場地縮小後已在場外的模組由 resourceIssues 回報。
+export function inspectModule(layout,row,point,floor=factoryFloor){
+  if(!goodPose(point)||outside(point,floor))return bad(point,'位置或朝向超出廠區範圍');
   const ctx=context(layout,row.id),group=groupOf(row);
   // Installed paths may have a designed turnout inside a curved feeder.
-  if(group==='rail')return inspectRail(row,point,ctx);
+  if(group==='rail')return inspectRail(row,point,ctx,floor);
   const targets=ctx.stops.filter(s=>allowedStop(row,s)).map(s=>({s,pose:stopTarget(row,s,point.turn)}));
   targets.sort((a,b)=>dist(origin(a.pose),origin(point))-dist(origin(b.pose),origin(point)));
   const target=targets[0],atStop=target&&dist(origin(point),origin(target.pose))<=1.45;
@@ -228,7 +229,7 @@ export function inspectModule(layout,row,point){
   const side=atStop?null:nearestSide(point,ctx.machines,.65);
   const pose=atStop?target.pose:{x:side?.x??point.x,z:side?.z??point.z,turn:point.turn};
   const box=wireBounds(pose),lane=loadingLane({...pose,offset:offset(row.type)});
-  if(!limit([box.left,box.back])||!limit([box.right,box.front]))return bad(pose,'機台超出地板範圍');
+  if(!limit([box.left,box.back],floor)||!limit([box.right,box.front],floor))return bad(pose,'機台超出地板範圍');
   const hit=[...ctx.obstacles,...ctx.carriages].find(o=>overlaps(box,o.box)||overlaps(lane,o.box));
   if(hit)return bad(pose,'機台或進料面與 '+hit.id+' 重疊');
   const door=ctx.machines.find(m=>overlaps(box,loadingLane(m)));
@@ -239,7 +240,7 @@ export function inspectModule(layout,row,point){
   return good(pose,'free','空地可部署，接上停靠位後可執行工單');
 }
 
-export function placementTargets(layout,row,turn){
+export function placementTargets(layout,row,turn,floor=factoryFloor){
   const ctx=context(layout,row.id);
   if(groupOf(row)!=='rail'){
     const choices=ctx.stops.filter(s=>allowedStop(row,s)).map(s=>({id:s.code,label:s.code,pose:stopTarget(row,s,turn),occupied:ctx.taken.get(s.rail)}));
@@ -249,12 +250,12 @@ export function placementTargets(layout,row,turn){
   }
   const choices=[];
   for(const t of railTargets(row,ctx,turn)){
-    if(!checkRail(row,t.pose,ctx))choices.push({...t,id:String(choices.length),label:t.label+' · '+t.pose.x.toFixed(1)+', '+t.pose.z.toFixed(1)});
+    if(!checkRail(row,t.pose,ctx,floor))choices.push({...t,id:String(choices.length),label:t.label+' · '+t.pose.x.toFixed(1)+', '+t.pose.z.toFixed(1)});
   }
   return choices;
 }
-export function commitModule(layout,row,point){
-  const placement=inspectModule(layout,row,point);
+export function commitModule(layout,row,point,floor=factoryFloor){
+  const placement=inspectModule(layout,row,point,floor);
   if(!placement.valid)throw new Error(placement.message);
   const next={...row,pose:{...placement.pose}};
   const exists=layout.modules.some(r=>r.id===row.id);
@@ -266,7 +267,7 @@ export function parseFactoryLayout(data){
   const seen=new Set();
   if(data?.version!==2||!Array.isArray(data.modules))throw Error();
   const modules=data.modules.map(r=>{
-    if(!Object.hasOwn(catalog,r.type)||typeof r.id!=='string'||!/^[A-Z0-9-]+$/.test(r.id)||seen.has(r.id)||!goodPose(r.pose)||outside(r.pose))throw Error();
+    if(!Object.hasOwn(catalog,r.type)||typeof r.id!=='string'||!/^[A-Z0-9-]+$/.test(r.id)||seen.has(r.id)||!goodPose(r.pose))throw Error();
     const original=originals.get(r.id),spec=catalog[r.type];
     if(original?original.type!==r.type:!r.id.startsWith(spec.prefix)||!/^\d+$/.test(r.id.slice(spec.prefix.length)))throw Error();
     const row={id:r.id,type:r.type,pose:{x:r.pose.x,z:r.pose.z,turn:r.pose.turn}};
@@ -279,6 +280,44 @@ export function parseFactoryLayout(data){
   if(fixedRails.some(id=>!modules.some(r=>r.id===id&&same(r.pose,originals.get(id).pose))))throw Error();
   const preferred=Object.fromEntries(Object.entries(data.preferred??{}).filter(([type,id])=>modules.some(r=>r.type===type&&r.id===id)));
   return {version:2,modules,preferred};
+}
+// 場地與庫存（P2-2）。庫存算可搬動的模組；料倉與換爪站的停靠支軌是場地的一部分（D2），不占庫存。
+// type Resources = { floor:{width,depth}, stock:Record<type,number>, prices:Record<type,number> }
+export const floorRange={min:20,max:150};
+const stocked=row=>!fixedRails.includes(row.id);
+export function placedCounts(layout){
+  const counts=Object.fromEntries(Object.keys(catalog).map(type=>[type,0]));
+  for(const r of layout.modules)if(stocked(r))counts[r.type]++;
+  return counts;
+}
+// 預設：出廠場地，庫存等於出廠場景的數量
+export const defaultResources=()=>({floor:{...factoryFloor},stock:placedCounts(clone()),prices:{...demoPrices}});
+export function parseResources(data){
+  const {floor,stock,prices}=data??{},types=Object.keys(catalog);
+  const size=n=>Number.isFinite(n)&&n>=floorRange.min&&n<=floorRange.max;
+  if(!size(floor?.width)||!size(floor?.depth))throw Error();
+  if(!types.every(t=>Number.isInteger(stock?.[t])&&stock[t]>=0&&Number.isFinite(prices?.[t])&&prices[t]>=0))throw Error();
+  return {floor:{width:floor.width,depth:floor.depth},
+    stock:Object.fromEntries(types.map(t=>[t,stock[t]])),prices:Object.fromEntries(types.map(t=>[t,prices[t]]))};
+}
+const unitOf={machine:'台',robot:'支',rail:'段'};
+export const unitLabel=type=>unitOf[catalog[type].group];
+function insideFloor(row,floor){
+  const group=groupOf(row);
+  if(group==='rail')return railLegs(placedRail(row),true).every(([a,b])=>limit(a,floor,.45)&&limit(b,floor,.45));
+  if(group==='robot')return limit(origin(row.pose),floor);
+  const box=wireBounds(row.pose);
+  return limit([box.left,box.back],floor)&&limit([box.right,box.front],floor);
+}
+// 超量與出界：擋套用，不擋草稿編輯（使用者可能先縮場地再搬設備）
+export function resourceIssues(layout,{floor,stock}){
+  const issues=[];
+  for(const [type,n] of Object.entries(placedCounts(layout))){
+    if(n>stock[type])issues.push(`${catalog[type].label} 配置 ${n} ${unitLabel(type)}，庫存 ${stock[type]} ${unitLabel(type)}`);
+  }
+  const out=layout.modules.filter(r=>!insideFloor(r,floor)).map(r=>r.id);
+  if(out.length)issues.push(out.slice(0,4).join('、')+(out.length>4?` 等 ${out.length} 個模組`:' ')+'超出場地邊界');
+  return issues;
 }
 export function restoreFactoryLayout(raw,oldWire){
   const initial=clone();

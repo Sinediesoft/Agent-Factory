@@ -5,8 +5,8 @@ import {moduleBase} from './wire-layout.js';
 const routes = {main:'#82dfd4', branch:'#ffd064', ring:'#c5b8e9', dock:'#87bcae'};
 
 // The texture and placement ray use the same X/Z axes and metre scale.
-export function makeFactoryFloor(renderer) {
-  const {width,depth}=factoryFloor, resolution=24;
+export function makeFactoryFloor(renderer,{width,depth}=factoryFloor) {
+  const resolution=24;
   const sheet=document.createElement('canvas');
   sheet.width=width*resolution; sheet.height=depth*resolution;
   const ctx=sheet.getContext('2d');
@@ -44,13 +44,14 @@ export function makeFactoryFloor(renderer) {
   ctx.lineWidth=.085;ctx.strokeStyle='#a5aca1';
   ctx.strokeRect(-width/2+.28,-depth/2+.28,width-.56,depth-.56);
   ctx.fillStyle='#b7bdb1';ctx.font='bold .54px monospace';ctx.textAlign='center';
-  for(let x=-30;x<=30;x+=2) {
+  const xEdge=Math.floor((width/2-1)/2)*2, zEdge=Math.floor((depth/2-2)/10)*10;
+  for(let x=-xEdge;x<=xEdge;x+=2) {
     const major=x%10===0, size=major?.55:.22;
     ctx.fillRect(x,-depth/2+.3,.055,size);ctx.fillRect(x,depth/2-.3-size,.055,size);
     if(major) ctx.fillText('X '+x,x,depth/2-1.02);
   }
   ctx.textAlign='left';
-  for(let z=-20;z<=20;z+=10) ctx.fillText('Z '+z,-width/2+.65,z-.2);
+  for(let z=-zEdge;z<=zEdge;z+=10) ctx.fillText('Z '+z,-width/2+.65,z-.2);
   for(const x of [-1,1]) for(const z of [-1,1]) {
     const cx=x*(width/2-.32), cz=z*(depth/2-.32);
     ctx.strokeStyle='#e6a06a';ctx.lineWidth=.2;ctx.beginPath();

@@ -28,7 +28,7 @@ function marker(label){
   const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,depthTest:false,toneMapped:false}));
   sprite.scale.set(3.3,.76,1);sprite.renderOrder=3;return sprite;
 }
-export function createModuleEditor({canvas,camera,modelRoot,getLayout,getConfig,getObject,getTemplate,beginEditing,frameEditor,endEditing,commit,trial,canTrial}){
+export function createModuleEditor({canvas,camera,modelRoot,getLayout,getFloor,getConfig,getObject,getTemplate,beginEditing,frameEditor,endEditing,commit,trial,canTrial}){
   const layer=new THREE.Group(),ghost=new THREE.Group(),marks=new THREE.Group();
   layer.userData.layoutOverlay=true;layer.visible=false;modelRoot.add(layer);layer.add(ghost,marks);
   const jointMarker=new THREE.Mesh(new THREE.RingGeometry(.54,.69,28),
@@ -86,7 +86,7 @@ export function createModuleEditor({canvas,camera,modelRoot,getLayout,getConfig,
   }
   function clearMarks(){for(const m of [...marks.children]){marks.remove(m);m.material.map.dispose();m.material.dispose();}}
   function refreshTargets(){
-    targets=placementTargets(getLayout(),row,draft.turn);
+    targets=placementTargets(getLayout(),row,draft.turn,getFloor());
     joint.replaceChildren(...targets.map(t=>new Option(t.label+(groupOf(row)==='rail'?'':' · '+t.pose.turn*90+'°')+(t.occupied?' · '+t.occupied:''),t.id)));
     if(!targets.length)joint.add(new Option('此朝向無可用接面',''));
     $('locate-joint').disabled=!targets.length;
@@ -101,7 +101,7 @@ export function createModuleEditor({canvas,camera,modelRoot,getLayout,getConfig,
   }
   function refresh(){
     if(!draft)return;
-    result=inspectModule(getLayout(),row,draft);
+    result=inspectModule(getLayout(),row,draft,getFloor());
     const p=result.pose,tone=!result.valid?'blocked':oriented&&result.kind!=='free'?'ready':'preview';
     material.color.setHex(tones[tone]);material.emissive.setHex(tones[tone]);arrow.setColor(tones[tone]);outline.material.color.setHex(tones[tone]);
     ghost.position.set(p.x,0,p.z);
@@ -141,8 +141,8 @@ export function createModuleEditor({canvas,camera,modelRoot,getLayout,getConfig,
     const existing=rowForPicker(),candidate=existing??nextModule(getLayout(),type);
     let pose={...candidate.pose};
     if(!existing){
-      const options=placementTargets(getLayout(),candidate,pose.turn);
-      const best=options.find(t=>!t.occupied&&inspectModule(getLayout(),candidate,t.pose).valid);
+      const options=placementTargets(getLayout(),candidate,pose.turn,getFloor());
+      const best=options.find(t=>!t.occupied&&inspectModule(getLayout(),candidate,t.pose,getFloor()).valid);
       pose=best?{...best.pose}:{x:27,z:15,turn:0};
     }
     wide=groupOf(candidate)==='rail';

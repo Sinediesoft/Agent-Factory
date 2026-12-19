@@ -1,5 +1,10 @@
 // All dimensions and non-cutting times are synthetic demonstration values.
 export const factoryFloor = {width:65,depth:50};
+// 示範單價（萬元），只供方案估價（P2-7），不是報價。軌道以段計。鍵是 factory-layout.js 的型錄類型。
+export const demoPrices = Object.freeze({
+  wire: 450, rough: 380, feature: 420, finish: 460, grind: 260, edm: 520, cmm: 300, robot: 180,
+  straight: 6, curve: 5, ring: 8, junction: 25, dock: 4,
+});
 
 const cncStation = (x, label) => ({
   zone: 'CNC', type: 'CNC', label, x, z: -19, dock: [x + .16, -14.95],
