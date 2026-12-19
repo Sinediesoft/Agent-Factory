@@ -1,62 +1,11 @@
 // 正式批次的驅動端（P3-3；CR-08）：起真的 HTTP 中介（批次帳＋MockMes），驅動端經 productionClient 跑整批。
-// 批次帳與驅動端共用假時鐘（重試間隔），MockMes 的逾時用真的短逾時。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
-import { createServer } from 'node:http';
 import { performance } from 'node:perf_hooks';
-import { MockMes } from '../services/mes/mock-mes.js';
-import { ProductionLedger } from '../services/production/store.js';
 import { ORDERS } from '../src/config.js';
-import { factoryConfig, restoreFactoryLayout } from '../src/factory-layout.js';
-import { FINAL, createProductionDriver, gateStatuses, productionClient } from '../src/production-driver.js';
-import { newRun, nextAction } from '../src/production-run.js';
-import { productionRoutes } from '../src/production-server.js';
+import { gateStatuses } from '../src/production-driver.js';
 import { BASELINE } from '../src/scenario-readings.js';
-import { buildSimulation } from '../src/sim.js';
-
-const TIMEOUT = 60;
-const sims = new Map();
-const simOf = orderId => sims.get(orderId) ?? sims.set(orderId, buildSimulation(factoryConfig(restoreFactoryLayout(null), ORDERS[orderId]))).get(orderId);
-function input(orderId, scenario = BASELINE) {
-  const { id, date, ...rest } = newRun({ id: 'x', orderId, date: 'x', sim: simOf(orderId), scenario });
-  return rest;
-}
-
-async function setup(t) {
-  const fake = { now: Date.parse('2026-12-19T02:00:00Z') };
-  const mes = new MockMes({ timeoutMs: TIMEOUT });
-  const ledger = new ProductionLedger({ mes, timeoutMs: TIMEOUT, leaseMarginMs: 40, now: () => fake.now });
-  const routes = productionRoutes(ledger);
-  const server = createServer((req, res) => routes(req, res, () => { res.statusCode = 418; res.end(); }));
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  t.after(() => { server.closeAllConnections(); server.close(); ledger.close(); mes.close(); });
-  const api = productionClient({ base: `http://127.0.0.1:${server.address().port}/production` });
-  const driver = (onChange) => {
-    const d = createProductionDriver({ api, now: () => fake.now, onChange });
-    d.clock.rate = 1e6;
-    return d;
-  };
-  return { fake, api, driver, ledger };
-}
-
-// 畫面幀：每幀假時鐘走 100 毫秒。每幀檢查時鐘沒有越過下一道還沒過的關卡
-async function frames(d, fake, { until = () => false, max = 20000, onFrame = () => {} } = {}) {
-  for (let i = 0; i < max; i++) {
-    if (until()) return i;
-    fake.now += 100;
-    const tick = d.advance(fake.now);
-    if (d.status() === 'running') {
-      const gate = nextAction(d.batch.run, d.batch.state)?.tick ?? d.clock.durationTicks;
-      assert.ok(tick <= gate, `時鐘 ${tick} 越過關卡 ${gate}`);
-    }
-    onFrame(i);
-    await d.settled();
-  }
-  throw new Error('批次沒有結束');
-}
-const ended = d => () => FINAL.has(d.status()) || d.status() === 'stopped';
+import { ended, frames, input, setup } from './production-harness.js';
 
 test('the driver runs each order through every gate: SO-001 42, SO-002 18, SO-003 24 track-ins and outs, one MES record each', async t => {
   const env = await setup(t);

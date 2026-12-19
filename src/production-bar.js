@@ -7,7 +7,8 @@ const REASON_TEXT = { cause_unresolved: '停線原因還沒排除', mes_pending:
 
 // production：驅動端，null 是靜態版。canCreate()：正式布局能不能建批次（回原因字串或 null）。
 // create()：用正式布局建一批（「再生產一批」）。reviewing()：3D 現在是不是在播這一批（草稿有改動或在編輯時播草稿）。
-export function mountProductionBar({ production, canCreate, create, reviewing }) {
+// onPick(id)：歷史選單選了一批（'' 是清掉），看板與甘特圖切過去
+export function mountProductionBar({ production, canCreate, create, reviewing, onPick = () => {} }) {
   const $ = id => document.getElementById(id);
   const root = $('production-bar'), idEl = $('production-id'), statusEl = $('production-status'), text = $('production-text');
   const startBtn = $('production-start'), newBtn = $('production-new'), resumeBtn = $('production-resume');
@@ -20,7 +21,7 @@ export function mountProductionBar({ production, canCreate, create, reviewing })
   stopBtn.addEventListener('click', () => {
     if (confirm(`終止批次 ${production.batch.run.id}？終止後沒有後續加工，未完成的工件不算完工。`)) production.terminate();
   });
-  historySelect.addEventListener('change', () => render());
+  historySelect.addEventListener('change', () => { render(); onPick(historySelect.value); });
 
   function line(batch) {
     const { state, run } = batch, total = run.revisions[0].operations.length;
@@ -62,7 +63,7 @@ export function mountProductionBar({ production, canCreate, create, reviewing })
     const blocked = canCreate();
     let message = batch ? line(batch) : blocked ?? '正式布局還沒有批次，按「建立批次」';
     const picked = production.history.find(h => h.id === historySelect.value && h.id !== batch?.run.id);
-    if (picked) message = `${picked.id}（${picked.orderId}）${STATUS_TEXT[picked.status]} · 完工 ${picked.done} 件 · 第 ${picked.revision} 版`;
+    if (picked) message = `${picked.id}（${picked.orderId}）${STATUS_TEXT[picked.status]} · 完工 ${picked.done} 件 · 第 ${picked.revision} 版 · 看板與甘特圖顯示這一批，3D 仍是目前批次`;
     // 驅動端的錯誤結尾是原因代碼；認得的換成中文
     const raw = production.error, code = raw?.split('：').at(-1);
     const error = raw && (REASON_TEXT[code] ? raw.replace(code, REASON_TEXT[code]) : raw);

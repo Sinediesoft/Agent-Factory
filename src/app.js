@@ -33,6 +33,8 @@ import { FINAL, LIVE, createProductionDriver, productionClient } from './product
 import { newRun, operationsOf } from './production-run.js';
 import { BASELINE } from './scenario-readings.js';
 import { mountProductionBar } from './production-bar.js';
+import { drawGantt, ganttCounts, ganttModel, moveGantt } from './gantt.js';
+import { batchTrace, latencySummary, latestRecognition, mountProductionBoard, orderSummary, viewSignature } from './production-board.js';
 
 const $ = id => document.getElementById(id);
 const playbackGauge=$('playback-gauge'), gaugeValue=$('gauge-value');
@@ -91,7 +93,8 @@ orderSelect.replaceChildren(...Object.values(ORDERS).map(o=>new Option(`${o.id} 
 orderSelect.value=plan.draft.orderId;
 let layout,config,sim,preview,changes,applyProblems=[];
 // 正式批次（P3-3）：驅動端擁有批次的時鐘與關卡，3D 在生產與停線時改播批次快照（CR-08）。靜態版沒有生產服務，是 null
-const production=import.meta.env.DEV?createProductionDriver({api:productionClient(),onChange:()=>syncProduction()}):null;
+const productionApi=import.meta.env.DEV?productionClient():null;
+const production=productionApi&&createProductionDriver({api:productionApi,onChange:()=>syncProduction()});
 let sceneBatch=null; // 3D 正在播的批次代號；null 時播草稿試算或正式布局的預排
 let productionBar=null;
 let editMode=false;
@@ -935,33 +938,36 @@ function updateScene(state){
     mesh.material.color.set(p.done?0x8bd5ad:p.stage>=2?0xc2d9ee:0xc6a982);
   }
 }
-function drawGantt() {
-  const gantt=$('gantt'),{config,run:sim}=live;gantt.replaceChildren();
-  if(!sim.stats) {gantt.textContent=live.problems.join('、')+'。接軌後可回放工單。';return;}
-  for(const id of [...Object.keys(config.stations),...Object.keys(config.armPlacements)]){
-    const row=document.createElement('div');row.className='gantt-row';
-    const label=document.createElement('label');label.textContent=id;
-    const track=document.createElement('div');track.className='gantt-track';
-    const bars=config.armPlacements[id] ? sim.tasks.filter(t=>t.arm===id).map(t=>
-      ({start:t.accepted,end:t.finished,category:'travel',label:t.piece+' '+t.source+' → '+t.dest}))
-      : sim.spans.filter(span=>span.category==='process'&&span.station===id);
-    for(const s of bars){
-      const bar=document.createElement('i');bar.className='gantt-bar '+s.category;
-      bar.style.left=s.start/sim.durationTicks*100+'%';
-      bar.style.width=Math.max(.3,(s.end-s.start)/sim.durationTicks*100)+'%';
-      bar.title=s.label+' · '+format(s.start)+'–'+format(s.end);track.append(bar);
-    }
-    const cursor=document.createElement('i');cursor.className='gantt-cursor';
-    track.append(cursor);row.append(label,track);gantt.append(row);
-  }
+// 看板與甘特圖看的批次（P3-4）：歷史選單選了別批就看那一批（3D 與當前批次不受影響）；
+// 否則 3D 在播批次時看那一批，沒有批次時看正式布局的預排
+let viewedRun=null;
+const boardView=()=>viewedRun??(sceneBatch?production.batch:null);
+// 批次的布局與時刻表（重跑快照）；沒有批次時是正式布局
+const boardRun=view=>view?batchRun(view.run):live;
+let ganttNow=null;
+function renderGantt(){
+  const view=boardView(),{config:c,run:s,problems}=boardRun(view);
+  ganttNow=s.stats?ganttModel(c,s,view):null;
+  drawGantt($('gantt'),ganttNow,{format,onPick:pickPiece,problem:ganttNow?null:problems.join('、')+'。接軌後可回放工單。'});
 }
-drawGantt();
+function pickPiece(piece){
+  if(!boardView())return;
+  productionBoard.pick(piece);
+  $('piece-panel').scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+renderGantt();
+const batchStatusText={ready:'就緒',running:'生產中',stopped:'停線',completed:'完成',terminated:'已終止'};
+const recognitionText={match:'辨識一致',mismatch:'確認錯件',unreadable:'讀不到',low_confidence:'低信心'};
 const eventName={accepted:'接單',execution_started:'放行執行',tool_changed:'工具確認',picked:'取件完成',placed:'放件確認',task_completed:'任務完成',process_started:'加工開始',process_completed:'加工完成',machine_faulted:'機台異常',machine_recovered:'異常解除'};
 let machineStatusMarkup='';
 let dashboardSignature='';
+const minutesText=m=>`${m.toFixed(1)} 分`;
 function renderProductionDashboard(state){
   const {orders,machineOrders,faults}=productionStatus(sim,state);
-  const signature=JSON.stringify({orders,machineOrders,faults,
+  // 訂單卡看看板的批次（歷史選單選的那一批也算）；機台格是 3D 的狀態，辨識結果只在 3D 播的就是這一批時加上
+  const view=boardView(),recognized=view&&!viewedRun?latestRecognition(view):{};
+  const orderDef=ORDERS[view?view.run.orderId:changes.length?plan.draft.orderId:plan.applied.orderId];
+  const signature=JSON.stringify({orders,machineOrders,faults,view:viewSignature(view),
     machineStates:Object.values(state.machines).map(machine=>machine.status)});
   if(signature===dashboardSignature)return;
   dashboardSignature=signature;
@@ -970,16 +976,30 @@ function renderProductionDashboard(state){
     const card=document.createElement('article');card.className='order-status-card';
     card.style.setProperty('--order-color',order.color);
     const heading=document.createElement('div');heading.className='order-status-heading';
-    const name=document.createElement('strong');name.textContent=order.id;
+    const name=document.createElement('strong');name.textContent=orderDef?`${orderDef.id} · ${order.id}`:order.id;
     const status=document.createElement('span');status.textContent=order.status;
     heading.append(name,status);
     const progress=document.createElement('div');progress.className='order-progress';
     const fill=document.createElement('i');fill.style.width=`${order.done/order.total*100}%`;progress.append(fill);
+    // 有批次時完工、隔離、未完成看批次帳（MES 確認的出站），沒有批次時看預排
+    const due=orderDef?.dueMinutes,viewSim=view&&boardRun(view).run;
+    const sum=viewSim?.stats?orderSummary(view,orderDef,viewSim.stats.completedAtMinutes):null;
+    if(sum){fill.style.width=`${sum.done/sum.total*100}%`;status.textContent=batchStatusText[view.state.status]??status.textContent;}
     const detail=document.createElement('div');detail.className='order-status-detail';
-    const quantity=document.createElement('span');quantity.textContent=`完工 ${order.done} / ${order.total} 件`;
-    const machines=document.createElement('span');machines.textContent=order.machines.length
+    const quantity=document.createElement('span');quantity.textContent=sum
+      ?`完工 ${sum.done} · 隔離 ${sum.isolated} · 未完成 ${sum.open} / ${sum.total} 件`:`完工 ${order.done} / ${order.total} 件`;
+    const machines=document.createElement('span');machines.textContent=viewedRun?`回看 ${viewedRun.run.id}`:order.machines.length
       ?`機台 ${order.machines.join('、')}`:'目前沒有占用機台';
-    detail.append(quantity,machines);card.append(heading,progress,detail);return card;
+    detail.append(quantity,machines);card.append(heading,progress,detail);
+    const estimate=sum?.estimateMinutes??(sim.stats?.completedAtMinutes);
+    if(due!=null&&estimate!=null){
+      const timing=document.createElement('div');timing.className='order-status-detail order-due';
+      const late=estimate>due;timing.dataset.late=String(late);
+      timing.append(Object.assign(document.createElement('span'),{textContent:`交期 ${due} 分`}),
+        Object.assign(document.createElement('span'),{textContent:`預估完工 ${minutesText(estimate)}${late?`（晚 ${minutesText(estimate-due)}）`:''}`}));
+      card.append(timing);
+    }
+    return card;
   });
   $('order-list').replaceChildren(...orderCards);
   const tiles=Object.entries(state.machines).map(([id,machine])=>{
@@ -991,7 +1011,13 @@ function renderProductionDashboard(state){
     const detail=document.createElement('span');detail.textContent=orderId
       ?`${orderId} · ${machineStatusText(machine.status,config.stations[id].type)}`:machineStatusText(machine.status,config.stations[id].type);
     tile.title=`${id} · ${detail.textContent}`;
-    tile.append(name,detail);return tile;
+    tile.append(name,detail);
+    const read=recognized[id];
+    if(read){
+      const mark=document.createElement('span');mark.className=`tile-recognition ${read.result}`;
+      mark.textContent=`${recognitionText[read.result]} ${read.piece}`;tile.title+=` · 最新辨識 ${mark.textContent}`;tile.append(mark);
+    }
+    return tile;
   });
   $('order-machine-map').replaceChildren(...tiles);
   $('fault-count').textContent=`${faults.length} 台`;
@@ -1059,8 +1085,10 @@ function updatePanel(state){
       :`${monitorAreaList.find(area=>area.id===monitorZoneSelect.value).targets.length} 個監視位置`;
   }else $('machining-hud').hidden=true;
   $('arms-list').innerHTML=Object.values(state.arms).map(a=>`<div class="arm-card"><div class="arm-head"><b>${a.id}</b><span>${armStatusText[a.status]??a.status}</span></div><small>${a.activeLabel||'待機'}<br>${a.tool||'未裝夾爪'}${a.task?` · ${a.task}`:''}</small></div>`).join('');
-  $('event-list').innerHTML=state.recent.slice().reverse().map(e=>`<div class="event-row"><time>${format(e.tick)}</time>${config.stations[e.machine]?.type==='CMM'&&e.type==='process_started'?'品檢開始':config.stations[e.machine]?.type==='CMM'&&e.type==='process_completed'?'品檢完成':eventName[e.type]||e.type} · ${e.piece||e.arm||''} ${e.machine||e.dest||e.source||e.tool||''}</div>`).join('');
-  for(const cursor of document.querySelectorAll('.gantt-cursor'))cursor.style.left=`${state.tick/sim.durationTicks*100}%`;
+  const traced=boardView();
+  $('event-list').innerHTML=(traced?batchTrace(traced).map(e=>`<div class="event-row batch"><time>${format(e.tick)}</time>${e.text}</div>`).join(''):'')
+    +state.recent.slice().reverse().slice(0,traced?6:Infinity).map(e=>`<div class="event-row"><time>${format(e.tick)}</time>${config.stations[e.machine]?.type==='CMM'&&e.type==='process_started'?'品檢開始':config.stations[e.machine]?.type==='CMM'&&e.type==='process_completed'?'品檢完成':eventName[e.type]||e.type} · ${e.piece||e.arm||''} ${e.machine||e.dest||e.source||e.tool||''}</div>`).join('');
+  if(ganttNow)moveGantt($('gantt'),viewedRun?viewedRun.state.tick:state.tick,ganttNow.durationTicks);
   const batch=sceneBatch&&production.batch,status=batch?.state.status;
   const run=moduleEditor?.editing?'editing':batch?'batch-'+status:changes.length?'draft':!sim.stats?'blocked':playback.playing?'running':
     state.tick===sim.durationTicks?'complete':state.tick===0?'ready':'paused';
@@ -1182,7 +1210,7 @@ function redraw(focusId=trialPicker.value){
   syncFloor();syncModules();syncRails();markDiff();
   drawRailMap=createRailMap($('rail-map'),mapGuides(config.layoutRails));
   monitorAreaList=monitorAreas(config);fillMonitorTargets();
-  dashboardSignature='';syncStages();fillTrialPicker(focusId);drawGantt();updateRunSummary();updateDraftBar();resourcePanel.sync();optionTable?.sync();
+  dashboardSignature='';syncStages();fillTrialPicker(focusId);renderGantt();updateRunSummary();updateDraftBar();resourcePanel.sync();optionTable?.sync();
   orderSelect.value=plan.draft.orderId;productionBar?.render();
   updateScene(state);updatePanel(state);updateLabels();syncPlaybackControls();moduleEditor.sync();
 }
@@ -1326,7 +1354,10 @@ hermes=mountHermesPanel({enabled:import.meta.env.DEV,draft:toolDraft,commit:edit
 // 開發用：不經 Hermes，用同一條寫回路徑跑工具（P2-6 錄動畫、P2-8 代替 Hermes 跑三單）
 function agentTool(name,args={}){const out=runTool(name,toolDraft(),args);
   if(out.change)editByHermes(out.change);if(out.comparison)optionTable.show(out.comparison);return out;}
-if(import.meta.env.DEV)window.agentFactory={tool:agentTool};
+// latency：各批的更新延遲樣本與摘要；gantt：目前甘特圖的數量（瀏覽器驗收用）
+if(import.meta.env.DEV)window.agentFactory={tool:agentTool,
+  latency:()=>({samples:Object.fromEntries(latencySamples),summary:Object.fromEntries([...latencySamples].map(([id,v])=>[id,latencySummary(v)]))}),
+  gantt:()=>ganttNow&&{heading:ganttNow.heading,...ganttCounts(ganttNow)}};
 
 // 三單連續展示（P2-8）：流程與計時在 changeover.js，這裡接上草稿、方案表、回放與規劃者
 const plannerSelect=$('showcase-planner'),PLANNER_KEY='agentFactory.planner.v1';
@@ -1410,16 +1441,57 @@ syncShowcaseControls();
 
 // 正式批次（P3-3）：驅動端每次狀態變了就來這裡。3D 要不要換成播批次（開始生產、停線、完成後回看）由 sceneSource 決定，
 // 換了才重畫；重畫只換場景，不碰批次的時鐘（CR-08）
-productionBar=mountProductionBar({production,canCreate:batchBlock,create:()=>createBatch(false),reviewing:()=>Boolean(sceneBatch)});
+productionBar=mountProductionBar({production,canCreate:batchBlock,create:()=>createBatch(false),reviewing:()=>Boolean(sceneBatch),
+  onPick:pickHistory});
+// 看板（P3-4）：工件履歷、辨識統計、MES 連線。MES 連線讀 /production/status，批次帳有變動時最多每秒讀一次
+let mesStatus=null,mesPolled=-Infinity;
+const productionBoard=mountProductionBoard({getView:boardView,mesStatus:()=>mesStatus,
+  offline:productionApi?null:'靜態版沒有生產服務：工件履歷、辨識與 MES 只在本機 npm run dev 時有。'});
+productionBoard.render();
+function pollMes(){
+  if(!productionApi||performance.now()-mesPolled<1000)return;
+  mesPolled=performance.now();
+  productionApi.status().then(reply=>{mesStatus=reply.ok?{adapter:reply.adapter,lastSyncAt:reply.lastSyncAt,pending:reply.pending}:null;renderBoard();});
+}
+// 歷史批次：選了別批，看板與甘特圖切到那一批；選回目前或清掉就回到目前
+async function pickHistory(id){
+  const reply=id&&id!==production.batch?.run.id?await productionApi.get(id):null;
+  viewedRun=reply?.ok?reply:null;
+  renderBoard();
+}
+// 更新延遲（主企劃 11.5.2）：批次帳有新狀態（辨識、MES 回應、本機狀態變更）就馬上畫看板與甘特圖，
+// 到下一個 requestAnimationFrame 記一筆。樣本依批次分開
+const latencySamples=new Map();
+let boardSignature='';
+function renderBoard(){
+  renderGantt();
+  const view=boardView();
+  productionBoard.render(view&&FINAL.has(view.state.status)?latencySummary(latencySamples.get(view.run.id)??[]):null);
+  renderProductionDashboard(sceneState());
+}
 function syncProduction(){
   production.clock.rate=Number($('speed-select').value);
   productionBar.render();
   if(!modelsReady)return; // 模型還沒載入時不能換場景；載入完會再來一次
+  const received=performance.now(),batch=production.batch,signature=viewSignature(batch);
   if(production.locked()&&editMode){moduleEditor.cancel();setEditMode(false);}
   if(modelsReady)editButton.disabled=production.locked();
   const next=sceneSource(),shown=next&&batchRun(production.batch.run).run;
   if(next!==sceneBatch||(next&&sim!==shown))redraw();
   else{syncPlaybackControls();updateDraftBar();}
+  if(signature!==boardSignature){
+    // 同一批的後續變動才算一筆；開頁接回或換批不算
+    const same=batch&&boardSignature.startsWith(batch.run.id+':');
+    boardSignature=signature;
+    renderBoard();
+    pollMes();
+    if(same){
+      const samples=latencySamples.get(batch.run.id)??latencySamples.set(batch.run.id,[]).get(batch.run.id);
+      // 批次結束那一筆記完後再畫一次，看板的延遲摘要才算到最後一筆
+      requestAnimationFrame(()=>{samples.push(performance.now()-received);if(!LIVE.has(batch.state.status))renderBoard();});
+    }
+  }
   showcase?.tick();
 }
 production?.restore();
+pollMes();
