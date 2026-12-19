@@ -141,6 +141,20 @@ test('a ready batch that was never started is ended when a new layout is applied
   assert.deepEqual(d.history.map(h => [h.id, h.status]), [[b.id, 'ready'], [a.id, 'terminated']]);
 });
 
+// P3-check：連按兩次「建立批次」（或套用後馬上換情境）時兩次建立重疊，第二次的 open 把第一次還在發布的批次換掉
+test('overlapping creates run one after another: one ready batch, the earlier one ended, none left unpublished', async t => {
+  const env = await setup(t);
+  const d = env.driver();
+  const first = d.create(input('SO-001'));
+  assert.equal(d.busy, true, '建批次時生產列的按鈕停用');
+  const [a, b] = await Promise.all([first, d.create(input('SO-001'))]);
+  assert.notEqual(a.id, b.id);
+  assert.equal(d.batch.run.id, b.id);
+  assert.equal(d.batch.state.published, 1);
+  assert.equal(d.busy, false);
+  assert.deepEqual(d.history.map(h => [h.id, h.status]), [[b.id, 'ready'], [a.id, 'terminated']]);
+});
+
 // 出廠與多臂測試布局都沒有兩道關卡落在同一個 tick（主企劃 7.1 第 3 點）。批次快照只是資料：
 // 把 SO-002 兩件第一道工序（不同站）的進站點對齊，經真的中介跑
 function sameTickInput(scenario = BASELINE) {

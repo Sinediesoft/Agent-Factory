@@ -69,6 +69,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
   let batch = null;         // { run, events, transactions, state }：批次帳 GET /runs/{id} 的結果
   let clock = new PlaybackClock(0);
   let busy = null;          // 正在做的一步（Promise）；同時只做一步，避免同一道關卡送兩次
+  let creating = null;      // 建批次到第 1 版派工確認（Promise）；建批期間生產列的按鈕停用
   let wait = null;          // { text, until }：等待中的原因，until 之前不再試
   let error = null;         // 上一次失敗的說明（生產列顯示）
   let history = [];
@@ -262,7 +263,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
     get wait() { return wait; },
     get error() { return error; },
     get clock() { return clock; },
-    get busy() { return Boolean(busy); },
+    get busy() { return Boolean(busy || creating); },
     status,
     // 時間軸、重設、試播能不能動（CR-08：所有入口共用這一個檢查）。執行與停線時都不行
     locked: () => LIVE.has(status()),
@@ -291,20 +292,28 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
     // 套用成功後建新批次（D2）：input 是 newRun 去掉 id、date，另帶 layout、resources、recipeVersion。
     // 前一批還就緒沒開始的話先終止，免得留著一批永遠不開始的批次。發布第 1 版派工，MES 確認後就緒
     // autoStart：三單展示確認套用後不用再按「開始生產」
-    async create(input, { autoStart = false } = {}) {
-      if (busy) await busy;
-      if (status() === 'ready') await post('production.terminated', { sim_tick: 0, reason: 'replaced' });
-      error = null;
-      const reply = await api.create(input);
-      if (!reply.ok) { error = `建立批次失敗：${reply.message ?? reply.code}`; changed(); return null; }
-      await this.open(reply.run.id);
-      await loadHistory();
-      if (await publish() && autoStart) await start();
-      return reply.run;
+    // 同時只建一批：連按「建立批次」或套用後馬上換情境時，後一次排在前一次發布完之後，再把它當就緒批次終止
+    create(input, { autoStart = false } = {}) {
+      const previous = creating;
+      const job = (async () => {
+        try { await previous; } catch {} // 前一次失敗也輪到這一次
+        if (busy) await busy;
+        if (status() === 'ready') await post('production.terminated', { sim_tick: 0, reason: 'replaced' });
+        error = null;
+        const reply = await api.create(input);
+        if (!reply.ok) { error = `建立批次失敗：${reply.message ?? reply.code}`; changed(); return null; }
+        await this.open(reply.run.id);
+        await loadHistory();
+        if (await publish() && autoStart) await start();
+        return reply.run;
+      })().finally(() => { if (creating === job) { creating = null; changed(); } });
+      creating = job;
+      changed();
+      return job;
     },
     // 開始生產：只在就緒、第 1 版已確認時；時鐘歸零
     async start() {
-      if (status() !== 'ready' || batch.state.published < 1 || busy) return;
+      if (status() !== 'ready' || batch.state.published < 1 || busy || creating) return;
       await start();
     },
     // 每個畫面幀呼叫：生產中走到下一道關卡就停住並開始做那一步；回看照倍率走；其他時候時鐘不動
