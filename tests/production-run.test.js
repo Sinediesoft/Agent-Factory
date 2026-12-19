@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ORDERS } from '../src/config.js';
 import { factoryConfig, restoreFactoryLayout } from '../src/factory-layout.js';
-import { DEFAULT_SETTINGS, foldRun, makeEvent, newRun, nextAction, operationsOf } from '../src/production-run.js';
+import { DEFAULT_SETTINGS, check, foldRun, makeEvent, newRun, nextAction, operationsOf } from '../src/production-run.js';
 import { judge } from '../src/recognition.js';
 import { BASELINE, readingFor } from '../src/scenario-readings.js';
 import { buildSimulation } from '../src/sim.js';
@@ -12,11 +12,11 @@ const simOf = orderId => buildSimulation(factoryConfig(restoreFactoryLayout(null
 const runOf = (orderId, scenario = BASELINE, id = 'prod-20261219-001') =>
   newRun({ id, orderId, date: '20261219', sim: simOf(orderId), scenario });
 
-// 同步版的驅動端：照 nextAction 做，MES 一律立即確認。after 是接在既有事件後面、由人按下的動作（恢復、終止）。
-function drive(run, events = [], { after = [] } = {}) {
+// 同步版的驅動端：照 nextAction 做，MES 一律立即確認。events 可以接在既有事件後面（例如人按了恢復）。
+function drive(run, events = []) {
+  events = [...events];
   const add = (type, fields) => events.push(makeEvent(run, events.length + 1, type, fields, now));
   if (!events.length) add('production.started', { sim_tick: 0 });
-  for (const type of after) add(type, { sim_tick: foldRun(run, events).tick });
   const trace = [];
   for (let guard = 0; guard < 10000; guard++) {
     const state = foldRun(run, events), action = nextAction(run, state);
@@ -130,12 +130,57 @@ test('an uncertain reading is reread until it matches, and stops the line once r
   }
 });
 
-test('resuming without fixing the cause stops again, and a terminated batch counts only finished pieces', () => {
+// 接在既有事件後面的一筆，seq 接續
+const append = (run, events, type, fields = {}) => [...events, makeEvent(run, events.length + 1, type, { sim_tick: foldRun(run, events).tick, ...fields }, now)];
+
+test('completed and terminated are final: later start or resume changes nothing and is reported', () => {
+  const done = runOf('SO-002'), finished = drive(done);
+  const stopped = runOf('SO-001', one('swap', { actual_piece: 'P04' })), halted = drive(stopped);
+  const ended = append(stopped, halted.events, 'production.terminated');
+  for (const [run, events, status] of [[done, finished.events, 'completed'], [stopped, ended, 'terminated']]) {
+    const before = foldRun(run, events);
+    assert.equal(before.status, status);
+    for (const type of ['production.started', 'production.resumed', 'production.completed', 'production.terminated']) {
+      const extra = append(run, events, type);
+      assert.equal(check(run, before, extra.at(-1)), 'final', `${status} ${type}`);
+      const after = foldRun(run, extra);
+      assert.equal(after.status, status);
+      assert.deepEqual(after.fault, { event_id: extra.at(-1).event_id, seq: extra.length, reason: 'final' });
+      assert.equal(nextAction(run, after), null);
+      assert.deepEqual(after.counts, before.counts);
+    }
+  }
+});
+
+test('a batch starts once from ready, resumes only from a stop whose cause is cleared, and completes only with every gate passed', () => {
+  const run = runOf('SO-001', one('swap', { actual_piece: 'P04' }));
+  const ready = foldRun(run, []);
+  assert.equal(check(run, ready, makeEvent(run, 1, 'production.resumed', { sim_tick: 0 }, now)), 'not_stopped');
+  assert.equal(check(run, ready, makeEvent(run, 1, 'production.completed', { sim_tick: 0 }, now)), 'not_running');
+  const started = append(run, [], 'production.started');
+  assert.equal(check(run, foldRun(run, started), append(run, started, 'production.started').at(-1)), 'not_ready');
+  assert.equal(check(run, foldRun(run, started), append(run, started, 'production.completed', { sim_tick: run.revisions[0].durationTicks }).at(-1)), 'gates_open');
+
+  // 錯件停線：沒換件就恢復被拒絕；換件後重新辨識一致，才能恢復並跑完
+  const { events, state } = drive(run), stuck = state.interlock.operation_id;
+  assert.equal(state.status, 'stopped');
+  assert.equal(check(run, state, append(run, events, 'production.resumed').at(-1)), 'cause_unresolved');
+  const op = run.revisions[0].operations.find(o => o.id === stuck), attempt = state.operations[stuck].recognitions.length + 1;
+  const reading = readingFor({ scenario: run.scenario, operation: op, attempt, code: run.recipeCode, date: run.date, replaced: true });
+  const { result } = judge(reading, { code: run.recipeCode, piece: op.piece, date: run.date }, run.settings.thresholds);
+  assert.equal(result, 'match');
+  const fixed = append(run, events, 'recognition.completed', { sim_tick: op.start, operation_id: op.id, attempt, station: op.station, reading, result });
+  assert.equal(foldRun(run, fixed).status, 'stopped', '換件驗證成功仍要按恢復');
+  const resumed = drive(run, append(run, fixed, 'production.resumed'));
+  assert.equal(resumed.state.status, 'completed');
+  assert.equal(resumed.state.fault, null);
+  assert.equal(resumed.state.counts.trackIn, 42);
+  assert.equal(resumed.state.done.length, 6);
+});
+
+test('a terminated batch counts only finished pieces', () => {
   const run = runOf('SO-001', one('swap', { actual_piece: 'P04' })), stopped = drive(run);
-  const resumed = drive(run, [...stopped.events], { after: ['production.resumed'] });
-  assert.equal(resumed.state.status, 'stopped');
-  assert.equal(resumed.events.filter(e => e.type === 'interlock.raised').length, 2);
-  const ended = drive(run, [...stopped.events], { after: ['production.terminated'] });
+  const ended = drive(run, append(run, stopped.events, 'production.terminated'));
   assert.equal(ended.state.status, 'terminated');
   assert.equal(nextAction(run, ended.state), null);
   assert.deepEqual(ended.state.done, stopped.state.done);
