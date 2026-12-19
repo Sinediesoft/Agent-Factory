@@ -1,4 +1,4 @@
-import {DEMO,factoryFloor} from './config.js';
+import {DEMO,ORDERS,factoryFloor} from './config.js';
 import {fixedEquipment,loadingLane,moduleBase,nearestSide,overlaps,railCrosses,restoreWireLayout,wireBounds} from './wire-layout.js';
 import {at,dist,initialRails,placedRail,pointKey,quarter,railLegs,railShapes,rotate,yawOf} from './rail-modules.js';
 import {buildRailNetwork} from './rail-network.js';
@@ -42,6 +42,8 @@ for(const [id,home] of Object.entries(DEMO.armStart)){
 }
 defaults.push(...initialRails);
 const originals=new Map(defaults.map(r=>[r.id,r]));
+// 料倉與換爪站的停靠支軌是場地的一部分（P2 決定 D2）：存檔一定要有，而且在原位。其他模組都可以拿掉。
+const fixedRails=initialRails.filter(r=>placedRail(r).stop?.use==='fixed').map(r=>r.id);
 const clone=()=>({version:2,modules:defaults.map(r=>({...r,pose:{...r.pose}})),preferred:{wire:'WIRE-01'}});
 const same=(a,b)=>a.turn===b.turn&&Math.hypot(a.x-b.x,a.z-b.z)<.0001;
 const goodPose=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.z)&&Number.isInteger(p.turn)&&p.turn>=0&&p.turn<4;
@@ -275,10 +277,10 @@ export function restoreFactoryLayout(raw,oldWire){
       }
       seen.add(r.id);return row;
     });
-    if(defaults.some(r=>!seen.has(r.id)))throw Error();
+    if(fixedRails.some(id=>!modules.some(r=>r.id===id&&same(r.pose,originals.get(id).pose))))throw Error();
     const preferred=Object.fromEntries(Object.entries(data.preferred??{}).filter(([type,id])=>modules.some(r=>r.type===type&&r.id===id)));
     return {version:2,modules,preferred};
-  }catch{/* Fall back to the last wire layout or the supplied factory. */}
+  }catch{console.warn('布局存檔格式不符，改用預設布局');}
   const wire=restoreWireLayout(oldWire);
   initial.modules=initial.modules.filter(r=>r.type!=='wire');
   for(const r of wire.instances)initial.modules.push({id:r.id,type:'wire',pose:{...r.pose}});
@@ -286,7 +288,9 @@ export function restoreFactoryLayout(raw,oldWire){
   return initial;
 }
 
-export function factoryConfig(layout){
+// order 決定要檢查與模擬哪些工序；場上用不到的機台不算問題。
+export function factoryConfig(layout,order=ORDERS['SO-001']){
+  const recipe=order.recipe;
   const ctx=context(layout,null),net=buildRailNetwork(ctx.rails);
   const stations={},armStart={},armPlacements={},armToolDock={},railLocations={},service={...DEMO.service};
   const issues=[],occupied=new Set();
@@ -323,20 +327,20 @@ export function factoryConfig(layout){
     }
   }
   if(!Object.keys(armStart).length)issues.push('搬運手臂缺少連通的停靠位或換爪站');
-  const route=DEMO.recipe.route.map(step=>{
+  const route=recipe.route.map(step=>{
     const type=Object.keys(catalog).find(k=>catalog[k].stage===step.id);
     const ids=[...(available[type]??[])],pref=layout.preferred[type];
     if(ids.includes(pref)){ids.splice(ids.indexOf(pref),1);ids.unshift(pref);}
-    if(!ids.length)issues.push(catalog[type].label+' 未接軌');
+    if(!ids.length)issues.push(step.title+'：沒有接軌的'+catalog[type].label);
     return {...step,machines:type==='wire'?ids.slice(0,1):ids};
   });
-  const activeId=route.find(s=>s.id==='WIRE').machines[0]??null;
+  const activeId=route.find(s=>s.id==='WIRE')?.machines[0]??null;
   // Keep the validated original timetable for the shipped cell and saved A/B wire layouts.
   const originalEquipment=layout.modules.every(r=>r.type==='wire'||originals.has(r.id)&&same(r.pose,originals.get(r.id).pose));
   const originalWireDocks=ctx.units.filter(r=>r.type==='wire').every(r=>[null,'A','B'].includes(stations[r.id].socket));
-  const originalStages=route.every((s,i)=>s.id==='WIRE'||s.machines.join()===DEMO.recipe.route[i].machines.join());
+  const originalStages=recipe.id===DEMO.recipe.id&&route.every((s,i)=>s.id==='WIRE'||s.machines.join()===DEMO.recipe.route[i].machines.join());
   const legacy=!issues.length&&originalEquipment&&originalWireDocks&&originalStages;
-  return {...DEMO,stations,recipe:{...DEMO.recipe,route},service,armStart,armPlacements,armToolDock,
+  return {...DEMO,order,stations,recipe:{...recipe,quantity:order.quantity,route},service,armStart,armPlacements,armToolDock,
     ...(!legacy&&{railNetwork:net,railLocations}),layoutRails:ctx.rails,activeWire:activeId,layoutIssues:issues};
 }
 

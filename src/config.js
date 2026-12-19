@@ -5,6 +5,36 @@ const cncStation = (x, label) => ({
   zone: 'CNC', type: 'CNC', label, x, z: -19, dock: [x + .16, -14.95],
 });
 
+// 版本化配方（主企劃 6.1）。gripper 是把工件送進這道工序時手臂要用的爪；送成品入庫用最後一道的爪。
+// machines 是出廠示範布局的機台，實際布局由 factoryConfig 依場上接軌的機台重填。
+// 工時沿用 PHONE-MOLD-6 同名工序的示範值。
+const STEPS = {
+  ROUGH: { id: 'ROUGH', title: '粗加工', machines: ['CNC-L01', 'CNC-R01'], seconds: [240, 480], labels: ['外形 / 平面', '型腔 / 大量減料'], gripper: 'ROUGH' },
+  GRIND: { id: 'GRIND', title: '平面研磨', machines: ['GRIND-01'], seconds: [240], labels: ['平面研磨'], gripper: 'ROUGH' },
+  WIRE: { id: 'WIRE', title: '線割', machines: ['WIRE-01'], seconds: [480], labels: ['線割'], gripper: 'PROTECT' },
+  R02: { id: 'R02', title: '特徵加工', machines: ['CNC-R02'], seconds: [360], labels: ['指定特徵加工'], gripper: 'PROTECT' },
+  EDM: { id: 'EDM', title: '放電', machines: ['EDM-01'], seconds: [600], labels: ['放電'], gripper: 'PROTECT' },
+  L02: { id: 'L02', title: '精加工', machines: ['CNC-L02'], seconds: [420], labels: ['最終指定精加工'], gripper: 'PROTECT' },
+  CMM: { id: 'CMM', title: '三次元品檢', machines: ['CMM-01'], seconds: [180], labels: ['三次元尺寸品檢'], gripper: 'PROTECT' },
+};
+const recipe = (id, version, code, title, steps) =>
+  Object.freeze({ id, version, code, title, route: steps.map(step => STEPS[step]) });
+const phoneMold = recipe('PHONE-MOLD-6', '1.74-cmm-synthetic', 'PM6', '手機外殼模具工件',
+  ['ROUGH', 'GRIND', 'WIRE', 'R02', 'EDM', 'L02', 'CMM']);
+export const RECIPES = Object.freeze({
+  'PHONE-MOLD-6': phoneMold,
+  'SIMPLE-PLATE': recipe('SIMPLE-PLATE', '1.0-synthetic', 'SP3', '簡易模板', ['ROUGH', 'GRIND', 'CMM']),
+  'PRECISION-CORE': recipe('PRECISION-CORE', '1.0-synthetic', 'PC6', '精密模仁',
+    ['ROUGH', 'GRIND', 'WIRE', 'EDM', 'L02', 'CMM']),
+});
+// 數量上限是 RAW 料倉的 6 格。SO-001 的交期見主企劃第 3 節。SO-002、SO-003 在出廠布局模擬完工 161.5、167.1 分鐘
+// （P2-0 實測），交期取 180 分鐘，正常換線可以準時。
+export const ORDERS = Object.freeze({
+  'SO-001': Object.freeze({ id: 'SO-001', recipe: phoneMold, quantity: 6, dueMinutes: 240 }),
+  'SO-002': Object.freeze({ id: 'SO-002', recipe: RECIPES['SIMPLE-PLATE'], quantity: 6, dueMinutes: 180 }),
+  'SO-003': Object.freeze({ id: 'SO-003', recipe: RECIPES['PRECISION-CORE'], quantity: 4, dueMinutes: 180 }),
+});
+
 export const DEMO = Object.freeze({
   kind: 'synthetic_demo',
   version: 'mvp-0.2-cmm',
@@ -57,18 +87,7 @@ export const DEMO = Object.freeze({
     { id: 'GRIP-PROTECT-01', kind: 'PROTECT', slot: 'S-PROTECT-01', dock:'T1' },
     { id: 'GRIP-PROTECT-02', kind: 'PROTECT', slot: 'S-PROTECT-02', dock:'T2' },
   ],
-  recipe: {
-    id: 'PHONE-MOLD-6', version: '1.74-cmm-synthetic', title: '手機外殼模具工件', quantity: 6,
-    route: [
-      { id: 'ROUGH', machines: ['CNC-L01', 'CNC-R01'], seconds: [240, 480], labels: ['外形 / 平面', '型腔 / 大量減料'] },
-      { id: 'GRIND', machines: ['GRIND-01'], seconds: [240], labels: ['平面研磨'] },
-      { id: 'WIRE', machines: ['WIRE-01'], seconds: [480], labels: ['線割'] },
-      { id: 'R02', machines: ['CNC-R02'], seconds: [360], labels: ['指定特徵加工'] },
-      { id: 'EDM', machines: ['EDM-01'], seconds: [600], labels: ['放電'] },
-      { id: 'L02', machines: ['CNC-L02'], seconds: [420], labels: ['最終指定精加工'] },
-      { id: 'CMM', machines: ['CMM-01'], seconds: [180], labels: ['三次元尺寸品檢'] },
-    ],
-  },
+  recipe: { ...phoneMold, quantity: 6 },
 });
 
 export const secondsToTicks = (seconds, config = DEMO) => Math.ceil(seconds / config.quantumSeconds);

@@ -5,7 +5,8 @@ import { networkPhases } from './rail-network.js';
 
 const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const isMachine = (id, c) => Boolean(c.stations[id]);
-const toolKind = stage => stage >= 2 ? 'PROTECT' : 'ROUGH';
+// 送進第 stage 道工序用那道的爪；做完全部工序送成品入庫，用最後一道的爪。
+const toolKind = (stage, c) => (c.recipe.route[stage] ?? c.recipe.route.at(-1)).gripper;
 export class ResourceCalendar {
   constructor() { this.intervals = new Map(); }
   clone() {
@@ -249,7 +250,7 @@ export function buildSimulation(config = DEMO, options = {}) {
     return result;
   }
   function armEstimate(arm, candidate) {
-    const need = toolKind(candidate.piece.stage);
+    const need = toolKind(candidate.piece.stage, config);
     const trial = calendar.clone();
     let cursor = clock, location = arm.location;
     const trialRoute = (from, to) => {
@@ -280,7 +281,7 @@ export function buildSimulation(config = DEMO, options = {}) {
     const { piece, dest, buffered } = candidate;
     const source = piece.location;
     const task = { id: `MOVE-${String(nextTask++).padStart(3, '0')}`, arm: arm.id, piece: piece.id,
-      source, dest, stage: piece.stage, neededTool: toolKind(piece.stage), accepted: now, buffered };
+      source, dest, stage: piece.stage, neededTool: toolKind(piece.stage, config), accepted: now, buffered };
     piece.reserved = true;
     arm.busy = true;
     if (isMachine(dest, config)) machines[dest].reserved = true;
@@ -419,6 +420,6 @@ export function validateSimulation(result) {
     for (const key of Object.keys(occupancy)) if (occupancy[key] < 0 || occupancy[key] > config.stockCapacity[key]) errors.push(`${key} capacity violated at ${event.tick}`);
   }
   if (new Set(result.tools.map(t => t.id)).size !== result.tools.length || new Set(result.tools.map(t => t.slot)).size !== result.tools.length) errors.push('Tool or slot IDs are not unique');
-  for (const task of tasks) if (task.neededTool !== toolKind(task.stage)) errors.push(`${task.id}: wrong gripper`);
+  for (const task of tasks) if (task.neededTool !== toolKind(task.stage, config)) errors.push(`${task.id}: wrong gripper`);
   return errors;
 }
