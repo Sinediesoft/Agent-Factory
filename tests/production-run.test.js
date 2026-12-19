@@ -255,3 +255,78 @@ test('at a shared tick every reading must match before any station reports', () 
   assert.equal(faultOf(run, [started, read(2, 'P01', 'match'), read(3, 'P02', 'mismatch'), enter(4)]), 'gate_unconfirmed', 'P02 錯件');
   assert.equal(faultOf(run, [started, read(2, 'P01', 'match'), read(3, 'P02', 'match'), enter(4)]), null);
 });
+
+// CR-01：改排（schedule.revised）之後，升版前合法入帳的實績照算；之後的事件依新版
+// 第 2 版接在第 1 版後面：effectiveSeq 是 schedule.revised 那筆事件的 seq，isolate 是累計的隔離件
+const revise = (run, events, { operations = run.revisions.at(-1).operations, isolate = [] } = {}) => {
+  const state = foldRun(run, events), seq = events.length + 1;
+  const next = { revision: run.revisions.at(-1).revision + 1, effectiveSeq: seq, effectiveTick: state.tick,
+    operations, durationTicks: run.revisions.at(-1).durationTicks, isolate };
+  const revised = { ...run, revisions: [...run.revisions, next] };
+  return { run: revised, events: [...events, makeEvent(revised, seq, 'schedule.revised', { sim_tick: state.tick, revision: next.revision }, now)] };
+};
+
+test('a new schedule revision keeps everything reported under the old one, and the rest runs once under the new one', () => {
+  const run = runOf('SO-001'), full = drive(run).events;
+  // 切在「已有工序出站、另有工序進站還沒出站」的地方停線（例如頁面重新載入）
+  const cut = full.findIndex((_, i) => {
+    const s = foldRun(run, full.slice(0, i + 1));
+    return s.counts.trackOut >= 1 && Object.values(s.operations).some(o => o.trackIn && !o.trackOut) && full[i].type === 'mes.track_in';
+  }) + 1;
+  const stopped = append(run, full.slice(0, cut), 'interlock.raised', { reason: 'page_reload' });
+  const before = foldRun(run, stopped);
+  const v2 = revise(run, stopped), after = foldRun(v2.run, v2.events);
+  assert.equal(after.fault, null);
+  assert.equal(after.status, 'stopped', '發布新版後仍停線');
+  assert.equal(after.tick, before.tick, '停線 tick 不變');
+  assert.deepEqual(after.counts, before.counts);
+  assert.deepEqual(after.operations, before.operations);
+  assert.equal(nextAction(v2.run, after), null, '恢復前不推進');
+  assert.deepEqual(foldRun(v2.run, [...v2.events].reverse()), after, '重整後相同');
+
+  // 新版生效後才回來的舊版報工只計數，不推進
+  const late = { ...full[cut], seq: v2.events.length + 1, schedule_revision: 1, event_id: `${run.id}:late` };
+  const withLate = foldRun(v2.run, [...v2.events, late]);
+  assert.equal(withLate.ignored.other_revision, 1);
+  assert.deepEqual(withLate.counts, before.counts);
+
+  const ended = drive(v2.run, append(v2.run, v2.events, 'production.resumed'));
+  assert.equal(ended.state.status, 'completed');
+  assert.equal(ended.state.counts.trackIn, 42);
+  assert.equal(ended.state.counts.trackOut, 42);
+  assert.equal(ended.events.filter(e => e.type === 'mes.track_in').length, 42, '沒有重複報工');
+  assert.equal(new Set(ended.events.map(e => e.event_id)).size, ended.events.length);
+  assert.deepEqual(ended.state.done, ['P01', 'P02', 'P03', 'P04', 'P05', 'P06']);
+});
+
+test('a revision cannot rewrite reported history, and is published only while stopped', () => {
+  const run = runOf('SO-001'), full = drive(run).events.slice(0, 40);
+  assert.equal(foldRun(revise(run, full).run, revise(run, full).events).fault.reason, 'not_stopped');
+  const stopped = append(run, full, 'interlock.raised', { reason: 'page_reload' }), state = foldRun(run, stopped);
+  const reported = run.revisions[0].operations.find(o => state.operations[o.id].trackOut);
+  const moved = run.revisions[0].operations.map(o => o === reported ? { ...o, start: o.start + 1 } : o);
+  const bad = revise(run, stopped, { operations: moved });
+  assert.equal(foldRun(bad.run, bad.events).fault.reason, 'history_changed');
+  const jumped = revise(run, stopped);
+  jumped.events.at(-1).sim_tick += 1;
+  jumped.run.revisions[1].effectiveTick += 1;
+  assert.equal(foldRun(jumped.run, jumped.events).fault.reason, 'not_at_stop');
+  const dropped = revise(run, stopped, { operations: run.revisions[0].operations.filter(o => o !== reported) });
+  assert.equal(foldRun(dropped.run, dropped.events).fault.reason, 'history_changed');
+});
+
+test('an isolated piece is never counted as finished, and its cancelled operations are not dispatched', () => {
+  const run = runOf('SO-001', one('swap', { actual_piece: 'P04' })), { events, state } = drive(run);
+  assert.equal(state.interlock.operation_id, 'P03-GRIND-02');
+  // 第 2 版：P03 還沒進站的工序取消（P3-6 會由重跑模擬產生，這裡只拿掉）
+  const kept = run.revisions[0].operations.filter(o => o.piece !== 'P03' || state.operations[o.id].trackIn);
+  const v2 = revise(run, events, { operations: kept, isolate: [{ piece: 'P03', tick: state.tick }] });
+  const ended = drive(v2.run, append(v2.run, v2.events, 'production.resumed'));
+  assert.equal(ended.state.fault, null);
+  assert.equal(ended.state.status, 'completed');
+  assert.deepEqual(ended.state.done, ['P01', 'P02', 'P04', 'P05', 'P06']);
+  assert.deepEqual(ended.state.isolated, ['P03']);
+  assert.equal(ended.events.filter(e => e.type === 'mes.track_in' && e.operation_id.startsWith('P03-')).length,
+    kept.filter(o => o.piece === 'P03').length, '取消的工序沒有進站');
+  assert.equal(ended.state.counts.trackIn, 42 - 7 + kept.filter(o => o.piece === 'P03').length);
+});

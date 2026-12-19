@@ -7,7 +7,8 @@
 //   辨識 {批次}:{工序}:recognition:{第幾次}、報工 {批次}:{工序}:track_in|track_out，其餘 {批次}:{種類}:{seq}。
 // ID 不含排程版本：改排前送出、改排後才回來的進站不會變成第二筆。
 //
-// 只算當前批次（訂單＋production_run_id）與當前排程版本的事件；前批、舊版與重複的只計數，供呼叫端核對原交易。
+// 只算當前批次（訂單＋production_run_id）的事件，而且事件帶的排程版本要是它入帳當時生效的那一版；
+// 前批、舊版與重複的只計數，供呼叫端核對原交易。改排前合法入帳的實績在改排後照算（CR-01）。
 
 export const DEFAULT_SETTINGS = Object.freeze({
   recognitionRetries: 2, // 無法確認時重讀幾次（最多讀 3 次）
@@ -29,12 +30,18 @@ export function operationsOf(sim) {
 }
 
 // type Run = { id, orderId, recipeCode, date, scenario, settings, revisions: Revision[] }
-// type Revision = { revision, operations, durationTicks }；最後一版是當前版本
+// type Revision = { revision, effectiveSeq, effectiveTick, operations, durationTicks, isolate: { piece, tick }[] }
+//   第 1 版從頭生效。之後每一版由一筆 schedule.revised 事件發布：effectiveSeq 是那筆事件的 seq，
+//   effectiveTick 是它的 sim_tick；isolate 是到這一版為止累計隔離的工件。最後一版是最新版本。
 export function newRun({ id, orderId, date, sim, scenario, settings = DEFAULT_SETTINGS }) {
   return { id, orderId, recipeCode: sim.config.recipe.code, date, scenario, settings,
-    revisions: [{ revision: 1, operations: operationsOf(sim), durationTicks: sim.durationTicks }] };
+    revisions: [{ revision: 1, effectiveSeq: 1, effectiveTick: 0, operations: operationsOf(sim), durationTicks: sim.durationTicks, isolate: [] }] };
 }
 const current = run => run.revisions.at(-1);
+// 第 seq 筆事件入帳時生效的版本
+const effectiveAt = (run, seq) => run.revisions.findLast((r, i) => i === 0 || r.effectiveSeq <= seq);
+// 摺疊到 state 為止生效的版本：關卡、工序與結束 tick 都看它
+const inEffect = (run, state) => run.revisions.find(r => r.revision === state.revision);
 
 const NATURAL_KEY = {
   'recognition.completed': e => `${e.operation_id}:recognition:${e.attempt}`,
@@ -51,7 +58,7 @@ export function makeEvent(run, seq, type, fields, now = new Date()) {
 // 'current' | 'other_batch' | 'other_revision'
 export function belongs(run, event) {
   if (event.order_id !== run.orderId || event.production_run_id !== run.id) return 'other_batch';
-  return event.schedule_revision === current(run).revision ? 'current' : 'other_revision';
+  return event.schedule_revision === effectiveAt(run, event.seq).revision ? 'current' : 'other_revision';
 }
 
 const RESULTS = ['match', 'mismatch', 'unreadable', 'low_confidence'];
@@ -59,19 +66,22 @@ const FINAL = new Set(['completed', 'terminated']);
 const RECOGNITION_STOP = new Set(['mismatch', 'unconfirmed']);
 
 // 停線原因排除了沒：辨識造成的停線要等該工序最後一次辨識一致（換件或重新辨識）
-function causeCleared(state) {
+// 隔離了那一件也算排除
+function causeCleared(run, state) {
   const { interlock } = state;
   if (!RECOGNITION_STOP.has(interlock.reason)) return true;
-  return state.operations[interlock.operation_id]?.recognitions.at(-1)?.result === 'match';
+  const op = interlock.operation_id;
+  if ((inEffect(run, state).isolate ?? []).some(x => op.startsWith(`${x.piece}-`))) return true;
+  return state.operations[op]?.recognitions.at(-1)?.result === 'match';
 }
 const whileRunning = (run, state) => state.status === 'running' ? null : 'not_running';
 // 現在卡在哪個 tick 的關卡：還沒過的關卡裡最早的；全部過了是 null
 const gateTick = (run, state) => openGates(run, state)[0]?.tick ?? null;
-const planned = (run, id) => current(run).operations.find(op => op.id === id);
+const planned = (run, state, id) => inEffect(run, state).operations.find(op => op.id === id);
 
 // 關卡事件（辨識、進站、出站）：工序在這一版、站點相符、關卡就是現在這一道、前面該做的都做了
 function gateProblem(run, state, event) {
-  const op = planned(run, event.operation_id);
+  const op = planned(run, state, event.operation_id);
   if (!op) return 'unknown_operation';
   const progress = state.operations[op.id];
   if (event.station !== op.station) return 'wrong_station';
@@ -86,13 +96,30 @@ function gateProblem(run, state, event) {
   // 進站：自己這道辨識一致，而且同一 tick 其他還沒進站的工序也都讀完且一致（主企劃 7.1 第 3 點）
   const matched = id => state.operations[id].recognitions.at(-1)?.result === 'match';
   if (!matched(op.id)) return 'not_matched';
-  const sameTick = current(run).operations.filter(o => o.start === tick && !state.operations[o.id].trackIn);
+  const sameTick = inEffect(run, state).operations.filter(o => o.start === tick && !state.operations[o.id].trackIn);
   return sameTick.every(o => matched(o.id)) ? null : 'gate_unconfirmed';
 }
 // 其他事件：時鐘不倒退，也不跨過還沒過的關卡
 function timeProblem(run, state, event) {
   if (event.sim_tick < state.tick) return 'time_backwards';
-  return event.sim_tick > (gateTick(run, state) ?? current(run).durationTicks) ? 'past_gate' : null;
+  return event.sim_tick > (gateTick(run, state) ?? inEffect(run, state).durationTicks) ? 'past_gate' : null;
+}
+// 改排：只在停線中、停線的那個 tick 發布，版本接續；已報工的工序在新版必須原樣保留（隔離件除外），
+// 進行中的保留站點與起點（主企劃 7.1.1：已完成實績不變，進行中的工序保留進度）
+function revisionProblem(run, state, event) {
+  if (state.status !== 'stopped') return 'not_stopped';
+  if (event.sim_tick !== state.tick) return 'not_at_stop';
+  const next = run.revisions.find(r => r.revision === event.revision);
+  if (event.revision !== state.revision + 1 || next?.effectiveSeq !== event.seq || next.effectiveTick !== event.sim_tick)
+    return 'revision_mismatch';
+  const isolated = new Set((next.isolate ?? []).map(x => x.piece));
+  const kept = new Map(next.operations.map(op => [op.id, op]));
+  for (const op of inEffect(run, state).operations) {
+    const { trackIn, trackOut } = state.operations[op.id], now = kept.get(op.id);
+    if (!trackIn || isolated.has(op.piece)) continue;
+    if (!now || now.station !== op.station || now.start !== op.start || (trackOut && now.end !== op.end)) return 'history_changed';
+  }
+  return null;
 }
 const GATE_EVENTS = new Set(['recognition.completed', 'mes.track_in', 'mes.track_out']);
 
@@ -103,10 +130,11 @@ const RULES = {
   'mes.track_in': whileRunning,
   'mes.track_out': whileRunning,
   'interlock.raised': whileRunning,
-  'production.resumed': (run, state) => state.status !== 'stopped' ? 'not_stopped' : causeCleared(state) ? null : 'cause_unresolved',
+  'production.resumed': (run, state) => state.status !== 'stopped' ? 'not_stopped' : causeCleared(run, state) ? null : 'cause_unresolved',
+  'schedule.revised': revisionProblem,
   'production.terminated': () => null,
   'production.completed': (run, state, event) => whileRunning(run, state) ?? (openGates(run, state).length ? 'gates_open'
-    : event.sim_tick === current(run).durationTicks ? null : 'not_at_end'),
+    : event.sim_tick === inEffect(run, state).durationTicks ? null : 'not_at_end'),
 };
 // seq 由批次帳依寫入順序連號給，從 1 起：跳號表示少了一筆，重號表示兩筆搶同一個位置
 const seqProblem = (state, event) => event.seq === state.seq + 1 ? null : event.seq > state.seq + 1 ? 'missing_seq' : 'seq_taken';
@@ -134,12 +162,14 @@ function apply(state, event) {
   else if (event.type === 'production.resumed') { state.status = 'running'; state.interlock = null; }
   else if (event.type === 'production.terminated') state.status = 'terminated';
   else if (event.type === 'production.completed') state.status = 'completed';
+  else if (event.type === 'schedule.revised') state.revision = event.revision;
 }
 
 // 回 { status, tick, seq, operations, interlock, done, counts, ignored, fault }；seq 是最後一筆入帳事件的序號
 //   status：ready 還沒開始、running、stopped 停線中、completed、terminated（後兩者是終態）
 //   operations[id] = { recognitions: 事件（依 seq）, trackIn, trackOut }
-//   done：最後一道出站成功的工件（主企劃 7.1 第 4 點）
+//   revision：摺疊到最後生效的排程版本；operations 含各版出現過的工序（ID 改排不換），關卡只看生效版本
+//   done：配方最後一道出站成功的工件（主企劃 7.1 第 4 點）；isolated：隔離的工件
 //   fault：第一筆不合法的事件 { event_id, seq, reason }；有 fault 時狀態停在它之前，nextAction 回 null
 export function foldRun(run, events) {
   const ignored = { duplicate: 0, other_batch: 0, other_revision: 0 }, unique = new Map();
@@ -149,9 +179,9 @@ export function foldRun(run, events) {
     if (seen) ignored.duplicate++;
     if (!seen || event.seq < seen.seq) unique.set(event.event_id, event);
   }
-  const { operations: plan } = current(run);
-  const operations = Object.fromEntries(plan.map(op => [op.id, { recognitions: [], trackIn: false, trackOut: false }]));
-  const state = { status: 'ready', tick: 0, seq: 0, operations, interlock: null, fault: null };
+  const every = run.revisions.flatMap(r => r.operations);
+  const operations = Object.fromEntries(every.map(op => [op.id, { recognitions: [], trackIn: false, trackOut: false }]));
+  const state = { status: 'ready', tick: 0, seq: 0, revision: run.revisions[0].revision, operations, interlock: null, fault: null };
   const ordered = [...unique.values()].sort((a, b) => a.seq - b.seq || a.event_id.localeCompare(b.event_id));
   for (const event of ordered) {
     // 舊版排程的事件佔著 seq，但不推進，只計數供核對原交易
@@ -161,21 +191,22 @@ export function foldRun(run, events) {
     if (stale) { state.seq = event.seq; ignored.other_revision++; }
     else apply(state, event);
   }
-  const last = new Map();
-  for (const op of plan) if (!(last.get(op.piece)?.index > op.index)) last.set(op.piece, op);
+  // 完工看配方的最後一道（第 1 版排了全部工序），不看改排後剩下的路線：隔離件的路線變短也不算完工
+  const isolated = (inEffect(run, state).isolate ?? []).map(x => x.piece).sort(), last = new Map();
+  for (const op of run.revisions[0].operations) if (!(last.get(op.piece)?.index > op.index)) last.set(op.piece, op);
   const done = [...last.values()].filter(op => operations[op.id].trackOut).map(op => op.piece).sort();
   const all = Object.values(operations), recognitions = all.flatMap(op => op.recognitions);
   const counts = {
     recognition: Object.fromEntries(RESULTS.map(r => [r, recognitions.filter(e => e.result === r).length])),
     trackIn: all.filter(op => op.trackIn).length, trackOut: all.filter(op => op.trackOut).length,
   };
-  const { status, tick, seq, interlock, fault } = state;
-  return { status, tick, seq, operations, interlock, done, counts, ignored, fault };
+  const { status, tick, seq, revision, interlock, fault } = state;
+  return { status, tick, seq, revision, operations, interlock, done, isolated, counts, ignored, fault };
 }
 
 // 每道工序兩道關卡：加工起點進站、加工終點出站。同一 tick 先出站再進站。
 function openGates(run, state) {
-  const gates = current(run).operations.flatMap(op => [
+  const gates = inEffect(run, state).operations.flatMap(op => [
     { tick: op.start, kind: 'track_in', operation: op }, { tick: op.end, kind: 'track_out', operation: op }]);
   const passed = g => state.operations[g.operation.id][g.kind === 'track_in' ? 'trackIn' : 'trackOut'];
   return gates.filter(g => !passed(g))
@@ -192,7 +223,7 @@ function openGates(run, state) {
 export function nextAction(run, state) {
   if (state.status !== 'running' || state.fault) return null;
   const open = openGates(run, state);
-  if (!open.length) return { kind: 'complete', tick: current(run).durationTicks };
+  if (!open.length) return { kind: 'complete', tick: inEffect(run, state).durationTicks };
   const tick = open[0].tick, here = open.filter(g => g.tick === tick);
   for (const { operation } of here.filter(g => g.kind === 'track_in')) {
     const seen = state.operations[operation.id].recognitions, last = seen.at(-1)?.result;
