@@ -58,3 +58,27 @@ test('targets are steps and pieces resolved per batch, and missing ones are repo
   assert.deepEqual(missingTargets(wire, opsOf('SO-002')), [{ step: 'WIRE', piece: 'P03' }]);
   assert.deepEqual(missingTargets(one('swap', { actual_piece: 'P04' }), opsOf('SO-002')), []);
 });
+
+// CR-06：同一工件同一道疊加多種注入，結果與注入順序無關；讀不到優先，字元混淆只作用在讀得到的字串
+test('stacked injections give the same reading in any order, and unreadable wins over the others', () => {
+  const grind = p03('GRIND'), at = { step: 'GRIND', piece: 'P03' };
+  const orders = list => list.length < 2 ? [list] : list.flatMap((x, i) => orders(list.filter((_, j) => j !== i)).map(rest => [x, ...rest]));
+  const kinds = ['unreadable', 'ocr_confusion', 'low_confidence'];
+  for (const target of [undefined, 'ocr', 'datamatrix']) {
+    for (const attempt of [1, 2, 3]) {
+      const readings = orders(kinds).map(list => {
+        const scenario = { name: 'stack', seed: 5, inject: list.map(kind => ({ at, kind, times: kind === 'unreadable' ? 1 : 2,
+          ...(kind === 'unreadable' && target && { target }) })) };
+        return read(scenario, grind, attempt);
+      });
+      for (const r of readings) assert.deepEqual(r, readings[0], `${target} ${attempt}`);
+      const [r] = readings, result = verdict(r, grind).result;
+      if (attempt === 1 && target !== 'datamatrix') assert.deepEqual(r.ocr, { text: null, confidence: 0 });
+      if (attempt === 1 && target !== 'ocr') assert.deepEqual(r.datamatrix, { text: null, confidence: 0 });
+      if (attempt === 1 && target === 'datamatrix') assert.equal(r.ocr.text, 'PO3', '另一欄照樣混淆');
+      if (attempt === 1) assert.equal(result, 'unreadable');
+      if (attempt === 2) assert.equal(r.ocr.text, 'PO3', '讀不到只注入 1 次，第 2 次只剩混淆與低信心');
+      if (attempt === 3) assert.equal(result, 'match');
+    }
+  }
+});

@@ -10,8 +10,9 @@
 import { pieceCode } from './recognition.js';
 
 export const BASELINE = Object.freeze({ name: 'baseline', seed: 1, inject: Object.freeze([]) });
-// 依讀取次數生效的注入
-const PER_ATTEMPT = new Set(['unreadable', 'low_confidence', 'ocr_confusion']);
+// 依讀取次數生效的注入，陣列順序就是套用順序
+const APPLY_ORDER = ['ocr_confusion', 'low_confidence', 'unreadable'];
+const PER_ATTEMPT = new Set(APPLY_ORDER);
 const CONFUSABLE = { 0: 'O', 1: 'I', 8: 'B' };
 
 // [0,1) 的雜湊值：同一組字串永遠同一個值，跟呼叫順序無關
@@ -43,8 +44,10 @@ export function readingFor({ scenario, operation, attempt, code, date, replaced 
   const key = `${scenario.seed}:${operation.id}:${attempt}`, actual = actualPiece(scenario, operation, replaced);
   let datamatrix = { text: pieceCode(code, actual, date), confidence: between(0.93, 0.99, `${key}:dm`) };
   let ocr = { text: actual, confidence: between(0.86, 0.96, `${key}:ocr`) };
-  for (const x of injectionsAt(scenario, operation)) {
-    if (!PER_ATTEMPT.has(x.kind) || attempt > (x.times ?? 1)) continue;
+  // 依固定順序套用，跟情境裡的注入順序無關：先混淆、再壓低信心，讀不到最後蓋掉同一欄（讀不到優先）
+  const active = injectionsAt(scenario, operation).filter(x => PER_ATTEMPT.has(x.kind) && attempt <= (x.times ?? 1))
+    .sort((a, b) => APPLY_ORDER.indexOf(a.kind) - APPLY_ORDER.indexOf(b.kind));
+  for (const x of active) {
     const hits = field => (x.target ?? 'both') === 'both' || x.target === field;
     if (x.kind === 'unreadable') {
       if (hits('datamatrix')) datamatrix = { text: null, confidence: 0 };
