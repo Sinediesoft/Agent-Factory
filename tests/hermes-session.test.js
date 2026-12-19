@@ -6,7 +6,7 @@ import test from 'node:test';
 import { defaultResources, restoreFactoryLayout } from '../src/factory-layout.js';
 import { createHermesSession } from '../src/hermes-session.js';
 import { planTimes } from '../src/hermes-timing.js';
-import { createBatchReceiver } from '../src/production-events.js';
+import { foldRun, makeEvent } from '../src/production-run.js';
 import { MemoryStorage } from './memory-storage.js';
 
 const encoder = new TextEncoder();
@@ -279,26 +279,28 @@ test('stop, timeout, a lost cursor, a reused request id and a refused result eac
 
 test('production events keep their own state while Hermes queues, drops or stops, and stopping sends no production command', async t => {
   const world = setup(t), { session, fake } = world;
-  const batch = { order_id: 'SO-002', production_run_id: 'prod-002', schedule_revision: 1 };
-  const receiver = createBatchReceiver(batch);
-  const event = (id, over) => ({ event_id: id, ...batch, operation_id: 'P03-ROUGH-01', type: 'recognition.completed', ...over });
+  const op = { id: 'P03-ROUGH-01', piece: 'P03', step: 'ROUGH', index: 1, station: 'CNC-L01', start: 10, end: 20 };
+  const batch = { id: 'prod-002', orderId: 'SO-002', revisions: [{ revision: 1, operations: [op], durationTicks: 30 }] };
+  const event = (seq, type, over = {}) => ({ ...makeEvent(batch, seq, type, { sim_tick: 10, operation_id: op.id, attempt: 1, result: 'match' }), ...over });
   await session.start();
   const runId = await ask(world, '規劃 SO-003');
   fake.emit(runId, 'queued', { ahead: 1 });
   await until(() => session.state.run.phase === 'queued');
   fake.drop(runId); // Hermes 排隊中又斷線，生產回應照常進來
 
-  const verdicts = [
-    receiver.receive(event('e1')),
-    receiver.receive(event('old-1', { order_id: 'SO-001', production_run_id: 'prod-001' })), // 前批 P03 的辨識
-    receiver.receive(event('e2', { type: 'mes.track_in' })),
-    receiver.receive(event('e2', { type: 'mes.track_in' })), // 同次報工重送
-    receiver.receive(event('old-2', { production_run_id: 'prod-001', type: 'mes.track_out' })), // 前批延遲的報工
-    receiver.receive(event('e3', { schedule_revision: 0, type: 'mes.track_out' })), // 舊版排程
+  const events = [
+    event(1, 'recognition.completed'),
+    event(2, 'recognition.completed', { order_id: 'SO-001', production_run_id: 'prod-001' }), // 前批 P03 的辨識
+    event(3, 'mes.track_in'),
+    event(3, 'mes.track_in'), // 同次報工重送
+    event(4, 'mes.track_out', { production_run_id: 'prod-001' }), // 前批延遲的報工
+    event(5, 'mes.track_out', { schedule_revision: 0 }), // 舊版排程
   ];
-  assert.deepEqual(verdicts, ['applied', 'other_batch', 'applied', 'duplicate', 'other_batch', 'other_revision']);
-  const progress = receiver.progress();
-  assert.deepEqual(progress, { 'P03-ROUGH-01': ['recognition.completed', 'mes.track_in'] });
+  const progress = foldRun(batch, events);
+  assert.deepEqual(progress.ignored, { duplicate: 1, other_batch: 2, other_revision: 1 });
+  assert.equal(progress.operations[op.id].recognitions.length, 1);
+  assert.equal(progress.operations[op.id].trackIn, true);
+  assert.equal(progress.operations[op.id].trackOut, false);
 
   await until(() => fake.connected(runId));
   await session.stop();
@@ -306,7 +308,7 @@ test('production events keep their own state while Hermes queues, drops or stops
   await until(() => !session.active());
   assert.deepEqual(fake.requests.filter(r => r.method !== 'GET').map(r => `${r.method} ${r.path}`),
     ['POST /conversations', `POST /conversations/conv-1/messages`, `POST /runs/${runId}/stop`]);
-  assert.deepEqual(receiver.progress(), progress);
+  assert.deepEqual(foldRun(batch, events), progress);
 });
 
 test('the plan timeline keeps its start through reconnects and a second tool call', async t => {

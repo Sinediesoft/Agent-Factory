@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { ORDERS } from '../src/config.js';
+import { factoryConfig, restoreFactoryLayout } from '../src/factory-layout.js';
+import { operationsOf } from '../src/production-run.js';
+import { judge } from '../src/recognition.js';
+import { BASELINE, actualPiece, missingTargets, readingFor } from '../src/scenario-readings.js';
+import { buildSimulation } from '../src/sim.js';
+
+const opsOf = orderId => operationsOf(buildSimulation(factoryConfig(restoreFactoryLayout(null), ORDERS[orderId])));
+const so1 = opsOf('SO-001');
+const p03 = step => so1.find(op => op.piece === 'P03' && op.step === step);
+const read = (scenario, operation, attempt = 1, replaced = false) =>
+  readingFor({ scenario, operation, attempt, code: 'PM6', date: '20261219', replaced });
+const verdict = (reading, operation) => judge(reading, { code: 'PM6', piece: operation.piece, date: '20261219' });
+const one = (kind, extra = {}) => ({ name: kind, seed: 7, inject: [{ at: { step: 'GRIND', piece: 'P03' }, kind, ...extra }] });
+
+test('the same seed gives the same readings, and baseline readings all match', () => {
+  for (const op of so1) {
+    assert.deepEqual(read(BASELINE, op), read(BASELINE, op));
+    assert.equal(verdict(read(BASELINE, op), op).result, 'match', op.id);
+    assert.equal(verdict(read({ ...BASELINE, seed: 99 }, op), op).result, 'match', op.id);
+  }
+  const confidences = seed => so1.map(op => read({ ...BASELINE, seed }, op).datamatrix.confidence).join();
+  assert.notEqual(confidences(1), confidences(99));
+});
+
+test('an injection affects only its step and piece, and only as many reads as it says', () => {
+  const grind = p03('GRIND'), wire = p03('WIRE');
+  const once = one('unreadable'), thrice = one('unreadable', { times: 3 });
+  assert.equal(verdict(read(once, grind, 1), grind).result, 'unreadable');
+  assert.equal(verdict(read(once, grind, 2), grind).result, 'match');
+  assert.deepEqual([1, 2, 3, 4].map(n => verdict(read(thrice, grind, n), grind).result),
+    ['unreadable', 'unreadable', 'unreadable', 'match']);
+  assert.equal(verdict(read(once, wire, 1), wire).result, 'match');
+  const ocrOnly = read(one('unreadable', { target: 'ocr' }), grind);
+  assert.equal(ocrOnly.ocr.text, null);
+  assert.ok(ocrOnly.datamatrix.text);
+  assert.equal(verdict(read(one('low_confidence'), grind), grind).result, 'low_confidence');
+  assert.equal(verdict(read(one('ocr_confusion'), grind), grind).result, 'unreadable');
+  assert.equal(read(one('ocr_confusion'), grind).ocr.text, 'PO3');
+});
+
+test('a swapped piece reads as the other piece until it is replaced', () => {
+  const grind = p03('GRIND'), swap = one('swap', { actual_piece: 'P04' });
+  assert.equal(actualPiece(swap, grind), 'P04');
+  for (const attempt of [1, 2, 3]) {
+    const out = verdict(read(swap, grind, attempt), grind);
+    assert.equal(out.result, 'mismatch');
+    assert.deepEqual(out.read, { datamatrix: 'P04', ocr: 'P04' });
+  }
+  assert.equal(verdict(read(swap, grind, 4, true), grind).result, 'match');
+});
+
+test('targets are steps and pieces resolved per batch, and missing ones are reported', () => {
+  const wire = { name: 'swap-at-wire', seed: 42, inject: [{ at: { step: 'WIRE', piece: 'P03' }, kind: 'swap', actual_piece: 'P04' }] };
+  assert.deepEqual(missingTargets(wire, so1), []);
+  assert.deepEqual(missingTargets(wire, opsOf('SO-002')), [{ step: 'WIRE', piece: 'P03' }]);
+  assert.deepEqual(missingTargets(one('swap', { actual_piece: 'P04' }), opsOf('SO-002')), []);
+});
