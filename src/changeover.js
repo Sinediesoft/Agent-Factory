@@ -8,7 +8,10 @@
 // 計時（主企劃 11.5.1）用瀏覽器單調時鐘，時間點依換線代號（showcase.id#第幾單）記在 timeline，每個只記第一次，
 // 所以重新整理、Hermes 重連或下一個工具呼叫都不會讓計時歸零：
 //   batch_done 前批完成（第一單是按下開始，初次建線另計）→ plan_ready 方案可確認 → confirmed 按下確認套用
-//   → producing 新批可生產：MES 確認這一批的第 1 版派工，而且辨識相機就緒（P4-3，D7）
+//   → producing 新批可生產＝下面四個裡最後完成的那個（P4-5，11.5.1「套用至可生產」），四個各自記時間：
+//      layout 新布局生效（套用寫進正式布局、3D 換好）、cameras 辨識相機就緒（D7）、dispatched MES 確認第 1 版派工、
+//      screens 看板與甘特圖切到新批
+// 切到新批的那一刻另記切單核對（host.switchCheck），換線後對前一批注入遲到回應（host.injectStale），都給驗收匯出用。
 import { ORDERS } from './config.js';
 import { catalog, groupOf } from './factory-layout.js';
 import { mark } from './hermes-timing.js';
@@ -61,7 +64,8 @@ export function changeoverRecord(before, after) {
 
 // 一段換線的耗時（毫秒）。還沒結束的段落算到 now；now 為 null 時沒發生的段落是 null。
 // planning 自動規劃（前批完成到方案可確認）、waiting 等使用者確認（不計入）、applying 套用至可生產、
-// total 換線總耗時（扣掉 waiting）、gross 沒扣的總時間。
+// total 換線總耗時（扣掉 waiting）、gross 沒扣的總時間。ready：套用至可生產的四項各自從按下確認起算（沒完成的是 null）
+export const READY_POINTS = Object.freeze(['layout', 'cameras', 'dispatched', 'screens']);
 export function changeoverTimes(timeline, key, now = null) {
   const at = point => timeline.find(m => m.request === key && m.point === point && m.call === null)?.at ?? null;
   const start = at('batch_done'), ready = at('plan_ready'), confirmed = at('confirmed'), producing = at('producing');
@@ -69,6 +73,7 @@ export function changeoverTimes(timeline, key, now = null) {
   const gross = span(start, producing), waiting = ready === null ? null : span(ready, confirmed);
   return {
     planning: span(start, ready ?? confirmed), waiting, applying: span(confirmed, producing),
+    ready: Object.fromEntries(READY_POINTS.map(p => [p, confirmed === null || at(p) === null ? null : at(p) - confirmed])),
     total: gross === null ? null : gross - (waiting ?? 0), gross, done: producing !== null,
   };
 }
@@ -166,8 +171,11 @@ export function applyPlan(plan, { showcase = null, production = null, commit = (
 //   pick(index)                     方案表選用這一列（寫進草稿、播動畫），回錯誤字串或 null
 //   status()                        { dirty, problems, busy, planning, draft, appliedOrder, batch, comparison }
 //                                   planning：規劃者（Hermes 或工具腳本）還在跑；draft：目前的草稿（plan-state.js 的 Draft）
-//                                   batch：目前的正式批次 { id, orderId, status, published, cameras } 或 null（cameras：辨識相機就緒）
+//                                   batch：目前的正式批次 { id, orderId, status, published, cameras, screens } 或 null
+//                                   （cameras：辨識相機就緒；screens：看板與甘特圖已經切到這一批）
 //   produce()                       這一單的批次第 1 版派工確認後自動開始生產
+//   switchCheck()                   切到新批那一刻各畫面的狀態（evidence.js 的 switchProblems 看的形狀），沒有時回 null
+//   injectStale(runId)              開發用：對前一批送遲到的辨識與 MES 重送，回 Promise<結果>（production-driver.js）
 // 套用後 app 建好批次要呼叫 bound(runId, orderId)：展示只認這一批的完成，不會把同訂單的舊批當成完成
 //   ready(request)                  方案可確認（hermes-timing 記 plan_ready）
 export function createShowcase({ storage, host, clock = () => performance.timeOrigin + performance.now(),
@@ -229,13 +237,37 @@ export function createShowcase({ storage, host, clock = () => performance.timeOr
     save();
   }
 
-  // 這一單綁定的批次：第 1 版派工確認就是新批可生產；完成帶下一單；終止就暫停
+  // 這一單綁定的批次：相機、派工、畫面都換好就是新批可生產；完成帶下一單；終止就暫停
   function followBatch() {
     const batch = host.status().batch;
     if (!state.runId || batch?.id !== state.runId) return;
-    if (batch.published >= 1 && batch.cameras) at('producing');
+    ready(batch);
     if (batch.status === 'completed') return nextBatch();
     if (batch.status === 'terminated') pause(`${orderId()} 的批次 ${batch.id} 已終止，按「重新規劃」重來這一單`);
+  }
+
+  // 套用至可生產的四項各記第一次；都到了，producing 記在最後那一項的時間（不是看到的時間）
+  function ready(batch) {
+    const when = point => state.timeline.find(m => m.request === key() && m.point === point && m.call === null)?.at ?? null;
+    if (when('producing') !== null) return;
+    const reached = { cameras: batch.cameras, dispatched: batch.published >= 1, screens: batch.screens };
+    const fresh = Object.keys(reached).filter(p => reached[p] && when(p) === null);
+    if (!fresh.length) return;
+    for (const point of fresh) at(point);
+    if (fresh.includes('screens')) state.records[state.index] = { ...state.records[state.index], switch: host.switchCheck?.() ?? null };
+    if (READY_POINTS.every(p => when(p) !== null)) mark(state.timeline, 'producing', key(), Math.max(...READY_POINTS.map(when)));
+    save();
+  }
+
+  // 換線之後（第 2、3 單）對前一批注入遲到的辨識與 MES 回應（11.5.2 兩次切單），結果記進這一單的換線紀錄
+  function injectStale(index) {
+    const previous = state.records[index - 1]?.runId, id = state.id;
+    if (!index || !previous || !host.injectStale) return;
+    host.injectStale(previous).then(result => {
+      if (state?.id !== id || !state.records[index]) return;
+      state.records[index] = { ...state.records[index], stale: result };
+      save();
+    });
   }
 
   function nextBatch() {
@@ -280,8 +312,9 @@ export function createShowcase({ storage, host, clock = () => performance.timeOr
     // applyPlan 通過檢查、正式布局已經換成 after；stats 是新正式布局的模擬結果（批次履歷用）
     applied(before, after, stats = null) {
       if (!state || !['confirm', 'paused'].includes(state.phase) || after.orderId !== orderId()) return;
-      at('plan_ready'); at('confirmed');
-      state.records[state.index] = { index: state.index, key: key(), request: state.requests[state.index] ?? null,
+      at('plan_ready'); at('confirmed'); at('layout');
+      const confirms = (state.records[state.index]?.confirms ?? 0) + 1;
+      state.records[state.index] = { index: state.index, key: key(), request: state.requests[state.index] ?? null, confirms,
         initial: state.index === 0, ...changeoverRecord(before, after),
         batch: stats && { pieces: stats.piecesDone, operations: stats.processCompletions, completedMinutes: Math.round(stats.completedAtMinutes * 10) / 10,
           lateMinutes: Math.max(0, Math.round((stats.completedAtMinutes - ORDERS[after.orderId].dueMinutes) * 10) / 10) } };
@@ -295,6 +328,7 @@ export function createShowcase({ storage, host, clock = () => performance.timeOr
       state.runId = runId;
       state.records[state.index] = { ...state.records[state.index], runId };
       save();
+      injectStale(state.index);
       followBatch();
     },
     discarded() {

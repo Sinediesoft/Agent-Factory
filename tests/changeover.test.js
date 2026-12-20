@@ -14,7 +14,7 @@ import { MemoryStorage } from './memory-storage.js';
 function world({ storage = new MemoryStorage(), plan: start } = {}) {
   let n = 0, now = 0;
   const w = { plan: start ?? restorePlan(null, { newId: () => `draft-${++n}`, now: new Date(0) }),
-    comparison: null, batch: null, runs: 0, produced: 0, busy: false, asked: [], ready: [], storage };
+    comparison: null, batch: null, runs: 0, produced: 0, busy: false, asked: [], ready: [], stale: [], storage };
   const newId = () => `draft-${++n}`;
   w.host = {
     beginOrder(orderId, { reset }) {
@@ -34,6 +34,8 @@ function world({ storage = new MemoryStorage(), plan: start } = {}) {
         comparison: w.comparison && { ...w.comparison, fresh: w.comparison.planId === planId(w.plan.draft) } };
     },
     produce() { w.produced++; },
+    switchCheck: () => ({ runId: w.batch.id }),
+    injectStale(runId) { w.stale.push(runId); return Promise.resolve({ runId, progressChanges: 0, oldViewable: true }); },
     ready(request) { w.ready.push(request); },
   };
   w.setClock = t => { now = t; };
@@ -55,7 +57,7 @@ function world({ storage = new MemoryStorage(), plan: start } = {}) {
   w.apply = ({ published = 1 } = {}) => {
     const out = w.tryApply();
     assert.equal(out.problems, undefined, String(out.problems));
-    w.batch = { id: `run-${++w.runs}`, orderId: w.plan.applied.orderId, status: 'ready', published, cameras: true };
+    w.batch = { id: `run-${++w.runs}`, orderId: w.plan.applied.orderId, status: 'ready', published, cameras: true, screens: true };
     w.showcase.bound(w.batch.id, w.batch.orderId);
     return out.result;
   };
@@ -126,8 +128,12 @@ test('the tool scripts plan, apply and replay the three orders with one confirma
     [['SO-001', 6, 42], ['SO-002', 6, 18], ['SO-003', 4, 24]]);
 
   // 計時：前批完成到方案可確認，等使用者確認的時間另列、不計入總耗時
-  assert.deepEqual(showcase.times(1), { planning: 3500, waiting: 1500, applying: 0, total: 3500, gross: 5000, done: true });
-  assert.deepEqual(showcase.times(2), { planning: 1000, waiting: 500, applying: 0, total: 1000, gross: 1500, done: true });
+  const instant = { layout: 0, cameras: 0, dispatched: 0, screens: 0 };
+  assert.deepEqual(showcase.times(1), { planning: 3500, waiting: 1500, applying: 0, ready: instant, total: 3500, gross: 5000, done: true });
+  assert.deepEqual(showcase.times(2), { planning: 1000, waiting: 500, applying: 0, ready: instant, total: 1000, gross: 1500, done: true });
+  // 驗收匯出用：每單確認一次、切到新批那一刻的核對、換線後對前一批注入的遲到回應（第一單沒有前一批）
+  assert.deepEqual(showcase.state.records.map(r => [r.confirms, r.switch.runId]), [[1, 'run-1'], [1, 'run-2'], [1, 'run-3']]);
+  assert.deepEqual(w.stale, ['run-1', 'run-2']);
   assert.equal(showcase.times(0).planning, 3000); // 初次建線從按下開始算
 });
 
@@ -146,7 +152,8 @@ test('the changeover timer keeps its start through a reload, a repeated settle a
   reloaded.tick();
   assert.equal(reloaded.times(1, 14000).planning, 4000);
   assert.deepEqual(changeoverTimes(reloaded.state.timeline, reloaded.key(1)),
-    { planning: null, waiting: null, applying: null, total: null, gross: null, done: false });
+    { planning: null, waiting: null, applying: null, ready: { layout: null, cameras: null, dispatched: null, screens: null },
+      total: null, gross: null, done: false });
 
   // 重整前 Hermes 已經答完：resume 補看結果，同一個結果報兩次只算一次
   w.showcase = reloaded;
@@ -290,12 +297,12 @@ test('CR-04: outside the showcase an order may still keep idle machines', () => 
   assert.deepEqual([out.problems, w.plan.applied.orderId], [undefined, 'SO-002']);
 });
 
-test('P3-3: the next order waits for this order\'s own batch to complete; MES confirming version 1 and the capture cameras being ready is when it can produce', () => {
+test('P4-5: the next order waits for this order\'s own batch to complete; it can produce once the layout, the cameras, MES version 1 and the board and Gantt chart are all switched', () => {
   const w = world(), { showcase } = w;
   w.setClock(1000); showcase.start();
   w.setClock(2000); w.plan_();
   // 前一次展示留下的 SO-001 批次已經完成：還沒綁定新批之前不能當成這一單完成
-  w.batch = { id: 'old', orderId: 'SO-001', status: 'completed', published: 1, cameras: true };
+  w.batch = { id: 'old', orderId: 'SO-001', status: 'completed', published: 1, cameras: true, screens: true };
   w.setClock(3000);
   const out = w.tryApply();
   assert.equal(out.problems, undefined);
@@ -303,14 +310,21 @@ test('P3-3: the next order waits for this order\'s own batch to complete; MES co
   showcase.tick();
   assert.deepEqual([showcase.state.phase, w.asked.length], ['producing', 1]);
   // 新批建好但第 1 版還沒確認：還不算可生產
-  w.batch = { id: 'run-new', orderId: 'SO-001', status: 'ready', published: 0, cameras: false };
+  w.batch = { id: 'run-new', orderId: 'SO-001', status: 'ready', published: 0, cameras: false, screens: false };
   showcase.bound('run-new', 'SO-001');
   assert.equal(showcase.times(0, 4000).done, false);
   // 派工確認了但辨識相機還在試拍（P4-3）：也還不算可生產
   w.setClock(4500); w.batch = { ...w.batch, published: 1 }; showcase.tick();
   assert.equal(showcase.times(0, 4500).done, false);
   w.setClock(4800); w.batch = { ...w.batch, cameras: true }; showcase.tick();
-  assert.equal(showcase.times(0).applying, 1800, '確認套用到派工確認與相機就緒兩者中較晚的那個');
+  assert.equal(showcase.times(0, 4800).done, false, '看板與甘特圖還沒切到新批');
+  assert.equal(showcase.state.records[0].switch, undefined);
+  // 開始生產、看板與甘特圖切到新批（P4-5）：四項裡最後一個，套用至可生產記在它的時間
+  w.setClock(5200); w.batch = { ...w.batch, status: 'running', screens: true }; showcase.tick();
+  w.setClock(9000); showcase.tick();
+  assert.equal(showcase.times(0).applying, 2200, '確認套用到四項中最晚的那個，不是之後再看到的時間');
+  assert.deepEqual(showcase.times(0).ready, { layout: 0, cameras: 1800, dispatched: 1500, screens: 2200 });
+  assert.deepEqual(showcase.state.records[0].switch, { runId: 'run-new' }, '切到新批那一刻記一次核對');
   assert.equal(showcase.state.records[0].runId, 'run-new');
   // 停線不跳單；終止就暫停
   w.batch = { ...w.batch, status: 'stopped' }; showcase.tick();

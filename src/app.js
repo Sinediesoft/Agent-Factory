@@ -1296,9 +1296,8 @@ async function createBatch(autoStart=false){
   const scenario=presetScenario(scenarioName,operationsOf(live.run));
   const {id,date,...input}=newRun({id:'new',orderId:plan.applied.orderId,date:'',sim:live.run,scenario});
   const run=await production.create({...input,recipeVersion:plan.applied.recipeVersion,layout:plan.applied.layout,
-    resources:plan.applied.resources},{autoStart});
-  if(run)showcase?.bound(run.id,run.orderId);
-  else if(showcase?.state?.phase==='producing')showcase.pause(production.error);
+    resources:plan.applied.resources},{autoStart,onOpen:run=>showcase?.bound(run.id,run.orderId)});
+  if(!run&&showcase?.state?.phase==='producing')showcase.pause(production.error);
 }
 // 資源面板改的是草稿的場地、庫存與單價，跟拖模組一樣讓版號加一、試算重跑
 function editResources(resources){plan=editDraft(plan,{resources});applyProblems=[];savePlan();redraw();}
@@ -1470,7 +1469,8 @@ hermes=mountHermesPanel({enabled:import.meta.env.DEV,draft:toolDraft,commit:edit
 function agentTool(name,args={}){const out=runTool(name,toolDraft(),args);
   if(out.change)editByHermes(out.change);if(out.comparison)optionTable.show(out.comparison);return out;}
 // latency：各批的更新延遲樣本與摘要；gantt：目前甘特圖的數量（瀏覽器驗收用）
-if(import.meta.env.DEV)window.agentFactory={tool:agentTool,
+// exportRound：匯出這一輪三單展示的驗收紀錄；injectStale(舊批)：對舊批注入遲到回應（P4-5）
+if(import.meta.env.DEV)window.agentFactory={tool:agentTool,exportRound,injectStale:runId=>production.injectStale(runId),
   latency:()=>({samples:Object.fromEntries(latencySamples),summary:Object.fromEntries([...latencySamples].map(([id,v])=>[id,latencySummary(v)]))}),
   gantt:()=>ganttNow&&{heading:ganttNow.heading,...ganttCounts(ganttNow)}};
 
@@ -1502,6 +1502,37 @@ function askHermes(index){
   const request=hermes.send(planningMessage(index));
   return request?{request}:{error:'Hermes 還在處理上一個請求，等它結束（或按 Hermes 面板的停止）再按「重新規劃」'};
 }
+// 看板與甘特圖都在看這一批（沒有切去回看別批）：三單展示「套用至可生產」的最後一項（P4-5）
+const screensOn=runId=>!viewedRun&&boardView()?.run.id===runId&&Boolean(ganttNow?.heading.includes(runId));
+// 切到新批那一刻各畫面的狀態（11.5.2 兩次切單；evidence.js 的 switchProblems 核對）
+function switchCheck(){
+  const batch=production.batch,run=batch.run,view=boardView(),pip=$('vision-pip-img').getAttribute('src');
+  return {runId:run.id,orderId:run.orderId,revision:batch.state.revision,quantity:ORDERS[run.orderId].quantity,
+    stations:Object.keys(batchRun(run,1).config.stations),
+    cameras:{runId:production.cameras?.runId??null,ready:production.cameras?.ready===true,stations:captureRig.bound},
+    mes:{published:batch.state.published},
+    board:{runId:view?.run.id??null,orderId:view?.run.orderId??null,revision:view?.state.revision??null,done:view?.state.done.length??null,
+      recognitions:view?Object.values(view.state.counts.recognition).reduce((a,n)=>a+n,0):null},
+    gantt:{heading:ganttNow?.heading??null,revision:ganttNow?.revision??null,actual:ganttNow?ganttCounts(ganttNow).actual:null},
+    pip:{stale:pip&&!pip.includes(run.id)?1:0}};
+}
+// 匯出這一輪（P4-5）：瀏覽器這半邊是計時、換線紀錄、切單核對、遲到回應與更新延遲樣本，
+// dev server 補上批次帳、MES 實績、布局與庫存清冊，寫進 .local/evidence/{展示 ID}/
+async function exportRound(){
+  const st=showcase.state;
+  if(!st)return {ok:false,code:'no_showcase',message:'還沒開始三單展示'};
+  const records=st.records.filter(Boolean),runs=new Set(records.map(r=>r.runId).filter(Boolean));
+  const start=st.timeline.find(m=>m.point==='batch_done'&&m.request===showcase.key(0))?.at;
+  const body={id:st.id,phase:st.phase,startedAt:start?new Date(start).toISOString():null,userAgent:navigator.userAgent,
+    settings:{planner:plannerName().trim(),rate:Number($('speed-select').value)},
+    changeovers:records.map(r=>({...r,times:showcase.times(r.index),
+      hermes:hermes&&r.request&&!r.request.startsWith('script-')?planTimes(hermes.state.timeline,r.request):null})),
+    latency:{samples:Object.fromEntries([...latencySamples].filter(([id])=>runs.has(id)))}};
+  try{
+    const res=await fetch(`/evidence/rounds/${st.id}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+    return await res.json();
+  }catch(error){return {ok:false,code:'offline',message:error.message};}
+}
 const showcaseHost={
   beginOrder(orderId,{reset}){
     moduleEditor.cancel();layoutPreview.finish();
@@ -1516,11 +1547,14 @@ const showcaseHost={
       draft:plan.draft,appliedOrder:plan.applied.orderId,
       batch:production?.batch?{id:production.batch.run.id,orderId:production.batch.run.orderId,
         status:production.batch.state.status,published:production.batch.state.published,
-        cameras:production.cameras?.runId===production.batch.run.id&&production.cameras.ready===true}:null,
+        cameras:production.cameras?.runId===production.batch.run.id&&production.cameras.ready===true,
+        screens:screensOn(production.batch.run.id)}:null,
       comparison:comparison&&{...comparison,fresh:comparison.planId===planId(plan.draft)}};
   },
   produce(){produceNext=true;},
   ready(request){if(!request.startsWith('script-'))hermes?.markReady(request);},
+  switchCheck,
+  injectStale:import.meta.env.DEV?runId=>production.injectStale(runId):null,
 };
 showcase=createShowcase({storage:sessionStorage,host:showcaseHost,onChange:()=>{syncShowcaseControls();updateDraftBar();showcasePanel?.render();}});
 showcasePanel=mountShowcasePanel({showcase,planner:plannerName,
@@ -1537,6 +1571,14 @@ $('showcase-start').addEventListener('click',()=>{
   showcase.start();
 });
 $('showcase-retry').addEventListener('click',()=>showcase.retry());
+$('showcase-export').hidden=!import.meta.env.DEV;
+$('showcase-export').addEventListener('click',async()=>{
+  const button=$('showcase-export'),note=$('showcase-export-note');
+  button.disabled=true;note.textContent='匯出中…';
+  const out=await exportRound();
+  button.disabled=false;
+  note.textContent=out.ok?`已寫入 ${out.dir}：${out.pass?'全部通過':`${out.verdicts.filter(v=>!v.pass).length} 項沒過`}`:`匯出失敗：${out.message??out.code}`;
+});
 $('showcase-stop').addEventListener('click',()=>showcase.stop());
 plannerSelect.addEventListener('change',()=>{try{sessionStorage.setItem(PLANNER_KEY,plannerSelect.value);}catch{}});
 orderSelect.addEventListener('change',()=>{

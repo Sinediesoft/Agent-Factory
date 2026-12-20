@@ -347,9 +347,10 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
     },
     // 套用成功後建新批次（D2）：input 是 newRun 去掉 id、date，另帶 layout、resources、recipeVersion。
     // 前一批還就緒沒開始的話先終止，免得留著一批永遠不開始的批次。發布第 1 版派工，MES 確認後就緒
-    // autoStart：三單展示確認套用後不用再按「開始生產」
+    // autoStart：三單展示確認套用後不用再按「開始生產」。onOpen(run)：批次帳給了代號、還沒發布派工就通知
+    // （三單展示從這裡開始跟這一批，相機、派工、開始各自記得到時間）
     // 同時只建一批：連按「建立批次」或套用後馬上換情境時，後一次排在前一次發布完之後，再把它當就緒批次終止
-    create(input, { autoStart = false } = {}) {
+    create(input, { autoStart = false, onOpen = () => {} } = {}) {
       const previous = creating;
       const job = (async () => {
         try { await previous; } catch {} // 前一次失敗也輪到這一次
@@ -359,6 +360,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
         const reply = await api.create(input);
         if (!reply.ok) { error = `建立批次失敗：${reply.message ?? reply.code}`; changed(); return null; }
         await this.open(reply.run.id);
+        onOpen(reply.run);
         await loadHistory();
         const [published, ready] = await Promise.all([publish(), preparing]);
         if (!ready) error = `辨識相機沒有就緒：${cameras?.error}`;
@@ -462,6 +464,33 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
     seek(tick) { if (FINAL.has(status())) clock.seek(tick); },
     play() { if (FINAL.has(status())) { if (clock.tick >= clock.durationTicks) clock.seek(0); clock.play(); } },
     pause() { if (FINAL.has(status())) clock.pause(); },
+    // 開發用（P4-5，11.5.2 兩次切單）：前一批完成後，對它送一筆遲到的辨識（piece 的第一道，帶前一批最後一次的讀值）
+    // 與一筆 MES 進站重送，再照接回舊批結果的路徑讀一次（refresh 對別批只核對、不動畫面）。
+    // 當批進度變動＝驅動端被帶到舊批（switched）＋當批在這段時間多出的事件裡來自注入的（舊批的事件 ID 或讀值）。
+    // 兩個都該是 0；舊批照樣讀得到、事件數不變（oldViewable）
+    async injectStale(runId, piece = 'P03') {
+      const current = id(), old = await api.get(runId);
+      if (!old.ok) return { runId, error: old.code, progressChanges: null, oldViewable: false };
+      const op = old.run.revisions[0].operations.filter(o => o.piece === piece).sort((a, b) => a.start - b.start)[0];
+      const seen = old.state.operations[op.id].recognitions, last = seen.at(-1);
+      const mineBefore = current && await api.get(current);
+      const recognitionReply = await api.event(runId, { event_id: `${runId}:${op.id}:recognition:${seen.length + 1}`,
+        production_run_id: runId, order_id: old.run.orderId, schedule_revision: old.state.revision, type: 'recognition.completed',
+        sim_tick: op.start, operation_id: op.id, attempt: seen.length + 1, station: op.station, step: op.step,
+        expected_piece: op.piece, reading: last?.reading ?? null, result: last?.result ?? 'match' });
+      const mesReply = await api.mes(runId, 'track_in', { operation_id: op.id });
+      await refresh(runId);
+      const after = await api.get(runId), mineAfter = current && await api.get(current);
+      const staleText = last?.reading?.datamatrix?.text;
+      const contaminated = mineAfter?.ok ? mineAfter.events.filter(e => e.seq > (mineBefore?.state.seq ?? 0)
+        && (e.event_id.startsWith(`${runId}:`) || (staleText && e.reading?.datamatrix?.text === staleText))).length : 0;
+      const switched = id() !== current;
+      return { runId, currentRunId: current ?? null, operation_id: op.id,
+        recognition: recognitionReply.ok ? 'accepted' : recognitionReply.code,
+        mes: mesReply.ok ? (mesReply.replayed ? 'replayed' : 'accepted') : mesReply.code,
+        oldViewable: Boolean(after.ok && after.state.seq === old.state.seq && after.state.status === old.state.status),
+        switched, contaminated, progressChanges: Number(switched) + contaminated };
+    },
     // 測試用：等目前這一步做完
     settled: () => busy ?? Promise.resolve(),
   };

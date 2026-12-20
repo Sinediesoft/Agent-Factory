@@ -253,7 +253,8 @@ test('a batch can start only after MES confirms version 1 and the capture camera
   const env = await setup(t);
   let finish;
   const slow = env.driver(undefined, { prepare: () => new Promise(resolve => { finish = resolve; }) });
-  const created = slow.create(input('SO-002'), { autoStart: true });
+  let opened = null;
+  const created = slow.create(input('SO-002'), { autoStart: true, onOpen: run => { opened = [run.id, slow.batch.state.published]; } });
   await new Promise(resolve => setTimeout(resolve, 50));
   assert.equal(slow.status(), 'ready');
   assert.equal(slow.batch.state.published, 1, 'MES 先確認了');
@@ -262,6 +263,7 @@ test('a batch can start only after MES confirms version 1 and the capture camera
   finish({ ok: true });
   await created;
   assert.equal(slow.status(), 'running', '相機就緒後自動開始（三單展示）');
+  assert.deepEqual(opened, [slow.batch.run.id, 0], 'onOpen 在發布派工之前（P4-5：三單展示從這裡開始記各項時間）');
 
   const broken = env.driver(undefined, { prepare: async () => ({ ok: false, error: 'CNC-01 試拍失敗：畫面一片空白' }) });
   await broken.create(input('SO-002'), { autoStart: true });
@@ -270,4 +272,23 @@ test('a batch can start only after MES confirms version 1 and the capture camera
   assert.match(broken.error, /辨識相機沒有就緒：CNC-01 試拍失敗/);
   await broken.start();
   assert.equal(broken.status(), 'ready', '按開始生產也不會開始');
+});
+
+test('P4-5: late replies to the previous batch after a switch change nothing in the current batch, and the old batch stays readable', async t => {
+  const env = await setup(t);
+  const d = env.driver();
+  const old = await d.create(input('SO-001'));
+  await d.start();
+  await frames(d, env.fake, { until: ended(d) });
+  const oldEvents = d.batch.events.length;
+  const current = await d.create(input('SO-002'), { autoStart: true });
+  await frames(d, env.fake, { until: () => d.batch.state.counts.trackIn >= 3 }); // 新批生產到一半
+  const stale = await d.injectStale(old.id);
+  assert.equal(stale.recognition, 'final', '完成的舊批不收新的辨識');
+  assert.equal(stale.mes, 'replayed', 'MES 進站重送拿到原結果');
+  assert.deepEqual([stale.switched, stale.contaminated, stale.progressChanges, stale.oldViewable], [false, 0, 0, true]);
+  assert.equal(d.batch.run.id, current.id);
+  await frames(d, env.fake, { until: ended(d) });
+  assert.deepEqual([d.status(), d.batch.state.counts.trackIn, d.batch.state.counts.recognition.match], ['completed', 18, 18]);
+  assert.equal((await env.api.get(old.id)).events.length, oldEvents, '舊批事件沒有多');
 });

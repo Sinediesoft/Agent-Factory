@@ -691,6 +691,8 @@ textarea { width: 100%; min-height: 58px; resize: vertical; padding: 8px; color:
 .showcase-timer { display: grid; justify-items: end; line-height: 1.2; }
 .showcase-timer span, .showcase-timer small { color: #aeb2b6; font-size: 11px; }
 .showcase-timer strong { font: 700 20px var(--mono); }
+.showcase-export-note { color: #aeb2b6; font-size: 11px; }
+.showcase-export-note:empty { display: none; }
 .changeover-panel { grid-column: 1 / -1; }
 .changeover-panel[hidden] { display: none; }
 .changeover-list { display: grid; grid-template-columns: repeat(auto-fill,minmax(300px,1fr)); gap: 10px; margin-top: 10px; }
