@@ -24,7 +24,7 @@ function unit(text) {
   return ((h ^ (h >>> 15)) >>> 0) / 2 ** 32;
 }
 const between = (lo, hi, key) => Math.round((lo + (hi - lo) * unit(key)) * 100) / 100;
-const confuse = serial => serial.replace(/[018]/, ch => CONFUSABLE[ch]);
+export const confuse = serial => serial.replace(/[018]/, ch => CONFUSABLE[ch]);
 
 export const injectionsAt = (scenario, { step, piece }) =>
   scenario.inject.filter(x => x.at.step === step && x.at.piece === piece);
@@ -39,7 +39,29 @@ export function actualPiece(scenario, operation, replaced = false) {
   return swap && !replaced ? swap.actual_piece : operation.piece;
 }
 
-// 一次讀取。operation 來自 production-run.js 的 operationsOf；attempt 從 1 起算；code、date 是這批的配方代碼與日期。
+// P4 起讀值從 3D 截圖讀出來（主企劃 7.2、7.7；計畫 D4）。讀值類注入不再改數字，改成兩種指令：
+//   degradeFor 給 Vision 服務，這一次截圖辨識前要套的劣化；textureFor 給 3D 場景，那件工件頂面畫哪一件、字形對不對。
+// type DegradeSpec = { seed, ops: Array<{ kind: 'glare' | 'occlude', target: 'datamatrix' | 'ocr' }> }
+// 低信心只做微碼（反光點，D4），讀不到依 target 遮擋微碼、字元或兩者；遮擋排在反光後面（讀不到優先）。沒有注入回 null
+export function degradeFor(scenario, operation, attempt) {
+  const key = `${scenario.seed}:${operation.id}:${attempt}`;
+  const ops = injectionsAt(scenario, operation)
+    .filter(x => (x.kind === 'low_confidence' || x.kind === 'unreadable') && attempt <= (x.times ?? 1))
+    .sort((a, b) => APPLY_ORDER.indexOf(a.kind) - APPLY_ORDER.indexOf(b.kind))
+    .flatMap(x => x.kind === 'low_confidence' ? [{ kind: 'glare', target: 'datamatrix' }]
+      : ((x.target ?? 'both') === 'both' ? ['datamatrix', 'ocr'] : [x.target]).map(target => ({ kind: 'occlude', target })));
+  return ops.length ? { seed: Math.floor(unit(key) * 2 ** 32), ops } : null;
+}
+
+// 工件頂面這一刻的標記：錯件在人工換件前畫別件；字元混淆只在那一次截圖（attempt）把 0 畫成 O。
+// 不給 attempt＝畫面上平常的樣子，不會混淆。回 { piece, glyphs: 'slashed' | 'confused' }
+export function textureFor(scenario, operation, { attempt = 0, replaced = false } = {}) {
+  const confused = attempt > 0 && injectionsAt(scenario, operation).some(x => x.kind === 'ocr_confusion' && attempt <= (x.times ?? 1));
+  return { piece: actualPiece(scenario, operation, replaced), glyphs: confused ? 'confused' : 'slashed' };
+}
+
+// 一次讀取（P4 起只當 Node 測試的假讀值）。operation 來自 production-run.js 的 operationsOf；attempt 從 1 起算；
+// code、date 是這批的配方代碼與日期。
 export function readingFor({ scenario, operation, attempt, code, date, replaced = false }) {
   const key = `${scenario.seed}:${operation.id}:${attempt}`, actual = actualPiece(scenario, operation, replaced);
   let datamatrix = { text: pieceCode(code, actual, date), confidence: between(0.93, 0.99, `${key}:dm`) };

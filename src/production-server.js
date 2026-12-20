@@ -70,13 +70,15 @@ function reply(res, status, payload) {
 }
 
 // dev server 啟動時開 .local/production/ 的兩個資料庫：mes.sqlite（MockMes）與 production.sqlite（批次帳）
+// api.ledger 給 Vision 中介（src/vision-server.js）讀批次快照的情境
 export function productionServerPlugin() {
-  return { name: 'agent-factory-production', configureServer(server) {
+  let ledger = null;
+  return { name: 'agent-factory-production', api: { get ledger() { return ledger; } }, configureServer(server) {
     const env = { ...process.env, ...loadEnv(server.config.mode, server.config.envDir, 'MES_') };
     const root = server.config.root, dir = join(root, '.local', 'production');
     mkdirSync(dir, { recursive: true });
     const mes = createMes(env, { root }); // MES_ADAPTER=http 沒設定就在這裡丟錯，dev server 起不來
-    const ledger = new ProductionLedger({ path: join(dir, 'production.sqlite'), mes, adapter: env.MES_ADAPTER || 'mock' });
+    ledger = new ProductionLedger({ path: join(dir, 'production.sqlite'), mes, adapter: env.MES_ADAPTER || 'mock' });
     server.middlewares.use(productionRoutes(ledger));
     server.httpServer?.once('close', () => { ledger.close(); mes.close(); });
   } };

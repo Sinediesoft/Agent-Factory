@@ -4,7 +4,7 @@ import { ORDERS } from '../src/config.js';
 import { factoryConfig, restoreFactoryLayout } from '../src/factory-layout.js';
 import { operationsOf } from '../src/production-run.js';
 import { judge } from '../src/recognition.js';
-import { BASELINE, actualPiece, missingTargets, readingFor } from '../src/scenario-readings.js';
+import { BASELINE, actualPiece, degradeFor, missingTargets, readingFor, textureFor } from '../src/scenario-readings.js';
 import { buildSimulation } from '../src/sim.js';
 
 const opsOf = orderId => operationsOf(buildSimulation(factoryConfig(restoreFactoryLayout(null), ORDERS[orderId])));
@@ -81,4 +81,32 @@ test('stacked injections give the same reading in any order, and unreadable wins
       if (attempt === 3) assert.equal(result, 'match');
     }
   }
+});
+
+// P4：讀值類注入改成給 Vision 服務的劣化與 3D 貼圖指令，次數語意跟假讀值一樣
+test('degradeFor and textureFor follow the same attempt counts as the readings', () => {
+  const grind = p03('GRIND'), wire = p03('WIRE');
+  assert.equal(degradeFor(BASELINE, grind, 1), null);
+  const thrice = one('unreadable', { times: 3 });
+  assert.deepEqual([1, 2, 3, 4].map(n => degradeFor(thrice, grind, n)?.ops), [
+    ...Array(3).fill([{ kind: 'occlude', target: 'datamatrix' }, { kind: 'occlude', target: 'ocr' }]), undefined]);
+  assert.equal(degradeFor(thrice, wire, 1), null);
+  assert.deepEqual(degradeFor(one('unreadable', { target: 'ocr' }), grind, 1).ops, [{ kind: 'occlude', target: 'ocr' }]);
+  // 低信心只做微碼（D4），target 寫 ocr 也一樣
+  for (const target of [undefined, 'ocr']) assert.deepEqual(degradeFor(one('low_confidence', { target }), grind, 1).ops,
+    [{ kind: 'glare', target: 'datamatrix' }]);
+  assert.deepEqual(degradeFor({ ...one('unreadable', { target: 'datamatrix' }),
+    inject: [...one('unreadable', { target: 'datamatrix' }).inject, ...one('low_confidence').inject] }, grind, 1).ops,
+  [{ kind: 'glare', target: 'datamatrix' }, { kind: 'occlude', target: 'datamatrix' }], '遮擋排在反光後面');
+  assert.equal(degradeFor(thrice, grind, 1).seed, degradeFor(thrice, grind, 1).seed);
+  assert.notEqual(degradeFor(thrice, grind, 1).seed, degradeFor(thrice, grind, 2).seed);
+
+  const confusion = one('ocr_confusion');
+  assert.deepEqual(textureFor(confusion, grind, { attempt: 1 }), { piece: 'P03', glyphs: 'confused' });
+  assert.deepEqual(textureFor(confusion, grind, { attempt: 2 }), { piece: 'P03', glyphs: 'slashed' });
+  assert.deepEqual(textureFor(confusion, grind), { piece: 'P03', glyphs: 'slashed' }, '畫面平常的樣子不混淆');
+  const swap = one('swap', { actual_piece: 'P04' });
+  assert.deepEqual(textureFor(swap, grind, { attempt: 2 }), { piece: 'P04', glyphs: 'slashed' });
+  assert.deepEqual(textureFor(swap, grind, { replaced: true }), { piece: 'P03', glyphs: 'slashed' });
+  assert.deepEqual(textureFor(swap, wire), { piece: 'P03', glyphs: 'slashed' });
 });

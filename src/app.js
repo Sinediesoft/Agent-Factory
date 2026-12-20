@@ -31,7 +31,10 @@ import { mountOptionTable } from './option-table.js';
 import { mountResourcePanel } from './resource-panel.js';
 import { FINAL, LIVE, createProductionDriver, productionClient } from './production-driver.js';
 import { newRun, operationsOf } from './production-run.js';
-import { PRESETS, missingTargets, presetScenario } from './scenario-readings.js';
+import { PRESETS, missingTargets, presetScenario, textureFor } from './scenario-readings.js';
+import { prepareZXingModule, writeBarcode } from 'zxing-wasm/writer';
+import zxingWriterWasm from 'zxing-wasm/writer/zxing_writer.wasm?url';
+import { MARK, dataMatrixSymbol, drawMark, markFootprint, markOf } from './workpiece-marking.js';
 import { mountProductionBar } from './production-bar.js';
 import { mountStopPanel } from './stop-panel.js';
 import { drawGantt, ganttCounts, ganttModel, moveGantt } from './gantt.js';
@@ -737,12 +740,16 @@ function syncStages(){
   wireStage=after('WIRE');edmStage=after('EDM');
 }
 syncStages();
-const sinkMarkGeometry = new THREE.PlaneGeometry(.23,.22);
+// 線割切痕與放電凹痕避開頂面的微碼與序號（P4-1）：切痕走序號與微碼中間，凹痕放在右邊那一條
+const footprint=markFootprint(), kerfZ=(footprint.serialBottom+footprint.symbolTop)/2;
+const sinkMarkGeometry = new THREE.PlaneGeometry(.16,.16);
 const kerfGeometry = new THREE.PlaneGeometry(1,.012);
 const kerfMaterial = new THREE.MeshBasicMaterial({color:0x343a3d});
 for(let i=0;i<6;i++) {
   const material=new THREE.MeshStandardMaterial({color:0xb5c8d2,metalness:.76,roughness:.28});
-  const mesh=new THREE.Mesh(new THREE.BoxGeometry(.75,.18,.5),material);modelRoot.add(mesh);
+  // 頂面（BoxGeometry 第 3 面）貼標記，貼圖好了才換上；其他面是金屬色
+  const top=new THREE.MeshStandardMaterial({color:0xc9d4da,metalness:.35,roughness:.45});
+  const mesh=new THREE.Mesh(new THREE.BoxGeometry(.75,.18,.5),[material,material,top,material,material,material]);modelRoot.add(mesh);
   const kerf = new THREE.Mesh(kerfGeometry,kerfMaterial);
   kerf.rotation.x=-Math.PI/2;
   kerf.visible=false;
@@ -752,11 +759,46 @@ for(let i=0;i<6;i++) {
     color:0x524237, transparent:true, depthWrite:false
   }));
   mark.rotation.x=-Math.PI/2;
-  mark.position.y=.091;
+  mark.position.set(.375-.16/2-.01,.091,.25-.16/2-.04);
   mark.visible=false;
   mesh.add(mark);
   mesh.userData.sinkMark=mark;
   workpieceMeshes[`P${String(i+1).padStart(2,'0')}`]=mesh;
+}
+// 工件標記（P4-1）：依批次的配方代碼與日期（沒有批次時是目前工單與今天）。錯件在人工換件前，機台裡那件畫別件的標記。
+// 字元混淆只在辨識截圖那一次（P4-3），畫面上不畫
+prepareZXingModule({overrides:{locateFile:(path,prefix)=>path.endsWith('.wasm')?zxingWriterWasm:prefix+path},fireImmediately:true});
+const markTextures=new Map(),white=new THREE.Color(0xffffff);
+const today=()=>{const d=new Date();return [d.getFullYear(),d.getMonth()+1,d.getDate()].map(n=>String(n).padStart(2,'0')).join('');};
+function markTexture(mark){
+  if(!markTextures.has(mark.key))markTextures.set(mark.key,(async()=>{
+    await document.fonts.load(MARK.font);
+    const canvas=document.createElement('canvas');canvas.width=MARK.width;canvas.height=MARK.height;
+    drawMark(canvas.getContext('2d'),{symbol:await dataMatrixSymbol(writeBarcode,mark.code),serial:mark.serial});
+    const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;texture.anisotropy=8;
+    markTextures.set(mark.key,texture);
+  })().catch(error=>{console.error('工件標記貼圖產生失敗',mark.code,error);markTextures.set(mark.key,null);}));
+  const texture=markTextures.get(mark.key);
+  return texture instanceof THREE.Texture?texture:null;
+}
+function pieceMark(id,p,state){
+  const batch=sceneBatch&&production.batch;
+  if(!batch)return markOf({recipeCode:config.recipe.code,date:today(),piece:id});
+  const ops=batch.run.revisions.find(r=>r.revision===batch.state.revision).operations;
+  const swapped=batch.run.scenario.inject.filter(x=>x.kind==='swap'&&x.at.piece===id)
+    .map(x=>ops.find(op=>op.piece===id&&op.step===x.at.step))
+    .find(op=>op&&p.location===op.station&&!p.carriedBy&&state.tick>=op.start&&state.tick<=op.end);
+  const piece=swapped?textureFor(batch.run.scenario,swapped,{replaced:batch.state.operations[swapped.id]?.replaced}).piece:id;
+  return markOf({recipeCode:batch.run.recipeCode,date:batch.run.date,piece});
+}
+// 頂面跟著工序顏色淡淡染一點（完工綠、加工後藍、素材橘），從上面看還分得出進度
+function applyMark(mesh,mark,stageColor){
+  const top=mesh.material[2];
+  top.color.copy(stageColor).lerp(white,.55);
+  if(mesh.userData.markKey===mark.key)return;
+  const texture=markTexture(mark);
+  if(!texture)return;
+  top.map=texture;top.needsUpdate=true;mesh.userData.markKey=mark.key;
 }
 const labelPoints={...Object.fromEntries(Object.entries(config.stations).map(([k,v])=>[k,[v.x,4.25,v.z]])),
   ...Object.fromEntries(Object.entries(config.stores).map(([k,v])=>[k,[v.x,1.7,v.z]]))};
@@ -936,13 +978,15 @@ function updateScene(state){
     const progress=p.stage>=wireStage ? 1 : cutting ? (state.tick-cutting.start)/(cutting.end-cutting.start) : 0;
     const length=wireSlotLength(progress), kerf=mesh.userData.kerf;
     kerf.visible=length>0;
-    kerf.position.set(.375-length/2,.0905,0);
+    kerf.position.set(.375-length/2,.0905,kerfZ);
     kerf.scale.x=length;
     const sinking=config.stations[p.location]?.type==='EDM' && processSpanAt(p.location,state.tick);
     const burn=p.stage>=edmStage ? 1 : sinking ? edmSurfaceProgress((state.tick-sinking.start)/(sinking.end-sinking.start)) : 0;
     mesh.userData.sinkMark.visible=burn>0;
     mesh.userData.sinkMark.material.opacity=.72*burn;
-    mesh.material.color.set(p.done?0x8bd5ad:p.stage>=2?0xc2d9ee:0xc6a982);
+    const [side]=mesh.material;
+    side.color.set(p.done?0x8bd5ad:p.stage>=2?0xc2d9ee:0xc6a982);
+    applyMark(mesh,pieceMark(id,p,state),side.color);
   }
 }
 // 看板與甘特圖看的批次（P3-4）：歷史選單選了別批就看那一批（3D 與當前批次不受影響）；
