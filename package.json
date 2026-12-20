@@ -10,6 +10,11 @@
     "preview": "vite preview --host 127.0.0.1",
     "test": "node --test tests/*.test.js && node test-demo.cjs"
   },
-  "dependencies": { "three": "^0.181.0" },
-  "devDependencies": { "vite": "^7.2.2" }
+  "dependencies": {
+    "three": "^0.181.0",
+    "zxing-wasm": "^3.1.9"
+  },
+  "devDependencies": {
+    "vite": "^7.2.2"
+  }
 }
