@@ -35,6 +35,7 @@ import { PRESETS, missingTargets, presetScenario, textureFor } from './scenario-
 import { prepareZXingModule, writeBarcode } from 'zxing-wasm/writer';
 import zxingWriterWasm from 'zxing-wasm/writer/zxing_writer.wasm?url';
 import { MARK, dataMatrixSymbol, drawMark, markFootprint, markOf } from './workpiece-marking.js';
+import { createCaptureRig, visionReader } from './vision-capture.js';
 import { mountProductionBar } from './production-bar.js';
 import { mountStopPanel } from './stop-panel.js';
 import { drawGantt, ganttCounts, ganttModel, moveGantt } from './gantt.js';
@@ -98,7 +99,9 @@ orderSelect.value=plan.draft.orderId;
 let layout,config,sim,preview,changes,applyProblems=[];
 // 正式批次（P3-3）：驅動端擁有批次的時鐘與關卡，3D 在生產與停線時改播批次快照（CR-08）。靜態版沒有生產服務，是 null
 const productionApi=import.meta.env.DEV?productionClient():null;
-const production=productionApi&&createProductionDriver({api:productionApi,onChange:()=>syncProduction()});
+// 讀值從辨識相機截圖讀出來（P4-3）：captureGate 拍、Vision 服務讀；批次開起來時綁相機並試拍（D7）
+const production=productionApi&&createProductionDriver({api:productionApi,onChange:()=>syncProduction(),
+  reader:visionReader({capture:request=>captureGate(request)}),prepare:run=>bindCaptureRig(run)});
 let sceneBatch=null; // 3D 正在播的批次代號；null 時播草稿試算或正式布局的預排
 let productionBar=null;
 let editMode=false;
@@ -727,10 +730,11 @@ Promise.all([...Object.values(modelFiles),'robot','track'].map(name=>loadModel(m
       console.error('CNC shell load failed', error);
       if (config.stations[trialPicker.value]?.type==='CNC') $('cnc-shell-demo').title='CNC 外殼載入失敗';
     }
+    sceneLoaded.resolve();
     moduleEditor.enable();editButton.disabled=Boolean(production?.locked());
     if(!moduleEditor.editing&&!shellTrialView&&!armTrial) document.querySelector('.scene-overlay span:first-child').textContent=monitorMode
       ?monitorOverlayText():'Blender 3D · 點擊機台物件看機內 · 拖曳旋轉 · 滾輪縮放';
-  }).catch(error=>{moduleEditor.unavailable();console.error('Blender model load failed',error);
+  }).catch(error=>{sceneLoaded.resolve();moduleEditor.unavailable();console.error('Blender model load failed',error);
     document.querySelector('.scene-overlay span:first-child').textContent='3D 模型載入失敗，顯示簡化備援模型';});
 const workpieceMeshes={};
 // 工件做完線割、放電之後要一直帶著切痕；配方沒有這道工序（SO-002）時永遠不畫。換單重畫時重算
@@ -790,6 +794,35 @@ function pieceMark(id,p,state){
     .find(op=>op&&p.location===op.station&&!p.carriedBy&&state.tick>=op.start&&state.tick<=op.end);
   const piece=swapped?textureFor(batch.run.scenario,swapped,{replaced:batch.state.operations[swapped.id]?.replaced}).piece:id;
   return markOf({recipeCode:batch.run.recipeCode,date:batch.run.date,piece});
+}
+// 辨識截圖要的貼圖（這一次的錯件、字元混淆）：等貼圖畫好再拍
+async function markTextureReady(mark){
+  markTexture(mark);
+  await markTextures.get(mark.key);
+  return markTexture(mark);
+}
+// 辨識相機（P4-3，D3、D7）：每台機台一個，夾具正上方往下拍，離屏渲染不動主畫面。
+// 模型與 CNC 外殼載完才綁（截圖要跟實際機台一樣），綁的是這一批快照的布局
+const sceneLoaded=Promise.withResolvers();
+const captureRig=createCaptureRig({THREE,renderer,scene,scale:()=>modelScale});
+async function bindCaptureRig(run){
+  await sceneLoaded.promise;
+  return captureRig.bind(batchRun(run,1).config.stations);
+}
+// 一次辨識截圖：3D 設到關卡那個 tick（工件在夾具上），那件貼上這一次的標記，拍完馬上還原，下一幀照常畫
+async function captureGate({run,operation,attempt,tick,replaced}){
+  const look=textureFor(run.scenario,operation,{attempt,replaced});
+  const texture=await markTextureReady(markOf({recipeCode:run.recipeCode,date:run.date,...look}));
+  if(!texture)throw new Error('工件標記貼圖產生失敗');
+  if(sceneBatch!==run.id)throw new Error(`3D 沒有在播批次 ${run.id}`);
+  updateScene(sceneState(tick));
+  const mesh=workpieceMeshes[operation.piece],top=mesh.material[2],before={visible:mesh.visible,map:top.map};
+  // 還沒貼過圖的頂面換上貼圖要重編著色器（needsUpdate），還原時也一樣
+  mesh.visible=true;top.map=texture;top.needsUpdate=!before.map;
+  let shot;
+  try{shot=captureRig.shoot(operation.station);}
+  finally{mesh.visible=before.visible;top.map=before.map;top.needsUpdate=!before.map;}
+  return captureRig.encode(shot);
 }
 // 頂面跟著工序顏色淡淡染一點（完工綠、加工後藍、素材橘），從上面看還分得出進度
 function applyMark(mesh,mark,stageColor){
@@ -1472,7 +1505,8 @@ const showcaseHost={
       busy:layoutPreview.busy||Boolean(moduleEditor?.editing),planning:Boolean(hermes?.active()||scriptRequest),
       draft:plan.draft,appliedOrder:plan.applied.orderId,
       batch:production?.batch?{id:production.batch.run.id,orderId:production.batch.run.orderId,
-        status:production.batch.state.status,published:production.batch.state.published}:null,
+        status:production.batch.state.status,published:production.batch.state.published,
+        cameras:production.cameras?.runId===production.batch.run.id&&production.cameras.ready===true}:null,
       comparison:comparison&&{...comparison,fresh:comparison.planId===planId(plan.draft)}};
   },
   produce(){produceNext=true;},

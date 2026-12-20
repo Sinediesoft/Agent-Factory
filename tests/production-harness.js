@@ -32,8 +32,9 @@ export async function setup(t) {
   await once(server, 'listening');
   t.after(() => { server.closeAllConnections(); server.close(); ledger.close(); mes.close(); });
   const api = productionClient({ base: `http://127.0.0.1:${server.address().port}/production` });
-  const driver = (onChange) => {
-    const d = createProductionDriver({ api, now: () => fake.now, onChange });
+  // options：驅動端的 reader、prepare、readTimeoutMs（P4-3），沒給用情境假讀值、相機馬上就緒
+  const driver = (onChange, options = {}) => {
+    const d = createProductionDriver({ api, now: () => fake.now, onChange, ...options });
     d.clock.rate = 1e6;
     return d;
   };

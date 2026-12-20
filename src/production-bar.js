@@ -44,7 +44,13 @@ export function mountProductionBar({ production, canCreate, create, reviewing, o
     const total = kind => ops.filter(op => !isolated.has(op.piece) || state.operations[op.id][kind]).length;
     const counts = `進站 ${state.counts.trackIn}/${total('trackIn')} · 出站 ${state.counts.trackOut}/${total('trackOut')} · 完工 ${state.done.length} 件`
       + (isolated.size ? ` · 隔離 ${isolated.size} 件` : '');
-    if (state.status === 'ready') return state.published ? `第 ${state.revision} 版派工已由 MES 確認，按「開始生產」時鐘歸零` : '等 MES 確認第 1 版派工…';
+    if (state.status === 'ready') {
+      if (!state.published) return '等 MES 確認第 1 版派工…';
+      const cameras = production.cameras?.runId === run.id ? production.cameras : null;
+      if (cameras?.ready === false) return `第 ${state.revision} 版派工已由 MES 確認 · 辨識相機沒有就緒：${cameras.error}`;
+      if (!cameras?.ready) return `第 ${state.revision} 版派工已由 MES 確認 · 辨識相機試拍中…`;
+      return `第 ${state.revision} 版派工已由 MES 確認、辨識相機就緒，按「開始生產」時鐘歸零`;
+    }
     if (state.status === 'stopped') {
       const lock = state.interlock, where = lock.operation_id ? ` · ${lock.operation_id}` : '';
       const pending = state.pending.length ? ` · 待確認 MES 交易 ${state.pending.length} 筆` : '';
@@ -87,7 +93,7 @@ export function mountProductionBar({ production, canCreate, create, reviewing, o
     text.textContent = error ? `${message} · ${error}` : message;
     text.dataset.tone = error ? 'error' : '';
     startBtn.hidden = status !== 'ready';
-    startBtn.disabled = !batch?.state.published || production.busy;
+    startBtn.disabled = !production.producible() || production.busy;
     newBtn.hidden = !['none', 'completed', 'terminated'].includes(status);
     newBtn.textContent = status === 'none' ? '建立批次' : '再生產一批';
     newBtn.disabled = Boolean(blocked) || production.busy;

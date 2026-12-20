@@ -55,7 +55,7 @@ function world({ storage = new MemoryStorage(), plan: start } = {}) {
   w.apply = ({ published = 1 } = {}) => {
     const out = w.tryApply();
     assert.equal(out.problems, undefined, String(out.problems));
-    w.batch = { id: `run-${++w.runs}`, orderId: w.plan.applied.orderId, status: 'ready', published };
+    w.batch = { id: `run-${++w.runs}`, orderId: w.plan.applied.orderId, status: 'ready', published, cameras: true };
     w.showcase.bound(w.batch.id, w.batch.orderId);
     return out.result;
   };
@@ -290,12 +290,12 @@ test('CR-04: outside the showcase an order may still keep idle machines', () => 
   assert.deepEqual([out.problems, w.plan.applied.orderId], [undefined, 'SO-002']);
 });
 
-test('P3-3: the next order waits for this order\'s own batch to complete; MES confirming version 1 is when it can produce', () => {
+test('P3-3: the next order waits for this order\'s own batch to complete; MES confirming version 1 and the capture cameras being ready is when it can produce', () => {
   const w = world(), { showcase } = w;
   w.setClock(1000); showcase.start();
   w.setClock(2000); w.plan_();
   // 前一次展示留下的 SO-001 批次已經完成：還沒綁定新批之前不能當成這一單完成
-  w.batch = { id: 'old', orderId: 'SO-001', status: 'completed', published: 1 };
+  w.batch = { id: 'old', orderId: 'SO-001', status: 'completed', published: 1, cameras: true };
   w.setClock(3000);
   const out = w.tryApply();
   assert.equal(out.problems, undefined);
@@ -303,11 +303,14 @@ test('P3-3: the next order waits for this order\'s own batch to complete; MES co
   showcase.tick();
   assert.deepEqual([showcase.state.phase, w.asked.length], ['producing', 1]);
   // 新批建好但第 1 版還沒確認：還不算可生產
-  w.batch = { id: 'run-new', orderId: 'SO-001', status: 'ready', published: 0 };
+  w.batch = { id: 'run-new', orderId: 'SO-001', status: 'ready', published: 0, cameras: false };
   showcase.bound('run-new', 'SO-001');
   assert.equal(showcase.times(0, 4000).done, false);
+  // 派工確認了但辨識相機還在試拍（P4-3）：也還不算可生產
   w.setClock(4500); w.batch = { ...w.batch, published: 1 }; showcase.tick();
-  assert.equal(showcase.times(0).applying, 1500, '確認套用到第 1 版派工確認');
+  assert.equal(showcase.times(0, 4500).done, false);
+  w.setClock(4800); w.batch = { ...w.batch, cameras: true }; showcase.tick();
+  assert.equal(showcase.times(0).applying, 1800, '確認套用到派工確認與相機就緒兩者中較晚的那個');
   assert.equal(showcase.state.records[0].runId, 'run-new');
   // 停線不跳單；終止就暫停
   w.batch = { ...w.batch, status: 'stopped' }; showcase.tick();

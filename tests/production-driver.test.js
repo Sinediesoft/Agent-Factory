@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { ORDERS } from '../src/config.js';
-import { gateStatuses } from '../src/production-driver.js';
+import { gateStatuses, scenarioReader } from '../src/production-driver.js';
 import { BASELINE } from '../src/scenario-readings.js';
 import { ended, frames, input, setup } from './production-harness.js';
 
@@ -196,4 +196,75 @@ test('a wrong piece on one of two same-tick gates stops the line before the othe
   assert.equal(d.batch.transactions.filter(x => x.method === 'track_in').length, 0);
   assert.equal(d.clock.tick, a.start);
   assert.deepEqual(d.gates(a.start), { [a.station]: 'awaiting_track_in', [b.station]: 'awaiting_recognition' });
+});
+
+// P4-3：讀值由 reader 給（瀏覽器是辨識相機截圖送 Vision），批次開起來時綁相機並試拍（D7）
+const firstOp = orderId => input(orderId).revisions[0].operations.reduce((a, b) => b.start < a.start ? b : a);
+
+test('each read goes through the reader at the gate tick, and the reading it returns is what the ledger records', async t => {
+  const env = await setup(t);
+  const asked = [];
+  const reader = request => {
+    asked.push({ operation: request.operation.id, attempt: request.attempt, tick: request.tick, start: request.operation.start, replaced: request.replaced });
+    return { ...scenarioReader(request), capture: { id: `${request.run.id}:${request.operation.id}:recognition:${request.attempt}` } };
+  };
+  const d = env.driver(undefined, { reader });
+  await d.create(input('SO-002'));
+  await d.start();
+  await frames(d, env.fake, { until: ended(d) });
+  assert.equal(d.status(), 'completed');
+  assert.equal(asked.length, 18);
+  assert.ok(asked.every(a => a.tick === a.start && a.attempt === 1 && a.replaced === false), '截圖在工序起點那個 tick');
+  const reads = d.batch.events.filter(e => e.type === 'recognition.completed');
+  assert.ok(reads.every(e => e.reading.capture.id === e.event_id), '讀值原樣入帳，截圖 ID 就是辨識事件 ID');
+});
+
+test('a reader that times out or fails counts as unreadable: one miss rereads, three misses stop the line', async t => {
+  const env = await setup(t);
+  const first = firstOp('SO-002');
+  const slow = env.driver(undefined, { readTimeoutMs: 30,
+    reader: request => request.operation.id === first.id && request.attempt === 1 ? new Promise(() => {}) : scenarioReader(request) });
+  await slow.create(input('SO-002'));
+  await slow.start();
+  const texts = [];
+  await frames(slow, env.fake, { until: ended(slow), onFrame: () => { if (slow.wait) texts.push(slow.wait.text); } });
+  assert.equal(slow.status(), 'completed');
+  const [miss, hit] = slow.batch.state.operations[first.id].recognitions;
+  assert.deepEqual([miss.result, miss.reason, miss.reading.timeout], ['unreadable', 'both', true]);
+  assert.equal(hit.result, 'match');
+  assert.equal(slow.batch.state.counts.trackIn, 18, '逾時那一次不送進站，重讀一致後才送');
+
+  const down = env.driver(undefined, { reader: () => { throw new Error('Vision 服務：連不上'); } });
+  await down.create(input('SO-002'));
+  await down.start();
+  await frames(down, env.fake, { until: ended(down) });
+  assert.equal(down.status(), 'stopped');
+  assert.deepEqual([down.batch.state.interlock.reason, down.batch.state.interlock.operation_id], ['unconfirmed', first.id]);
+  const reads = down.batch.state.operations[first.id].recognitions;
+  assert.equal(reads.length, 3);
+  assert.ok(reads.every(r => r.result === 'unreadable' && r.reading.error === 'Vision 服務：連不上'));
+  assert.equal(down.batch.transactions.filter(x => x.method === 'track_in').length, 0);
+});
+
+test('a batch can start only after MES confirms version 1 and the capture cameras are ready', async t => {
+  const env = await setup(t);
+  let finish;
+  const slow = env.driver(undefined, { prepare: () => new Promise(resolve => { finish = resolve; }) });
+  const created = slow.create(input('SO-002'), { autoStart: true });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(slow.status(), 'ready');
+  assert.equal(slow.batch.state.published, 1, 'MES 先確認了');
+  assert.equal(slow.cameras.ready, null, '相機還在試拍');
+  assert.equal(slow.producible(), false);
+  finish({ ok: true });
+  await created;
+  assert.equal(slow.status(), 'running', '相機就緒後自動開始（三單展示）');
+
+  const broken = env.driver(undefined, { prepare: async () => ({ ok: false, error: 'CNC-01 試拍失敗：畫面一片空白' }) });
+  await broken.create(input('SO-002'), { autoStart: true });
+  assert.equal(broken.status(), 'ready');
+  assert.equal(broken.producible(), false);
+  assert.match(broken.error, /辨識相機沒有就緒：CNC-01 試拍失敗/);
+  await broken.start();
+  assert.equal(broken.status(), 'ready', '按開始生產也不會開始');
 });

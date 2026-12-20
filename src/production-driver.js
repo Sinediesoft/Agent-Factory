@@ -5,6 +5,8 @@
 //   1. 擁有正式批次的時鐘。草稿預覽用 app.js 自己的 PlaybackClock，重繪、改草稿、Hermes 寫入都碰不到這裡（CR-08）
 //   2. 時鐘走到下一道關卡（nextAction 的 tick）就停住，照 nextAction 做：取派工、讀值判定、送報工、停線、完成
 //   3. MES 結果未知時照批次帳給的下次可重試時間等，等待中畫面寫原因與第幾次；次數用完就停線
+// 讀值（P4-3）由 reader 給：瀏覽器是辨識相機截圖送 Vision 服務（vision-capture.js），Node 測試是情境算出來的假讀值。
+// 批次開起來時用 prepare 綁辨識相機並試拍（計畫 D7）；相機就緒且第 1 版派工確認後才能開始生產
 //
 // 執行（running）與停線（stopped）時時鐘只跟著關卡走，不能跳時、重設；完成或終止後進入回看，可以跳時，不送任何事件。
 import { ORDERS } from './config.js';
@@ -20,6 +22,14 @@ export const FINAL = new Set(['completed', 'terminated']);
 const CALL_TEXT = { get_dispatch: '派工查詢', track_in: '進站確認', track_out: '出站確認', publish_schedule: '派工發布' };
 // 結果未知、晚點用同一個 ID 再送就好的回覆；其他拒絕代表這一步現在做不了
 const UNKNOWN = new Set(['timeout', 'unavailable', 'unauthorized', 'offline', 'in_flight', 'retry_later', 'bad_response']);
+// 一次讀值最多等多久：Vision 服務自己 3 秒逾時，再加截圖與上傳。逾時算讀不到，照讀不到重讀，不是 MES 失敗
+export const READ_TIMEOUT_MS = 5000;
+const UNREAD = Object.freeze({ text: null, confidence: 0 });
+const unreadable = detail => ({ datamatrix: UNREAD, ocr: UNREAD, ...detail });
+
+// 沒有影像時的讀值：情境算出來的數字（scenario-readings.js）。Node 測試用，瀏覽器換成截圖辨識
+export const scenarioReader = ({ run, operation, attempt, replaced }) =>
+  readingFor({ scenario: run.scenario, operation, attempt, code: run.recipeCode, date: run.date, replaced });
 
 // 中介 /production/* 的用戶端。網路斷了回 { ok: false, code: 'offline' }，不丟例外
 export function productionClient({ base = '/production', fetch: fetchFn = (...args) => fetch(...args) } = {}) {
@@ -65,7 +75,10 @@ function retryBody(run, transaction) {
 const configOf = run => factoryConfig(run.layout, ORDERS[run.orderId]);
 
 // api：productionClient 的形狀。now：毫秒時鐘，跟批次帳比下次可重試時間用。onChange：狀態變了（畫面重畫）
-export function createProductionDriver({ api, now = Date.now, onChange = () => {} }) {
+// reader({ run, operation, attempt, tick, replaced }) → Promise<Reading>：一次讀值，丟例外或逾時算讀不到
+// prepare(run) → Promise<{ ok, error? }>：綁這一批的辨識相機並試拍
+export function createProductionDriver({ api, now = Date.now, onChange = () => {}, reader = scenarioReader,
+  prepare = async () => ({ ok: true }), readTimeoutMs = READ_TIMEOUT_MS }) {
   let batch = null;         // { run, events, transactions, state }：批次帳 GET /runs/{id} 的結果
   let clock = new PlaybackClock(0);
   let busy = null;          // 正在做的一步（Promise）；同時只做一步，避免同一道關卡送兩次
@@ -76,6 +89,8 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
   const dispatchTries = new Map(); // 派工查詢是讀取，次數由瀏覽器自己算
   let deliveries = [];      // 情境 duplicate、out_of_order 的額外送出與回覆，只核對不推進
   let isolation = null;     // 最近一次隔離重排：{ piece, revision, computeMs, totalMs, published }（停線面板顯示）
+  let cameras = null;       // 這一批的辨識相機：{ runId, ready, error, ms }；ready 是 null 時還在綁
+  let preparing = null;     // 綁相機的 Promise（讀值前要等它）
   const changed = () => onChange();
 
   const id = () => batch?.run.id;
@@ -115,6 +130,40 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
   // 辨識的 event_id 是決定性的（production-run.js 的 makeEvent 規則），重送才會被去重
   const recognition = fields => api.event(id(), { event_id: `${id()}:${fields.operation_id}:recognition:${fields.attempt}`,
     production_run_id: id(), order_id: batch.run.orderId, schedule_revision: batch.state.revision, type: 'recognition.completed', ...fields });
+
+  // 綁這一批的辨識相機（D7）。完成或終止的批次只回看，不綁
+  function bindCameras() {
+    const run = batch.run, began = now();
+    cameras = { runId: run.id, ready: null, error: null, ms: null };
+    preparing = Promise.resolve().then(() => prepare(run)).catch(e => ({ ok: false, error: e.message })).then(out => {
+      if (cameras?.runId !== run.id) return false;
+      cameras = { runId: run.id, ready: Boolean(out?.ok), error: out?.ok ? null : out?.error ?? '試拍失敗', ms: now() - began };
+      changed();
+      return cameras.ready;
+    });
+    changed();
+    return preparing;
+  }
+  const camerasReady = () => cameras?.runId === id() && cameras.ready === true;
+
+  // 一次讀值：等相機、呼叫 reader，逾時或失敗算讀不到（原因記在讀值裡，看板與履歷看得到）
+  async function look(op, attempt, tick) {
+    wait = { text: `辨識中 ${op.id}，第 ${attempt} 次`, until: 0 };
+    changed();
+    let timer;
+    try {
+      if (cameras?.runId !== id()) bindCameras();
+      if (!await preparing) return unreadable({ error: `辨識相機沒有就緒：${cameras?.error ?? '沒有綁定'}` });
+      const late = new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('讀值逾時'), { timeout: true })), readTimeoutMs); });
+      return await Promise.race([reader({ run: batch.run, operation: op, attempt, tick,
+        replaced: batch.state.operations[op.id].replaced }), late]);
+    } catch (error) {
+      return unreadable(error.timeout ? { timeout: true } : { error: error.message });
+    } finally {
+      clearTimeout(timer);
+      wait = null;
+    }
+  }
 
   const waitText = (method, op, attempt) => `等待 MES ${CALL_TEXT[method]}${op ? ` ${op.id}` : ''}，第 ${attempt} 次`;
 
@@ -172,8 +221,8 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
       if (!got || got.failed) return got;
       expected = { ...expected, code: got.recipe_code, piece: got.operation.piece };
     }
-    const reading = readingFor({ scenario: batch.run.scenario, operation: op, attempt, code: batch.run.recipeCode,
-      date: batch.run.date, replaced: batch.state.operations[op.id].replaced });
+    const runId = id(), reading = await look(op, attempt, tick);
+    if (id() !== runId) return null; // 讀值期間換到別批：這一筆不記
     const { result, reason } = judge(reading, expected, batch.run.settings.thresholds);
     const reply = await recognition({ sim_tick: tick, operation_id: op.id, attempt, station: op.station, step: op.step,
       expected_piece: expected.piece, reading, result, ...(reason && { reason }), ...fields });
@@ -249,6 +298,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
   }
 
   async function start() {
+    if (!camerasReady()) { error = `辨識相機沒有就緒：${cameras?.error ?? '還在試拍'}`; return changed(); }
     const reply = await post('production.started', { sim_tick: 0 });
     if (!reply.ok) return changed();
     dispatchTries.clear();
@@ -264,6 +314,9 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
     get error() { return error; },
     get clock() { return clock; },
     get busy() { return Boolean(busy || creating); },
+    get cameras() { return cameras; },
+    // 就緒批次能不能開始：第 1 版派工 MES 已確認、辨識相機已就緒（主企劃 11.5.1「套用至可生產」）
+    producible: () => status() === 'ready' && batch.state.published >= 1 && camerasReady(),
     status,
     // 時間軸、重設、試播能不能動（CR-08：所有入口共用這一個檢查）。執行與停線時都不行
     locked: () => LIVE.has(status()),
@@ -285,9 +338,11 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
     },
     async open(runId) {
       batch = null; wait = null; error = null; busy = null; dispatchTries.clear(); deliveries = []; isolation = null;
+      cameras = null; preparing = null;
       clock = new PlaybackClock(0);
       await refresh(runId);
       if (batch) clock.seek(FINAL.has(status()) ? clock.durationTicks : batch.state.tick);
+      if (batch && !FINAL.has(status())) bindCameras();
     },
     // 套用成功後建新批次（D2）：input 是 newRun 去掉 id、date，另帶 layout、resources、recipeVersion。
     // 前一批還就緒沒開始的話先終止，免得留著一批永遠不開始的批次。發布第 1 版派工，MES 確認後就緒
@@ -304,7 +359,9 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
         if (!reply.ok) { error = `建立批次失敗：${reply.message ?? reply.code}`; changed(); return null; }
         await this.open(reply.run.id);
         await loadHistory();
-        if (await publish() && autoStart) await start();
+        const [published, ready] = await Promise.all([publish(), preparing]);
+        if (!ready) error = `辨識相機沒有就緒：${cameras?.error}`;
+        if (published && ready && autoStart) await start();
         return reply.run;
       })().finally(() => { if (creating === job) { creating = null; changed(); } });
       creating = job;
@@ -313,7 +370,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
     },
     // 開始生產：只在就緒、第 1 版已確認時；時鐘歸零
     async start() {
-      if (status() !== 'ready' || batch.state.published < 1 || busy || creating) return;
+      if (!this.producible() || busy || creating) return;
       await start();
     },
     // 每個畫面幀呼叫：生產中走到下一道關卡就停住並開始做那一步；回看照倍率走；其他時候時鐘不動

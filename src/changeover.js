@@ -8,7 +8,7 @@
 // 計時（主企劃 11.5.1）用瀏覽器單調時鐘，時間點依換線代號（showcase.id#第幾單）記在 timeline，每個只記第一次，
 // 所以重新整理、Hermes 重連或下一個工具呼叫都不會讓計時歸零：
 //   batch_done 前批完成（第一單是按下開始，初次建線另計）→ plan_ready 方案可確認 → confirmed 按下確認套用
-//   → producing 新批可生產（P3-3 起是 MES 確認這一批的第 1 版派工；P4 再加相機）
+//   → producing 新批可生產：MES 確認這一批的第 1 版派工，而且辨識相機就緒（P4-3，D7）
 import { ORDERS } from './config.js';
 import { catalog, groupOf } from './factory-layout.js';
 import { mark } from './hermes-timing.js';
@@ -166,7 +166,7 @@ export function applyPlan(plan, { showcase = null, production = null, commit = (
 //   pick(index)                     方案表選用這一列（寫進草稿、播動畫），回錯誤字串或 null
 //   status()                        { dirty, problems, busy, planning, draft, appliedOrder, batch, comparison }
 //                                   planning：規劃者（Hermes 或工具腳本）還在跑；draft：目前的草稿（plan-state.js 的 Draft）
-//                                   batch：目前的正式批次 { id, orderId, status, published } 或 null
+//                                   batch：目前的正式批次 { id, orderId, status, published, cameras } 或 null（cameras：辨識相機就緒）
 //   produce()                       這一單的批次第 1 版派工確認後自動開始生產
 // 套用後 app 建好批次要呼叫 bound(runId, orderId)：展示只認這一批的完成，不會把同訂單的舊批當成完成
 //   ready(request)                  方案可確認（hermes-timing 記 plan_ready）
@@ -233,7 +233,7 @@ export function createShowcase({ storage, host, clock = () => performance.timeOr
   function followBatch() {
     const batch = host.status().batch;
     if (!state.runId || batch?.id !== state.runId) return;
-    if (batch.published >= 1) at('producing');
+    if (batch.published >= 1 && batch.cameras) at('producing');
     if (batch.status === 'completed') return nextBatch();
     if (batch.status === 'terminated') pause(`${orderId()} 的批次 ${batch.id} 已終止，按「重新規劃」重來這一單`);
   }
