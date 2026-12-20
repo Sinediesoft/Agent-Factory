@@ -43,7 +43,8 @@ export function productionClient({ base = '/production', fetch: fetchFn = (...ar
     }
   };
   return {
-    status: () => call('GET', '/status'),
+    status: run => call('GET', `/status${run ? `?run=${encodeURIComponent(run)}` : ''}`),
+    sync: body => call('POST', '/sync', body),
     list: () => call('GET', '/runs'),
     get: id => call('GET', `/runs/${id}`),
     create: input => call('POST', '/runs', input),

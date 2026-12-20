@@ -1465,8 +1465,14 @@ function editByHermes(change){
 const toolDraft=()=>({...plan.draft,base:plan.applied.layout,...(showcase?.running()&&{showcase:true})});
 // 方案表：選用的方案跟 Hermes 的寫入一樣播動畫、版號加一；有增購的方案在表上先確認庫存變更
 optionTable=mountOptionTable({getDraft:()=>plan.draft,onPick:editByHermes});
-hermes=mountHermesPanel({enabled:import.meta.env.DEV,draft:toolDraft,commit:editByHermes,compared:optionTable.show,
-  onSettled:outcome=>{showcase?.settled(outcome.request,outcome);updateDraftBar();}});
+// 唯讀分析（P5-4）：停線面板與看板的「請 Hermes 分析」經面板的 analysis 送出；按鈕狀態跟著連線與忙碌重畫
+let repaintAnalysis=()=>{};
+const replicaStatus=new Map(); // /production/status 回的履歷同步狀態，依批次；沒有批次時的總狀態放 ''
+const hermesPanel=mountHermesPanel({enabled:import.meta.env.DEV,draft:toolDraft,commit:editByHermes,compared:optionTable.show,
+  onSettled:outcome=>{showcase?.settled(outcome.request,outcome);updateDraftBar();},
+  sync:body=>productionApi.sync(body),statusOf:runId=>replicaStatus.get(runId),onChange:()=>repaintAnalysis()});
+hermes=hermesPanel?.session??null;
+const analysis=hermesPanel?.analysis??null;
 // 開發用：不經 Hermes，用同一條寫回路徑跑工具（P2-6 錄動畫、P2-8 代替 Hermes 跑三單）
 function agentTool(name,args={}){const out=runTool(name,toolDraft(),args);
   if(out.change)editByHermes(out.change);if(out.comparison)optionTable.show(out.comparison);return out;}
@@ -1609,16 +1615,25 @@ productionBar=mountProductionBar({production,canCreate:batchBlock,create:()=>cre
 visionPip=mountVisionPip({model:()=>production&&monitorMode&&monitorView==='inside'&&sceneBatch
   ?overlayModel(production.batch,monitorTargetSelect.value,production.wait?.recognizing):null});
 // 停線面板（P3-5）：停線時才出現，處置按鈕問驅動端的 dispositions
-const stopPanel=production?mountStopPanel({production}):null;
+const stopPanel=production?mountStopPanel({production,analysis}):null;
 // 看板（P3-4）：工件履歷、辨識統計、MES 連線。MES 連線讀 /production/status，批次帳有變動時最多每秒讀一次
 let mesStatus=null,mesPolled=-Infinity;
-const productionBoard=mountProductionBoard({getView:boardView,mesStatus:()=>mesStatus,
+const productionBoard=mountProductionBoard({getView:boardView,mesStatus:()=>mesStatus,analysis,
+  hermesStatus:()=>replicaStatus.get(boardView()?.run.id??'')??null,
   offline:productionApi?null:'靜態版沒有生產服務：工件履歷、辨識與 MES 只在本機 npm run dev 時有。'});
 productionBoard.render();
+repaintAnalysis=()=>{stopPanel?.render();renderBoard();};
+// 同一個回覆帶看板這一批的履歷同步狀態（P5-3）；補送在背景跑，所以沒有新事件也每 2 秒讀一次
 function pollMes(){
   if(!productionApi||performance.now()-mesPolled<1000)return;
   mesPolled=performance.now();
-  productionApi.status().then(reply=>{mesStatus=reply.ok?{adapter:reply.adapter,lastSyncAt:reply.lastSyncAt,pending:reply.pending}:null;renderBoard();});
+  const runId=boardView()?.run.id??'';
+  productionApi.status(runId).then(reply=>{
+    const before=JSON.stringify([mesStatus,replicaStatus.get(runId)]);
+    mesStatus=reply.ok?{adapter:reply.adapter,lastSyncAt:reply.lastSyncAt,pending:reply.pending}:null;
+    if(reply.hermes)replicaStatus.set(runId,reply.hermes);else replicaStatus.delete(runId);
+    if(JSON.stringify([mesStatus,replicaStatus.get(runId)])!==before){renderBoard();stopPanel?.render();}
+  });
 }
 // 歷史批次：選了別批，看板與甘特圖切到那一批；選回目前或清掉就回到目前
 async function pickHistory(id){
@@ -1663,3 +1678,4 @@ function syncProduction(){
 }
 production?.restore();
 pollMes();
+if(productionApi)setInterval(pollMes,2000);

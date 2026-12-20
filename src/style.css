@@ -464,6 +464,14 @@ details.piece-read summary::marker { color: #6a7075; }
 .stat-cell span { color: var(--muted); font-size: 10px; }
 .mes-link { margin-top: 7px; padding: 6px 8px; border-left: 3px solid #8e9296; background: #eceef0; font-size: 11px; }
 .mes-link span { display: block; }
+.replica-link[data-link="off"] { color: var(--muted); }
+.replica-link[hidden] { display: none; }
+.batch-exceptions { display: grid; gap: 0; max-height: 180px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.batch-exceptions li { display: flex; align-items: center; gap: 7px; padding: 4px 0; border-top: 1px solid #c1c5c9; color: var(--body); font-size: 11px; }
+.batch-exceptions li.board-empty { border-top: 0; }
+.batch-exceptions time { color: #78512e; font: 10px var(--mono); }
+.batch-exceptions span { flex: 1; overflow-wrap: anywhere; }
+.batch-exceptions button.analyze { padding: 1px 8px; font-size: 11px; }
 .mes-link[data-link="ok"] { border-left-color: #2d9a5d; }
 .mes-link[data-link="pending"] { border-left-color: #c49a1c; }
 .mes-link[data-link="down"] { border-left-color: #bb394a; }
@@ -547,6 +555,20 @@ details.piece-read summary::marker { color: #6a7075; }
 .hermes-card small { grid-column: 1 / -1; color: var(--body); font-size: 11px; overflow-wrap: anywhere; }
 .hermes-card:is([data-status="error"],[data-status="rejected"],[data-status="expired"],[data-status="stale"],[data-status="stopped"]) { border-left-color: #ba4450; background: #f5e4e2; }
 .hermes-card:is([data-status="running"],[data-status="sending"]) { border-left-color: #e0a526; }
+/* 唯讀分析（P5-4）：查詢卡片、分析回合的目標與副本狀態、補送與未送出的進度 */
+.hermes-card[data-status="querying"] { border-left-color: #4a6fb0; background: #e6ebf4; }
+.hermes-card[data-status="refused"] { border-left-color: #ba4450; background: #f5e4e2; }
+.hermes-analysis-tag { display: grid; gap: 2px; margin-bottom: 4px; padding-bottom: 4px; border-bottom: 1px dashed #d39a78; white-space: normal; }
+.hermes-analysis-tag b { color: #5a3218; font-size: 11px; }
+.hermes-replica { padding-left: 6px; border-left: 3px solid #8e9296; color: var(--body); font-size: 10.5px; }
+.hermes-replica[data-level="ok"] { border-left-color: #2d9a5d; }
+.hermes-replica[data-level="warn"] { border-left-color: #c49a1c; color: #6b4a12; font-weight: 650; }
+.hermes-replica[data-level="down"] { border-left-color: #bb394a; color: #892733; font-weight: 650; }
+.hermes-analysis { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; padding: 5px 8px; color: #23406f; background: #e6ebf4; border: 1px solid #9fb2d4; border-radius: 3px; font-size: 12px; }
+.hermes-analysis[hidden] { display: none; }
+.hermes-analysis[data-phase="unsent"] { color: #892733; background: #f5e4e2; border-color: #d9a0a7; }
+.hermes-analysis span { flex: 1; min-width: 180px; }
+#hermes-mode { font-size: 12px; }
 .hermes-queue { margin-top: 8px; padding: 5px 8px; color: #6b4a12; background: #fff1cc; border: 1px solid #e3c77a; border-radius: 3px; font-size: 12px; }
 .hermes-form { margin-top: 10px; }
 .hermes-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
@@ -735,6 +757,8 @@ textarea { width: 100%; min-height: 58px; resize: vertical; padding: 8px; color:
 .stop-actions button { min-height: 28px; }
 .stop-actions button.danger { margin-left: auto; color: #fff; background: #8d2f28; border-color: #8d2f28; }
 .stop-actions button:disabled { opacity: .45; cursor: not-allowed; }
+.stop-actions button.analyze { color: #e6ebf4; background: #2c3f5f; border-color: #6f8bbd; }
+.stop-actions button.analyze:enabled:hover { color: #fff; background: #3a5079; }
 .stop-log { margin: 0; padding-left: 18px; max-height: 96px; overflow-y: auto; color: #e3cfcb; font: 11px var(--mono); }
 .stop-log .muted { color: #b8a29e; list-style: none; margin-left: -18px; }
 .save-warning { display: flex; align-items: center; gap: 10px; margin: 0; padding: 6px 12px; color: #24282c; background: var(--gold); font-size: 12px; font-weight: 650; }

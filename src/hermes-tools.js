@@ -6,6 +6,11 @@
 import { ORDERS } from './config.js';
 import { runTool } from './agent-tools.js';
 
+// 唯讀分析（P5-4）：工作在 Agent 綁定這個模式，只准下面四個履歷查詢，由 Agent 讀副本執行，不經前端。
+// 前端收到這四個（任何模式）只畫卡片等 tool_result；分析工作的其他呼叫前端也不執行
+export const ANALYSIS = 'production_analysis';
+export const QUERY_TOOLS = new Set(['list_production_runs', 'get_workpiece_trace', 'list_exceptions', 'get_station_status']);
+
 const BODY_LIMIT = 64 * 1024 - 512; // 送給 /hermes 的 body 上限，留一點給 JSON 外框
 const KEY = 'agentFactory.hermes.call.';
 

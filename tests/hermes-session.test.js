@@ -388,3 +388,45 @@ test('CR-07: when the draft write was saved, the reload keeps the plan', async t
   const { session, request } = await wroteThenReload(t, { finish: true, savedRevision: 1 });
   assert.deepEqual(session.outcome(request), { request, phase: 'done', error: undefined });
 });
+
+test('P5-4: an analysis run carries its fixed target, runs no tool itself and posts no tool result; planning leaves query tools to the Agent', async t => {
+  const world = setup(t), { session, fake } = world;
+  await session.start();
+  const target = { source: 'mac', run_uid: 'a204b988-8de6-4795-a115-44fa108da70e', production_run_id: 'prod-20261220-011',
+    order_id: 'SO-002', schedule_revision: 1, local_seq: 61, focus_seq: 29, event_id: 'prod-20261220-011:P03-CMM-03:recognition:1',
+    operation_id: 'P03-CMM-03', piece: 'P03' };
+  const replica = { state: 'behind', synced_seq: 40, behind_by: 21 };
+  const request = session.send('請分析第 29 筆', { production: target, replica });
+  assert.equal(session.send('請分析第 29 筆', { production: target, replica }), null, '雙擊只送一次');
+  await until(() => session.state.run && fake.connected(session.state.run.id), '分析接上串流');
+  const runId = session.state.run.id, posted = fake.requests.filter(r => r.path.endsWith('/messages'));
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].body.client_request_id, request);
+  assert.deepEqual(posted[0].body.context, { order_id: 'SO-001', recipe_version: posted[0].body.context.recipe_version,
+    draft_id: 'draft-SO-001', draft_revision: 0, mode: 'production_analysis', production: target });
+  assert.deepEqual(turnOf(session, runId) && session.state.turns.at(-2).analysis, { target, replica }, '回合帶目標與送出前的副本狀態');
+
+  world.draft = world.order('SO-002', 3); // 分析期間換單：不影響這次的目標，也不讀草稿
+  fake.emit(runId, 'started');
+  fake.emit(runId, 'tool_call', { id: 'q1', name: 'get_workpiece_trace', arguments: { production_run_id: target.production_run_id, piece: 'P03' } });
+  const place = fake.call(runId, { name: 'place_machines', arguments: { machines: [] } }); // 分析工作的配置呼叫：帶 ticket 也不執行
+  await until(() => cardOf(session, runId, place)?.status === 'refused', '配置呼叫被前端拒絕');
+  assert.equal(cardOf(session, runId, 'q1').status, 'querying');
+  fake.emit(runId, 'tool_result', { call_id: 'q1', is_error: false, text: '來源 mac · prod-20261220-011 · 副本至少落後 21 筆\nP03 履歷…' });
+  fake.emit(runId, 'text', { text: 'P03 在 CMM-01 讀到 P04。' });
+  fake.finish(runId);
+  await until(() => !session.active(), '分析結束');
+  assert.deepEqual([cardOf(session, runId, 'q1').status, cardOf(session, runId, 'q1').note], ['done', '來源 mac · prod-20261220-011 · 副本至少落後 21 筆']);
+  assert.equal(world.reads(), 0, '沒有讀草稿布局');
+  assert.equal(fake.requests.filter(r => r.path.includes('/tool-results/')).length, 0, '前端不送任何工具結果');
+
+  const planning = await ask(world, '場上有幾台模組？');
+  assert.equal(fake.requests.filter(r => r.path.endsWith('/messages')).at(-1).body.context.mode, undefined, '規劃維持原本的上下文');
+  fake.emit(planning, 'tool_call', { id: 'q2', name: 'list_exceptions', arguments: {} });
+  await until(() => cardOf(session, planning, 'q2')?.status === 'querying');
+  fake.emit(planning, 'tool_result', { call_id: 'q2', is_error: true, text: '履歷查詢要從唯讀分析入口問' });
+  fake.finish(planning);
+  await until(() => !session.active());
+  assert.equal(cardOf(session, planning, 'q2').status, 'error');
+  assert.equal(fake.requests.filter(r => r.path.includes('/tool-results/')).length, 0);
+});

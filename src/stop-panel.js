@@ -5,6 +5,7 @@ import { ticksToSeconds } from './config.js';
 import { MES_STOP } from './production-run.js';
 import { parseCode } from './recognition.js';
 import { STOP_TEXT } from './production-bar.js';
+import { stopFocus } from './production-analysis.js';
 
 const OPERATOR_KEY = 'agentFactory.operator.v1', DEFAULT_OPERATOR = '本機操作員';
 const CALL_TEXT = { get_dispatch: '派工查詢', track_in: '進站', track_out: '出站', publish_schedule: '派工發布' };
@@ -65,13 +66,21 @@ export function stopFacts(view) {
   return { facts, log };
 }
 
-// production：驅動端；storage：存操作人（localStorage）
-export function mountStopPanel({ production, storage = localStorage }) {
+// production：驅動端；storage：存操作人（localStorage）。
+// analysis：production-analysis.js 的控制器（P5-4），以這次停線為焦點請 Hermes 分析；null 是靜態版，不顯示按鈕。
+// 分析跟處置互不影響：分析中、Hermes 忙或連不上，處置按鈕照常可以按
+export function mountStopPanel({ production, analysis = null, storage = localStorage }) {
   const $ = id => document.getElementById(id);
   const root = $('stop-panel'), factsEl = $('stop-facts'), logEl = $('stop-log');
   const operatorEl = $('stop-operator'), noteEl = $('stop-note');
   const buttons = { reread: $('stop-reread'), replace: $('stop-replace'), retry_mes: $('stop-retry'), release: $('stop-release'),
     isolate: $('stop-isolate'), resume: $('stop-resume'), terminate: $('stop-terminate') };
+  const analyze = $('stop-analyze');
+  analyze.hidden = !analysis;
+  analyze.addEventListener('click', () => {
+    const batch = production.batch, seq = batch && stopFocus(batch);
+    if (seq) analysis.ask(batch, seq);
+  });
   let key = '';
   try { operatorEl.value = storage.getItem(OPERATOR_KEY) || DEFAULT_OPERATOR; } catch { operatorEl.value = DEFAULT_OPERATOR; }
   const form = () => ({ operator: operatorEl.value.trim(), note: noteEl.value });
@@ -126,6 +135,11 @@ export function mountStopPanel({ production, storage = localStorage }) {
         : [el('li', 'muted', '還沒有處置。處置完要按「恢復生產」才會繼續，播放鍵解不開停線。')]));
     }
     renderButtons();
+    if (analysis) {
+      const why = analysis.block(batch);
+      analyze.disabled = Boolean(why);
+      analyze.title = why ?? `以第 ${stopFocus(batch)} 筆停線為焦點，請 Hermes 用唯讀工具查履歷`;
+    }
   }
   return { render };
 }

@@ -108,6 +108,7 @@
                 <button type="button" id="stop-isolate">隔離並重排</button>
                 <button type="button" id="stop-resume" class="primary">恢復生產</button>
                 <button type="button" id="stop-terminate" class="danger">終止批次</button>
+                <button type="button" id="stop-analyze" class="analyze" hidden>請 Hermes 分析</button>
               </div>
               <ol class="stop-log" id="stop-log" aria-label="處置紀錄"></ol>
             </section>
@@ -215,7 +216,9 @@
         <section class="panel recognition-panel" aria-labelledby="recognition-title">
           <div class="dashboard-heading"><h3 id="recognition-title">辨識統計</h3></div>
           <div id="recognition-stats" class="recognition-stats"></div>
+          <h3 class="with-gap">異常紀錄</h3><ol id="batch-exceptions" class="batch-exceptions" aria-label="這一批的異常與處置"></ol>
           <h3 class="with-gap">MES 連線</h3><div id="mes-link" class="mes-link" role="status"></div>
+          <div id="replica-link" class="mes-link replica-link" role="status"></div>
         </section>
       </div>
     </section>
@@ -241,9 +244,18 @@
           <div class="dashboard-heading"><h3 id="hermes-title">Hermes 產線助理</h3><span class="hermes-link" id="hermes-conn" role="status">檢查連線…</span></div>
           <div class="hermes-log" id="hermes-log" aria-live="polite" aria-label="與 Hermes 的對話"></div>
           <p class="hermes-queue" id="hermes-queue" role="status" hidden></p>
+          <div class="hermes-analysis" id="hermes-analysis" role="status" hidden>
+            <span id="hermes-analysis-text"></span>
+            <button type="button" id="hermes-analysis-retry" hidden>重試</button>
+            <button type="button" id="hermes-analysis-dismiss" hidden>略過</button>
+          </div>
           <form class="hermes-form" id="hermes-form">
             <textarea id="hermes-input" rows="2" aria-label="問 Hermes" placeholder="場上有幾台模組？"></textarea>
             <div class="hermes-actions">
+              <select id="hermes-mode" aria-label="對話模式" title="履歷查詢只准 Hermes 讀履歷副本，不能改草稿">
+                <option value="planning">規劃</option>
+                <option value="production_analysis">履歷查詢（唯讀）</option>
+              </select>
               <label class="hermes-demo" title="Hermes 忙時，工廠對話排在郵件前面"><input type="checkbox" id="hermes-demo" disabled> 展示模式</label>
               <button type="button" id="hermes-retry" hidden>重新連線</button>
               <button type="button" id="hermes-stop" hidden>■ 停止</button>

@@ -5,6 +5,7 @@ import { ticksToSeconds } from './config.js';
 import { STOP_TEXT } from './production-bar.js';
 import { isolatedIn } from './production-run.js';
 import { captureUrl } from './vision-overlay.js';
+import { exceptionRows, replicaLine } from './production-analysis.js';
 
 // 生效中的排程版本
 export const revisionOf = view => view.run.revisions.find(r => r.revision === view.state.revision);
@@ -128,10 +129,17 @@ const el = (tag, cls, text) => {
 const pct = v => `${Math.round(v * 100)}%`;
 
 // getView() 回目前看板看的批次（null 是沒有批次）；mesStatus() 回 /production/status 的結果（null 是連不上）；
+// hermesStatus() 回同一個回覆裡這一批的履歷同步狀態（P5-3，null 是還沒讀到）；
+// analysis：production-analysis.js 的控制器，異常列的「分析」按鈕用它（null 是靜態版，不顯示按鈕）；
 // offline：沒有生產服務時寫的原因（靜態版）
-export function mountProductionBoard({ getView, mesStatus, offline = null }) {
+export function mountProductionBoard({ getView, mesStatus, hermesStatus = () => null, analysis = null, offline = null }) {
   const $ = id => document.getElementById(id);
   const chips = $('piece-chips'), history = $('piece-history'), stats = $('recognition-stats'), mes = $('mes-link');
+  const exceptions = $('batch-exceptions'), replica = $('replica-link');
+  exceptions.addEventListener('click', e => {
+    const button = e.target.closest('button[data-seq]'), view = getView();
+    if (button && view) analysis?.ask(view, Number(button.dataset.seq));
+  });
   let picked = null, key = '';
   const opened = new Set(); // 展開看截圖的讀值（截圖 ID），重畫時保持展開
   chips.addEventListener('click', e => {
@@ -197,6 +205,28 @@ export function mountProductionBoard({ getView, mesStatus, offline = null }) {
       return cell;
     }));
   }
+  // 異常紀錄：每列可以請 Hermes 分析（目標是這一列的事件，連歷史批次也可以）
+  function renderExceptions(view) {
+    const rows = exceptionRows(view), why = analysis?.block(view);
+    exceptions.replaceChildren(...(rows.length ? rows.map(r => {
+      const li = el('li', null);
+      li.append(el('time', null, fmt(r.tick)), el('span', null,
+        `#${r.seq} ${r.label}${r.piece ? ` · ${r.piece}` : ''}${r.station ? ` · ${r.station}` : ''}${r.operator ? ` · ${r.operator}` : ''}`));
+      if (analysis) {
+        const button = el('button', 'analyze', '分析');
+        Object.assign(button, { type: 'button', disabled: Boolean(why), title: why ?? `請 Hermes 以第 ${r.seq} 筆為焦點查履歷（唯讀）` });
+        button.dataset.seq = r.seq;
+        li.append(button);
+      }
+      return li;
+    }) : [el('li', 'board-empty', '這一批沒有錯件、停線或處置。')]));
+  }
+  function renderReplica() {
+    if (!analysis) { replica.hidden = true; return; }
+    const line = replicaLine(hermesStatus());
+    replica.dataset.link = { ok: 'ok', warn: 'pending', down: 'down', off: 'off' }[line.level];
+    replica.replaceChildren(el('span', null, line.text));
+  }
   function renderMes(view, latency) {
     const s = mesStatus();
     const parts = s ? [`Adapter ${s.adapter}`, s.lastSyncAt ? `最後同步 ${new Date(s.lastSyncAt).toLocaleTimeString('zh-TW', { hour12: false })}` : '還沒同步',
@@ -213,7 +243,8 @@ export function mountProductionBoard({ getView, mesStatus, offline = null }) {
   // latency：這一批的更新延遲摘要（批次結束後才有）
   function render(latency = null) {
     const view = getView();
-    const next = `${viewSignature(view)}|${picked}|${JSON.stringify(mesStatus())}|${latency?.count ?? ''}`;
+    const next = `${viewSignature(view)}|${picked}|${JSON.stringify(mesStatus())}|${latency?.count ?? ''}`
+      + `|${JSON.stringify(hermesStatus())}|${view && analysis?.block(view)}`;
     if (next === key) return;
     key = next;
     if (view && picked && !pieceStatus(view).some(p => p.id === picked)) picked = null;
@@ -221,8 +252,10 @@ export function mountProductionBoard({ getView, mesStatus, offline = null }) {
       chips.replaceChildren();
       history.replaceChildren(el('p', 'board-empty', offline ?? '還沒有正式批次：套用布局後建立批次，這裡顯示每件工件的履歷。'));
       stats.replaceChildren();
-    } else { renderChips(view); renderHistory(view); renderStats(view); }
+      exceptions.replaceChildren();
+    } else { renderChips(view); renderHistory(view); renderStats(view); renderExceptions(view); }
     renderMes(view, latency);
+    renderReplica();
   }
   return { render, pick, get picked() { return picked; } };
 }

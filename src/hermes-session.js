@@ -7,7 +7,7 @@
 // - turns：畫面上的對話。只有目前這次執行的事件會寫進它的回合，舊執行的事件丟掉。
 // - timeline：送出、排隊、開始、工具收到與回傳、方案可確認的時間點，依請求與呼叫 ID 關聯（hermes-timing.js）。
 // Hermes 連線狀態只描述這條通訊，跟本機的生產狀態無關；停止對話只送 /runs/{id}/stop，不會動到生產。
-import { createToolRunner, draftContext } from './hermes-tools.js';
+import { ANALYSIS, createToolRunner, draftContext, QUERY_TOOLS } from './hermes-tools.js';
 import { mark } from './hermes-timing.js';
 
 const API = '/hermes';
@@ -146,6 +146,12 @@ export function createHermesSession({
 
   function runTool(call) {
     const run = state.run;
+    if (run.context?.mode === ANALYSIS || QUERY_TOOLS.has(call.name)) {
+      // 履歷查詢在 Agent 讀副本執行：只畫卡片，結果看 tool_result，不送 tool-results。分析工作的其他呼叫一律不執行
+      setCard(run.id, call.id, QUERY_TOOLS.has(call.name) ? { status: 'querying' }
+        : { status: 'refused', note: '唯讀分析不能改草稿，前端沒有執行' });
+      return;
+    }
     at('tool_received', run.request, call.id);
     const env = { runId: run.id, stopped: run.phase === 'stopping', context: draftContext(draft()), now: now() };
     const { record, skipped, sent } = runner.handle(call, env, { draft, commit, compared });
@@ -234,7 +240,7 @@ export function createHermesSession({
           const { run_id: runId } = await res.json();
           state.outbox = null;
           state.run = { id: runId, request: box.id, context: box.context, cursor: 0, phase: 'waiting', ahead: 0 };
-          state.turns.push({ user: box.text }, { runId, parts: [] });
+          state.turns.push({ user: box.text, ...(box.analysis && { analysis: box.analysis }) }, { runId, parts: [] });
           save(); changed(); follow(runId); return;
         }
         if (res.status === 404) { state.conversationId = null; continue; } // 對話不見了：開新的，同一個 ID 再送
@@ -272,11 +278,18 @@ export function createHermesSession({
       if (state.outbox && !state.outbox.failed) return post();
       if (active()) return follow(state.run.id); // 接上後會補送
     },
-    // 回傳這次請求的 client_request_id；有執行在跑或訊息還沒送出時不收新的，回 null
-    send(text) {
+    // 回傳這次請求的 client_request_id；有執行在跑或訊息還沒送出時不收新的，回 null。
+    // analysis：唯讀分析（P5-4）{ production?, replica? }。production 是點擊時固定的目標（沒有就是面板的履歷查詢），
+    // replica 是送出前的副本狀態，跟著這一回合顯示。重送與重新整理都用同一份上下文
+    send(text, analysis = null) {
       if (!text || active() || (state.outbox && !state.outbox.failed)) return null;
-      if (state.outbox?.failed) state.turns.push({ user: state.outbox.text, failed: state.outbox.failed });
-      state.outbox = { id: newId(), text, context: draftContext(draft()) };
+      if (state.outbox?.failed) state.turns.push({ user: state.outbox.text, failed: state.outbox.failed,
+        ...(state.outbox.analysis && { analysis: state.outbox.analysis }) });
+      const context = draftContext(draft());
+      state.outbox = analysis
+        ? { id: newId(), text, context: { ...context, mode: ANALYSIS, ...(analysis.production && { production: analysis.production }) },
+          analysis: { target: analysis.production ?? null, replica: analysis.replica ?? null } }
+        : { id: newId(), text, context };
       at('sent', state.outbox.id);
       save(); post();
       return state.outbox.id;
