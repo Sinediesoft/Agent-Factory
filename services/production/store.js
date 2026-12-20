@@ -11,6 +11,9 @@
 //      就只結清、不寫事件，下次同一個 event_id 再來時再試寫，不再打 MES。
 //      MES 拒絕：刪掉這筆交易（MES 沒記，條件對了可以再送）。結果未知（MesError）：交易留著，記下第幾次與
 //      下次可重試的時間；次數用完拒絕自動重試，只收手動重試。次數存在帳上，重整與重啟都不歸零（CR-05）。
+// 履歷副本（P5-3）：建批時同一筆交易給一個 UUID（run_identity），還沒啟用同步也給，重啟不重配。
+//   事件提交後才通知 subscribe 的監聽者（Hermes 同步服務），回滾或重送不通知。游標與納入範圍在 sync-store.js。
+import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { MesError, WRITES, businessKey } from '../mes/contract.js';
 import { DEFAULT_SETTINGS, belongs, check, foldRun } from '../../src/production-run.js';
@@ -23,6 +26,8 @@ create table if not exists transactions (event_id text primary key, production_r
   business text not null, request text not null, state text not null, attempts integer not null,
   max_attempts integer not null, backoff_ms text not null, lease_until integer, next_retry_at integer, last_error text, result text, event_seq integer,
   created_at text not null, updated_at text not null);
+create table if not exists run_identity (production_run_id text primary key, run_uid text not null unique, origin text not null,
+  created_at text not null);
 `;
 // 瀏覽器能直接寫的事件；mes.* 與 schedule.published 只由 MES 確認產生
 const LOCAL = new Set(['production.started', 'recognition.completed', 'interlock.raised', 'intervention.recorded',
@@ -35,7 +40,7 @@ const fail = (code, extra) => ({ ok: false, code, ...extra });
 const ymd = date => [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(n => String(n).padStart(2, '0')).join('');
 
 export class ProductionLedger {
-  #db; #mes; #adapter; #now; #timeoutMs; #leaseMs; #lastSyncAt = null;
+  #db; #mes; #adapter; #now; #timeoutMs; #leaseMs; #lastSyncAt = null; #listeners = new Set();
 
   // mes：services/mes 的 Adapter；timeoutMs 是它的單次逾時，lease 比它多 leaseMarginMs，執行者當掉時別人才接得手
   constructor({ path = ':memory:', mes, adapter = 'mock', timeoutMs = DEFAULT_SETTINGS.mes.timeoutMs, leaseMarginMs = 1000,
@@ -52,6 +57,24 @@ export class ProductionLedger {
 
   close() { this.#db.close(); }
 
+  // 監聽已提交的新事件：fn(production_run_id, seq)。回傳取消函式。監聽者出錯不影響生產
+  subscribe(fn) {
+    this.#listeners.add(fn);
+    return () => this.#listeners.delete(fn);
+  }
+
+  #committed(id, reply) {
+    if (!reply?.ok || reply.replayed || !reply.event) return reply;
+    for (const fn of this.#listeners) {
+      try { fn(id, reply.event.seq); } catch { /* 同步服務的問題不能擋生產 */ }
+    }
+    return reply;
+  }
+
+  identity(id) {
+    return this.#row('select run_uid, origin from run_identity where production_run_id = ?', id) ?? null;
+  }
+
   // 建批次：input 是 newRun 的結果去掉 id 與 date（另可帶 layout、resources），批次帳給代號 prod-YYYYMMDD-NNN
   createRun(input) {
     const first = input?.revisions?.[0];
@@ -65,6 +88,7 @@ export class ProductionLedger {
         scenario: input.scenario ?? { name: 'normal', seed: 1, inject: [] },
         revisions: [{ ...first, revision: 1, effectiveSeq: 1, effectiveTick: 0, isolate: [] }] };
       this.#db.prepare('insert into runs values (?, ?, ?, ?)').run(id, day, run.createdAt, JSON.stringify(run));
+      this.#db.prepare(`insert into run_identity values (?, ?, 'new', ?)`).run(id, randomUUID(), run.createdAt);
       return run;
     });
     this.#mes.inject?.(run.id, run.scenario.inject ?? []); // 情境的 mes_timeout、late 只有 MockMes 收
@@ -96,6 +120,10 @@ export class ProductionLedger {
   // 本機事件。body 是 makeEvent 的結果（seq、批次、訂單以批次帳為準）；schedule.revised 另帶 plan：
   //   { revision, operations, durationTicks, isolate }，跟事件同一筆交易寫進快照
   appendEvent(id, body) {
+    return this.#committed(id, this.#appendLocal(id, body));
+  }
+
+  #appendLocal(id, body) {
     if (!LOCAL.has(body?.type)) return fail('not_local', { message: `${body?.type} 不能由瀏覽器寫入` });
     if (typeof body.event_id !== 'string' || !body.event_id.startsWith(`${id}:`) || !Number.isInteger(body.sim_tick))
       return fail('bad_request', { message: 'event_id 要以批次代號開頭，sim_tick 要是整數' });
@@ -130,7 +158,7 @@ export class ProductionLedger {
     if (READS.includes(method)) return this.#read(id, method, body);
     if (!WRITES.includes(method)) return fail('bad_request', { message: `沒有 ${method}` });
     const claim = this.#claim(id, method, body);
-    if (!claim.call) return claim.reply;
+    if (!claim.call) return this.#committed(id, claim.reply);
     const { request, attempt } = claim;
     let result;
     try {
@@ -141,7 +169,7 @@ export class ProductionLedger {
       return reply;
     }
     this.#lastSyncAt = new Date(this.#now()).toISOString();
-    return result.ok ? this.#confirm(request.event_id, result) : this.#rejected(request.event_id, attempt, result);
+    return result.ok ? this.#committed(id, this.#confirm(request.event_id, result)) : this.#rejected(request.event_id, attempt, result);
   }
 
   async #read(id, method, body) {

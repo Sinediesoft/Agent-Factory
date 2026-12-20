@@ -22,10 +22,11 @@ export function input(orderId, scenario = BASELINE, { layout = restoreFactoryLay
   return layout ? { ...rest, layout } : rest;
 }
 
-export async function setup(t) {
+// path：批次帳的 SQLite 檔（預設在記憶體裡；同步測試要另開連線讀同一個檔）
+export async function setup(t, { path } = {}) {
   const fake = { now: Date.parse('2026-12-19T02:00:00Z') };
   const mes = new MockMes({ timeoutMs: TIMEOUT });
-  const ledger = new ProductionLedger({ mes, timeoutMs: TIMEOUT, leaseMarginMs: 40, now: () => fake.now });
+  const ledger = new ProductionLedger({ path, mes, timeoutMs: TIMEOUT, leaseMarginMs: 40, now: () => fake.now });
   const routes = productionRoutes(ledger);
   const server = createServer((req, res) => routes(req, res, () => { res.statusCode = 418; res.end(); }));
   server.listen(0, '127.0.0.1');

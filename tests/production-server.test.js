@@ -105,7 +105,8 @@ const genealogy = async (api, id, piece) => (await api.mes.get_genealogy(id, pie
 
 test('creates numbered batches, keeps one copy of a repeated event, and a confirmed track-in leaves nothing pending', async t => {
   const api = await setup(t);
-  assert.deepEqual((await api.get('/status')).body, { ok: true, adapter: 'mock', lastSyncAt: null, pending: 0 });
+  assert.deepEqual((await api.get('/status')).body, { ok: true, adapter: 'mock', lastSyncAt: null, pending: 0,
+    hermes: { enabled: false, configured: false, source: null, problem: 'disabled', state: 'disabled' } });
   const first = await api.post('/runs', input('SO-002'));
   assert.equal(first.status, 201);
   assert.equal(first.body.run.id, 'prod-20261219-001');
