@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "modes": {
+    "planning": {
+      "default": true,
+      "channels": ["factory"],
+      "tools": ["list_recipes", "get_layout", "get_resources", "clear_layout", "clear_machines", "place_tracks", "place_arms",
+        "place_handoffs", "place_machines", "move_module", "remove_module", "run_simulation", "compare_options"],
+      "relay": true
+    },
+    "production_analysis": {
+      "default": false,
+      "channels": ["factory"],
+      "tools": ["list_production_runs", "get_workpiece_trace", "list_exceptions", "get_station_status"],
+      "relay": false,
+      "writes": "none"
+    }
+  },
+  "rules": [
+    "mode 在建立工作時由 Agent 驗證並綁定工作 ID；重連、重播、換頁、模型參數都不能改",
+    "沒帶 mode 的舊客戶端視為 planning",
+    "同一工作不混用兩組工具；planning 裡問履歷只引導切到 production_analysis",
+    "production_analysis 拒絕清單外的工具、失效工作、越權批次，拒絕時不呼叫 relay",
+    "web 與 LINE 頻道沒有任何 factory 工具",
+    "綁定了 production 目標的工作只能查該 (source, run_uid)"
+  ],
+  "routes": {
+    "POST /factory/events": { "caller": "node", "auth": "signed", "browser_proxy": false },
+    "POST /factory/events/status": { "caller": "node", "auth": "signed", "browser_proxy": false }
+  },
+  "browser": {
+    "remote_tools": ["list_production_runs", "get_workpiece_trace", "list_exceptions", "get_station_status"],
+    "remote_tool_handling": "只畫卡片，依 call_id 更新結果，不送 tool-results，不套本機 ticket 檢查",
+    "planning_tools_in_analysis": "reject"
+  }
+}

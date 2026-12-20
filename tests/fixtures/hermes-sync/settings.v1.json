@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "env": {
+    "HERMES_FACTORY_SYNC_ENABLED": { "default": false, "note": "開啟仍需 URL、SECRET、合法來源與目的端" },
+    "HERMES_FACTORY_SYNC_HISTORY": { "default": false, "note": "首次啟用時持久化納入界線，只納入之後新建的批次" },
+    "HERMES_FACTORY_SOURCE": { "default": "mac", "pattern": "^[a-z][a-z0-9-]{0,47}$" }
+  },
+  "sources": {
+    "allowed": ["mac", "vps"],
+    "acceptance_pattern": "^mac-p5-live-[0-9]{1,4}$",
+    "note": "Agent 依驗簽設定核對允許來源，來源名稱不能單獨當授權"
+  },
+  "limits": {
+    "max_events": 100,
+    "target_bytes": 49152,
+    "max_bytes": 65536,
+    "note_max_chars": 2000,
+    "reading_text_max_chars": 256,
+    "operator_max_chars": 64,
+    "reason_max_chars": 64
+  },
+  "sync": {
+    "coalesce_ms": 300,
+    "max_in_flight": 2,
+    "max_in_flight_per_run": 1,
+    "retry_backoff_s": [1, 2, 5, 10, 30],
+    "retry_cap_s": 30,
+    "request_timeout_ms": 10000,
+    "progress_report_s": 15,
+    "stale_after_s": 45,
+    "reconcile_interval_s": 300,
+    "status_page_size": 100
+  },
+  "analysis": {
+    "wait_ms": 3000,
+    "raw_limit_chars": 4000,
+    "exceptions_page_size": 30,
+    "runs_page_size": 20
+  }
+}

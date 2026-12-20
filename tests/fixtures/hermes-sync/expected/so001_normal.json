@@ -1,0 +1,2864 @@
+{
+  "case": "so001_normal",
+  "source": "mac",
+  "run_uid": "8b604f3f-fe3b-5a02-af42-45d41be5f7b3",
+  "production_run_id": "prod-20261220-001",
+  "order_id": "SO-001",
+  "event_count": 129,
+  "local_seq": 129,
+  "status": "completed",
+  "revisions": [
+    {
+      "revision": 1,
+      "effective_seq": 1,
+      "isolate": []
+    }
+  ],
+  "segments": [
+    {
+      "from_seq": 1,
+      "events": 100,
+      "bytes": 36325,
+      "revisions": [
+        1
+      ]
+    },
+    {
+      "from_seq": 101,
+      "events": 29,
+      "bytes": 9207,
+      "revisions": []
+    }
+  ],
+  "prefixes": [
+    {
+      "as_of_seq": 1,
+      "status": "ready",
+      "schedule_revision": 1,
+      "traces": {
+        "P03": {
+          "production_run_id": "prod-20261220-001",
+          "piece": "P03",
+          "as_of_seq": 1,
+          "status": "ready",
+          "schedule_revision": 1,
+          "operations": [
+            {
+              "operation_id": "P03-ROUGH-01",
+              "step": "ROUGH",
+              "station": "CNC-ROUGH-01",
+              "start": 27954,
+              "end": 35154,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-GRIND-02",
+              "step": "GRIND",
+              "station": "GRIND-01",
+              "start": 38326,
+              "end": 40726,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-WIRE-03",
+              "step": "WIRE",
+              "station": "WIRE-01",
+              "start": 51791,
+              "end": 56591,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-R02-04",
+              "step": "R02",
+              "station": "CNC-FEAT-01",
+              "start": 62846,
+              "end": 66446,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-EDM-05",
+              "step": "EDM",
+              "station": "EDM-01",
+              "start": 71089,
+              "end": 77089,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-L02-06",
+              "step": "L02",
+              "station": "CNC-FIN-01",
+              "start": 80397,
+              "end": 84597,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-CMM-07",
+              "step": "CMM",
+              "station": "CMM-01",
+              "start": 88891,
+              "end": 90691,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "as_of_seq": 29,
+      "status": "running",
+      "schedule_revision": 1,
+      "traces": {
+        "P03": {
+          "production_run_id": "prod-20261220-001",
+          "piece": "P03",
+          "as_of_seq": 29,
+          "status": "running",
+          "schedule_revision": 1,
+          "operations": [
+            {
+              "operation_id": "P03-ROUGH-01",
+              "step": "ROUGH",
+              "station": "CNC-ROUGH-01",
+              "start": 27954,
+              "end": 35154,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "done",
+              "recognition_attempts": [
+                {
+                  "seq": 18,
+                  "attempt": 1,
+                  "schedule_revision": 1,
+                  "result": "match",
+                  "reason": null,
+                  "datamatrix": {
+                    "text": "PM6-P03-20261220-1",
+                    "confidence": 1
+                  },
+                  "ocr": {
+                    "text": "P03",
+                    "confidence": 0.9174387957519226
+                  },
+                  "operator": null
+                }
+              ],
+              "interventions": [],
+              "mes_in": {
+                "seq": 19,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000012"
+              },
+              "mes_out": {
+                "seq": 25,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000016"
+              }
+            },
+            {
+              "operation_id": "P03-GRIND-02",
+              "step": "GRIND",
+              "station": "GRIND-01",
+              "start": 38326,
+              "end": 40726,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "tracked_in",
+              "recognition_attempts": [
+                {
+                  "seq": 28,
+                  "attempt": 1,
+                  "schedule_revision": 1,
+                  "result": "match",
+                  "reason": null,
+                  "datamatrix": {
+                    "text": "PM6-P03-20261220-1",
+                    "confidence": 1
+                  },
+                  "ocr": {
+                    "text": "P03",
+                    "confidence": 0.9241009609750709
+                  },
+                  "operator": null
+                }
+              ],
+              "interventions": [],
+              "mes_in": {
+                "seq": 29,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000018"
+              },
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-WIRE-03",
+              "step": "WIRE",
+              "station": "WIRE-01",
+              "start": 51791,
+              "end": 56591,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-R02-04",
+              "step": "R02",
+              "station": "CNC-FEAT-01",
+              "start": 62846,
+              "end": 66446,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-EDM-05",
+              "step": "EDM",
+              "station": "EDM-01",
+              "start": 71089,
+              "end": 77089,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-L02-06",
+              "step": "L02",
+              "station": "CNC-FIN-01",
+              "start": 80397,
+              "end": 84597,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-CMM-07",
+              "step": "CMM",
+              "station": "CMM-01",
+              "start": 88891,
+              "end": 90691,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "as_of_seq": 30,
+      "status": "running",
+      "schedule_revision": 1,
+      "traces": {
+        "P03": {
+          "production_run_id": "prod-20261220-001",
+          "piece": "P03",
+          "as_of_seq": 30,
+          "status": "running",
+          "schedule_revision": 1,
+          "operations": [
+            {
+              "operation_id": "P03-ROUGH-01",
+              "step": "ROUGH",
+              "station": "CNC-ROUGH-01",
+              "start": 27954,
+              "end": 35154,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "done",
+              "recognition_attempts": [
+                {
+                  "seq": 18,
+                  "attempt": 1,
+                  "schedule_revision": 1,
+                  "result": "match",
+                  "reason": null,
+                  "datamatrix": {
+                    "text": "PM6-P03-20261220-1",
+                    "confidence": 1
+                  },
+                  "ocr": {
+                    "text": "P03",
+                    "confidence": 0.9174387957519226
+                  },
+                  "operator": null
+                }
+              ],
+              "interventions": [],
+              "mes_in": {
+                "seq": 19,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000012"
+              },
+              "mes_out": {
+                "seq": 25,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000016"
+              }
+            },
+            {
+              "operation_id": "P03-GRIND-02",
+              "step": "GRIND",
+              "station": "GRIND-01",
+              "start": 38326,
+              "end": 40726,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "tracked_in",
+              "recognition_attempts": [
+                {
+                  "seq": 28,
+                  "attempt": 1,
+                  "schedule_revision": 1,
+                  "result": "match",
+                  "reason": null,
+                  "datamatrix": {
+                    "text": "PM6-P03-20261220-1",
+                    "confidence": 1
+                  },
+                  "ocr": {
+                    "text": "P03",
+                    "confidence": 0.9241009609750709
+                  },
+                  "operator": null
+                }
+              ],
+              "interventions": [],
+              "mes_in": {
+                "seq": 29,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000018"
+              },
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-WIRE-03",
+              "step": "WIRE",
+              "station": "WIRE-01",
+              "start": 51791,
+              "end": 56591,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-R02-04",
+              "step": "R02",
+              "station": "CNC-FEAT-01",
+              "start": 62846,
+              "end": 66446,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-EDM-05",
+              "step": "EDM",
+              "station": "EDM-01",
+              "start": 71089,
+              "end": 77089,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-L02-06",
+              "step": "L02",
+              "station": "CNC-FIN-01",
+              "start": 80397,
+              "end": 84597,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-CMM-07",
+              "step": "CMM",
+              "station": "CMM-01",
+              "start": 88891,
+              "end": 90691,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "as_of_seq": 31,
+      "status": "running",
+      "schedule_revision": 1,
+      "traces": {
+        "P03": {
+          "production_run_id": "prod-20261220-001",
+          "piece": "P03",
+          "as_of_seq": 31,
+          "status": "running",
+          "schedule_revision": 1,
+          "operations": [
+            {
+              "operation_id": "P03-ROUGH-01",
+              "step": "ROUGH",
+              "station": "CNC-ROUGH-01",
+              "start": 27954,
+              "end": 35154,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "done",
+              "recognition_attempts": [
+                {
+                  "seq": 18,
+                  "attempt": 1,
+                  "schedule_revision": 1,
+                  "result": "match",
+                  "reason": null,
+                  "datamatrix": {
+                    "text": "PM6-P03-20261220-1",
+                    "confidence": 1
+                  },
+                  "ocr": {
+                    "text": "P03",
+                    "confidence": 0.9174387957519226
+                  },
+                  "operator": null
+                }
+              ],
+              "interventions": [],
+              "mes_in": {
+                "seq": 19,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000012"
+              },
+              "mes_out": {
+                "seq": 25,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000016"
+              }
+            },
+            {
+              "operation_id": "P03-GRIND-02",
+              "step": "GRIND",
+              "station": "GRIND-01",
+              "start": 38326,
+              "end": 40726,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "done",
+              "recognition_attempts": [
+                {
+                  "seq": 28,
+                  "attempt": 1,
+                  "schedule_revision": 1,
+                  "result": "match",
+                  "reason": null,
+                  "datamatrix": {
+                    "text": "PM6-P03-20261220-1",
+                    "confidence": 1
+                  },
+                  "ocr": {
+                    "text": "P03",
+                    "confidence": 0.9241009609750709
+                  },
+                  "operator": null
+                }
+              ],
+              "interventions": [],
+              "mes_in": {
+                "seq": 29,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000018"
+              },
+              "mes_out": {
+                "seq": 31,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000020"
+              }
+            },
+            {
+              "operation_id": "P03-WIRE-03",
+              "step": "WIRE",
+              "station": "WIRE-01",
+              "start": 51791,
+              "end": 56591,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-R02-04",
+              "step": "R02",
+              "station": "CNC-FEAT-01",
+              "start": 62846,
+              "end": 66446,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-EDM-05",
+              "step": "EDM",
+              "station": "EDM-01",
+              "start": 71089,
+              "end": 77089,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-L02-06",
+              "step": "L02",
+              "station": "CNC-FIN-01",
+              "start": 80397,
+              "end": 84597,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-CMM-07",
+              "step": "CMM",
+              "station": "CMM-01",
+              "start": 88891,
+              "end": 90691,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "as_of_seq": 32,
+      "status": "running",
+      "schedule_revision": 1,
+      "traces": {
+        "P03": {
+          "production_run_id": "prod-20261220-001",
+          "piece": "P03",
+          "as_of_seq": 32,
+          "status": "running",
+          "schedule_revision": 1,
+          "operations": [
+            {
+              "operation_id": "P03-ROUGH-01",
+              "step": "ROUGH",
+              "station": "CNC-ROUGH-01",
+              "start": 27954,
+              "end": 35154,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "done",
+              "recognition_attempts": [
+                {
+                  "seq": 18,
+                  "attempt": 1,
+                  "schedule_revision": 1,
+                  "result": "match",
+                  "reason": null,
+                  "datamatrix": {
+                    "text": "PM6-P03-20261220-1",
+                    "confidence": 1
+                  },
+                  "ocr": {
+                    "text": "P03",
+                    "confidence": 0.9174387957519226
+                  },
+                  "operator": null
+                }
+              ],
+              "interventions": [],
+              "mes_in": {
+                "seq": 19,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000012"
+              },
+              "mes_out": {
+                "seq": 25,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000016"
+              }
+            },
+            {
+              "operation_id": "P03-GRIND-02",
+              "step": "GRIND",
+              "station": "GRIND-01",
+              "start": 38326,
+              "end": 40726,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "done",
+              "recognition_attempts": [
+                {
+                  "seq": 28,
+                  "attempt": 1,
+                  "schedule_revision": 1,
+                  "result": "match",
+                  "reason": null,
+                  "datamatrix": {
+                    "text": "PM6-P03-20261220-1",
+                    "confidence": 1
+                  },
+                  "ocr": {
+                    "text": "P03",
+                    "confidence": 0.9241009609750709
+                  },
+                  "operator": null
+                }
+              ],
+              "interventions": [],
+              "mes_in": {
+                "seq": 29,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000018"
+              },
+              "mes_out": {
+                "seq": 31,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000020"
+              }
+            },
+            {
+              "operation_id": "P03-WIRE-03",
+              "step": "WIRE",
+              "station": "WIRE-01",
+              "start": 51791,
+              "end": 56591,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-R02-04",
+              "step": "R02",
+              "station": "CNC-FEAT-01",
+              "start": 62846,
+              "end": 66446,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-EDM-05",
+              "step": "EDM",
+              "station": "EDM-01",
+              "start": 71089,
+              "end": 77089,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-L02-06",
+              "step": "L02",
+              "station": "CNC-FIN-01",
+              "start": 80397,
+              "end": 84597,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            },
+            {
+              "operation_id": "P03-CMM-07",
+              "step": "CMM",
+              "station": "CMM-01",
+              "start": 88891,
+              "end": 90691,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "planned",
+              "recognition_attempts": [],
+              "interventions": [],
+              "mes_in": null,
+              "mes_out": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "as_of_seq": 129,
+      "status": "completed",
+      "schedule_revision": 1,
+      "traces": {
+        "P03": {
+          "production_run_id": "prod-20261220-001",
+          "piece": "P03",
+          "as_of_seq": 129,
+          "status": "completed",
+          "schedule_revision": 1,
+          "operations": [
+            {
+              "operation_id": "P03-ROUGH-01",
+              "step": "ROUGH",
+              "station": "CNC-ROUGH-01",
+              "start": 27954,
+              "end": 35154,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "done",
+              "recognition_attempts": [
+                {
+                  "seq": 18,
+                  "attempt": 1,
+                  "schedule_revision": 1,
+                  "result": "match",
+                  "reason": null,
+                  "datamatrix": {
+                    "text": "PM6-P03-20261220-1",
+                    "confidence": 1
+                  },
+                  "ocr": {
+                    "text": "P03",
+                    "confidence": 0.9174387957519226
+                  },
+                  "operator": null
+                }
+              ],
+              "interventions": [],
+              "mes_in": {
+                "seq": 19,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000012"
+              },
+              "mes_out": {
+                "seq": 25,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000016"
+              }
+            },
+            {
+              "operation_id": "P03-GRIND-02",
+              "step": "GRIND",
+              "station": "GRIND-01",
+              "start": 38326,
+              "end": 40726,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "done",
+              "recognition_attempts": [
+                {
+                  "seq": 28,
+                  "attempt": 1,
+                  "schedule_revision": 1,
+                  "result": "match",
+                  "reason": null,
+                  "datamatrix": {
+                    "text": "PM6-P03-20261220-1",
+                    "confidence": 1
+                  },
+                  "ocr": {
+                    "text": "P03",
+                    "confidence": 0.9241009609750709
+                  },
+                  "operator": null
+                }
+              ],
+              "interventions": [],
+              "mes_in": {
+                "seq": 29,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000018"
+              },
+              "mes_out": {
+                "seq": 31,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000020"
+              }
+            },
+            {
+              "operation_id": "P03-WIRE-03",
+              "step": "WIRE",
+              "station": "WIRE-01",
+              "start": 51791,
+              "end": 56591,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "done",
+              "recognition_attempts": [
+                {
+                  "seq": 45,
+                  "attempt": 1,
+                  "schedule_revision": 1,
+                  "result": "match",
+                  "reason": null,
+                  "datamatrix": {
+                    "text": "PM6-P03-20261220-1",
+                    "confidence": 1
+                  },
+                  "ocr": {
+                    "text": "P03",
+                    "confidence": 0.9394880242379962
+                  },
+                  "operator": null
+                }
+              ],
+              "interventions": [],
+              "mes_in": {
+                "seq": 46,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000030"
+              },
+              "mes_out": {
+                "seq": 50,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000033"
+              }
+            },
+            {
+              "operation_id": "P03-R02-04",
+              "step": "R02",
+              "station": "CNC-FEAT-01",
+              "start": 62846,
+              "end": 66446,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "done",
+              "recognition_attempts": [
+                {
+                  "seq": 53,
+                  "attempt": 1,
+                  "schedule_revision": 1,
+                  "result": "match",
+                  "reason": null,
+                  "datamatrix": {
+                    "text": "PM6-P03-20261220-1",
+                    "confidence": 1
+                  },
+                  "ocr": {
+                    "text": "P03",
+                    "confidence": 0.9394880242379962
+                  },
+                  "operator": null
+                }
+              ],
+              "interventions": [],
+              "mes_in": {
+                "seq": 54,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000035"
+              },
+              "mes_out": {
+                "seq": 58,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000038"
+              }
+            },
+            {
+              "operation_id": "P03-EDM-05",
+              "step": "EDM",
+              "station": "EDM-01",
+              "start": 71089,
+              "end": 77089,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "done",
+              "recognition_attempts": [
+                {
+                  "seq": 64,
+                  "attempt": 1,
+                  "schedule_revision": 1,
+                  "result": "match",
+                  "reason": null,
+                  "datamatrix": {
+                    "text": "PM6-P03-20261220-1",
+                    "confidence": 1
+                  },
+                  "ocr": {
+                    "text": "P03",
+                    "confidence": 0.9394880242379962
+                  },
+                  "operator": null
+                }
+              ],
+              "interventions": [],
+              "mes_in": {
+                "seq": 65,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000042"
+              },
+              "mes_out": {
+                "seq": 71,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000047"
+              }
+            },
+            {
+              "operation_id": "P03-L02-06",
+              "step": "L02",
+              "station": "CNC-FIN-01",
+              "start": 80397,
+              "end": 84597,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "done",
+              "recognition_attempts": [
+                {
+                  "seq": 74,
+                  "attempt": 1,
+                  "schedule_revision": 1,
+                  "result": "match",
+                  "reason": null,
+                  "datamatrix": {
+                    "text": "PM6-P03-20261220-1",
+                    "confidence": 1
+                  },
+                  "ocr": {
+                    "text": "P03",
+                    "confidence": 0.9324513191749412
+                  },
+                  "operator": null
+                }
+              ],
+              "interventions": [],
+              "mes_in": {
+                "seq": 75,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000049"
+              },
+              "mes_out": {
+                "seq": 79,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000052"
+              }
+            },
+            {
+              "operation_id": "P03-CMM-07",
+              "step": "CMM",
+              "station": "CMM-01",
+              "start": 88891,
+              "end": 90691,
+              "planned_revision": 1,
+              "cancelled": false,
+              "cancelled_revision": null,
+              "stage": "done",
+              "recognition_attempts": [
+                {
+                  "seq": 85,
+                  "attempt": 1,
+                  "schedule_revision": 1,
+                  "result": "match",
+                  "reason": null,
+                  "datamatrix": {
+                    "text": "PM6-P03-20261220-1",
+                    "confidence": 1
+                  },
+                  "ocr": {
+                    "text": "P03",
+                    "confidence": 0.9310012879101213
+                  },
+                  "operator": null
+                }
+              ],
+              "interventions": [],
+              "mes_in": {
+                "seq": 86,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000056"
+              },
+              "mes_out": {
+                "seq": 87,
+                "schedule_revision": 1,
+                "transaction_id": "MES-000057"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "final": {
+    "P01": {
+      "production_run_id": "prod-20261220-001",
+      "piece": "P01",
+      "as_of_seq": 129,
+      "status": "completed",
+      "schedule_revision": 1,
+      "operations": [
+        {
+          "operation_id": "P01-ROUGH-01",
+          "step": "ROUGH",
+          "station": "CNC-ROUGH-01",
+          "start": 5282,
+          "end": 12482,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 3,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P01-20261220-Q",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P01",
+                "confidence": 0.9134689976912207
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 4,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000002"
+          },
+          "mes_out": {
+            "seq": 5,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000003"
+          }
+        },
+        {
+          "operation_id": "P01-GRIND-02",
+          "step": "GRIND",
+          "station": "GRIND-01",
+          "start": 13165,
+          "end": 15565,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 6,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P01-20261220-Q",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P01",
+                "confidence": 0.9241009609750709
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 7,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000004"
+          },
+          "mes_out": {
+            "seq": 8,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000005"
+          }
+        },
+        {
+          "operation_id": "P01-WIRE-03",
+          "step": "WIRE",
+          "station": "WIRE-01",
+          "start": 20808,
+          "end": 25608,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 11,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P01-20261220-Q",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P01",
+                "confidence": 0.9391807233251335
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 12,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000007"
+          },
+          "mes_out": {
+            "seq": 16,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000010"
+          }
+        },
+        {
+          "operation_id": "P01-R02-04",
+          "step": "R02",
+          "station": "CNC-FEAT-01",
+          "start": 28786,
+          "end": 32386,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 20,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P01-20261220-Q",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P01",
+                "confidence": 0.9391807233251335
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 21,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000013"
+          },
+          "mes_out": {
+            "seq": 22,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000014"
+          }
+        },
+        {
+          "operation_id": "P01-EDM-05",
+          "step": "EDM",
+          "station": "EDM-01",
+          "start": 33984,
+          "end": 39984,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 23,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P01-20261220-Q",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P01",
+                "confidence": 0.9391807233251335
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 24,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000015"
+          },
+          "mes_out": {
+            "seq": 30,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000019"
+          }
+        },
+        {
+          "operation_id": "P01-L02-06",
+          "step": "L02",
+          "station": "CNC-FIN-01",
+          "start": 41579,
+          "end": 45779,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 32,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P01-20261220-Q",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P01",
+                "confidence": 0.9314110667266762
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 33,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000021"
+          },
+          "mes_out": {
+            "seq": 37,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000024"
+          }
+        },
+        {
+          "operation_id": "P01-CMM-07",
+          "step": "CMM",
+          "station": "CMM-01",
+          "start": 49888,
+          "end": 51688,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 41,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P01-20261220-Q",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P01",
+                "confidence": 0.9295124633028083
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 42,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000027"
+          },
+          "mes_out": {
+            "seq": 43,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000028"
+          }
+        }
+      ]
+    },
+    "P02": {
+      "production_run_id": "prod-20261220-001",
+      "piece": "P02",
+      "as_of_seq": 129,
+      "status": "completed",
+      "schedule_revision": 1,
+      "operations": [
+        {
+          "operation_id": "P02-ROUGH-01",
+          "step": "ROUGH",
+          "station": "CNC-ROUGH-01",
+          "start": 16618,
+          "end": 23818,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 9,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P02-20261220-W",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P02",
+                "confidence": 0.8904467336336234
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 10,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000006"
+          },
+          "mes_out": {
+            "seq": 13,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000008"
+          }
+        },
+        {
+          "operation_id": "P02-GRIND-02",
+          "step": "GRIND",
+          "station": "GRIND-01",
+          "start": 24501,
+          "end": 26901,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 14,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P02-20261220-W",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P02",
+                "confidence": 0.9241009609750709
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 15,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000009"
+          },
+          "mes_out": {
+            "seq": 17,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000011"
+          }
+        },
+        {
+          "operation_id": "P02-WIRE-03",
+          "step": "WIRE",
+          "station": "WIRE-01",
+          "start": 37038,
+          "end": 41838,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 26,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P02-20261220-W",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P02",
+                "confidence": 0.9114298594145285
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 27,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000017"
+          },
+          "mes_out": {
+            "seq": 36,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000023"
+          }
+        },
+        {
+          "operation_id": "P02-R02-04",
+          "step": "R02",
+          "station": "CNC-FEAT-01",
+          "start": 48131,
+          "end": 51731,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 38,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P02-20261220-W",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P02",
+                "confidence": 0.9114298594145285
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 39,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000025"
+          },
+          "mes_out": {
+            "seq": 44,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000029"
+          }
+        },
+        {
+          "operation_id": "P02-EDM-05",
+          "step": "EDM",
+          "station": "EDM-01",
+          "start": 60104,
+          "end": 66104,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 51,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P02-20261220-W",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P02",
+                "confidence": 0.9114298594145285
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 52,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000034"
+          },
+          "mes_out": {
+            "seq": 57,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000037"
+          }
+        },
+        {
+          "operation_id": "P02-L02-06",
+          "step": "L02",
+          "station": "CNC-FIN-01",
+          "start": 67798,
+          "end": 71998,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 59,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P02-20261220-W",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P02",
+                "confidence": 0.9086640399526218
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 60,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000039"
+          },
+          "mes_out": {
+            "seq": 66,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000043"
+          }
+        },
+        {
+          "operation_id": "P02-CMM-07",
+          "step": "CMM",
+          "station": "CMM-01",
+          "start": 74374,
+          "end": 76174,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 67,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P02-20261220-W",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P02",
+                "confidence": 0.9062093882502562
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 68,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000044"
+          },
+          "mes_out": {
+            "seq": 70,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000046"
+          }
+        }
+      ]
+    },
+    "P03": {
+      "production_run_id": "prod-20261220-001",
+      "piece": "P03",
+      "as_of_seq": 129,
+      "status": "completed",
+      "schedule_revision": 1,
+      "operations": [
+        {
+          "operation_id": "P03-ROUGH-01",
+          "step": "ROUGH",
+          "station": "CNC-ROUGH-01",
+          "start": 27954,
+          "end": 35154,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 18,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P03-20261220-1",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P03",
+                "confidence": 0.9174387957519226
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 19,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000012"
+          },
+          "mes_out": {
+            "seq": 25,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000016"
+          }
+        },
+        {
+          "operation_id": "P03-GRIND-02",
+          "step": "GRIND",
+          "station": "GRIND-01",
+          "start": 38326,
+          "end": 40726,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 28,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P03-20261220-1",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P03",
+                "confidence": 0.9241009609750709
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 29,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000018"
+          },
+          "mes_out": {
+            "seq": 31,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000020"
+          }
+        },
+        {
+          "operation_id": "P03-WIRE-03",
+          "step": "WIRE",
+          "station": "WIRE-01",
+          "start": 51791,
+          "end": 56591,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 45,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P03-20261220-1",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P03",
+                "confidence": 0.9394880242379962
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 46,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000030"
+          },
+          "mes_out": {
+            "seq": 50,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000033"
+          }
+        },
+        {
+          "operation_id": "P03-R02-04",
+          "step": "R02",
+          "station": "CNC-FEAT-01",
+          "start": 62846,
+          "end": 66446,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 53,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P03-20261220-1",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P03",
+                "confidence": 0.9394880242379962
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 54,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000035"
+          },
+          "mes_out": {
+            "seq": 58,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000038"
+          }
+        },
+        {
+          "operation_id": "P03-EDM-05",
+          "step": "EDM",
+          "station": "EDM-01",
+          "start": 71089,
+          "end": 77089,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 64,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P03-20261220-1",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P03",
+                "confidence": 0.9394880242379962
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 65,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000042"
+          },
+          "mes_out": {
+            "seq": 71,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000047"
+          }
+        },
+        {
+          "operation_id": "P03-L02-06",
+          "step": "L02",
+          "station": "CNC-FIN-01",
+          "start": 80397,
+          "end": 84597,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 74,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P03-20261220-1",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P03",
+                "confidence": 0.9324513191749412
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 75,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000049"
+          },
+          "mes_out": {
+            "seq": 79,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000052"
+          }
+        },
+        {
+          "operation_id": "P03-CMM-07",
+          "step": "CMM",
+          "station": "CMM-01",
+          "start": 88891,
+          "end": 90691,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 85,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P03-20261220-1",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P03",
+                "confidence": 0.9310012879101213
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 86,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000056"
+          },
+          "mes_out": {
+            "seq": 87,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000057"
+          }
+        }
+      ]
+    },
+    "P04": {
+      "production_run_id": "prod-20261220-001",
+      "piece": "P04",
+      "as_of_seq": 129,
+      "status": "completed",
+      "schedule_revision": 1,
+      "operations": [
+        {
+          "operation_id": "P04-ROUGH-01",
+          "step": "ROUGH",
+          "station": "CNC-ROUGH-01",
+          "start": 41779,
+          "end": 48979,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 34,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P04-20261220-C",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P04",
+                "confidence": 0.9095545623148572
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 35,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000022"
+          },
+          "mes_out": {
+            "seq": 40,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000026"
+          }
+        },
+        {
+          "operation_id": "P04-GRIND-02",
+          "step": "GRIND",
+          "station": "GRIND-01",
+          "start": 53278,
+          "end": 55678,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 47,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P04-20261220-C",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P04",
+                "confidence": 0.9241009609750709
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 48,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000031"
+          },
+          "mes_out": {
+            "seq": 49,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000032"
+          }
+        },
+        {
+          "operation_id": "P04-WIRE-03",
+          "step": "WIRE",
+          "station": "WIRE-01",
+          "start": 64535,
+          "end": 69335,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 55,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P04-20261220-C",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P04",
+                "confidence": 0.9327941138497221
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 56,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000036"
+          },
+          "mes_out": {
+            "seq": 63,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000041"
+          }
+        },
+        {
+          "operation_id": "P04-R02-04",
+          "step": "R02",
+          "station": "CNC-FEAT-01",
+          "start": 78556,
+          "end": 82156,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 72,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P04-20261220-C",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P04",
+                "confidence": 0.9327941138497221
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 73,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000048"
+          },
+          "mes_out": {
+            "seq": 76,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000050"
+          }
+        },
+        {
+          "operation_id": "P04-EDM-05",
+          "step": "EDM",
+          "station": "EDM-01",
+          "start": 85759,
+          "end": 91759,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 80,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P04-20261220-C",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P04",
+                "confidence": 0.9327941138497221
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 81,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000053"
+          },
+          "mes_out": {
+            "seq": 88,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000058"
+          }
+        },
+        {
+          "operation_id": "P04-L02-06",
+          "step": "L02",
+          "station": "CNC-FIN-01",
+          "start": 94606,
+          "end": 98806,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 91,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P04-20261220-C",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P04",
+                "confidence": 0.9287205614523159
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 92,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000060"
+          },
+          "mes_out": {
+            "seq": 97,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000064"
+          }
+        },
+        {
+          "operation_id": "P04-CMM-07",
+          "step": "CMM",
+          "station": "CMM-01",
+          "start": 104890,
+          "end": 106690,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 104,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P04-20261220-C",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P04",
+                "confidence": 0.9272473663485781
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 105,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000069"
+          },
+          "mes_out": {
+            "seq": 106,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000070"
+          }
+        }
+      ]
+    },
+    "P05": {
+      "production_run_id": "prod-20261220-001",
+      "piece": "P05",
+      "as_of_seq": 129,
+      "status": "completed",
+      "schedule_revision": 1,
+      "operations": [
+        {
+          "operation_id": "P05-ROUGH-01",
+          "step": "ROUGH",
+          "station": "CNC-ROUGH-01",
+          "start": 68487,
+          "end": 75687,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 61,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P05-20261220-G",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P05",
+                "confidence": 0.9187924773446504
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 62,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000040"
+          },
+          "mes_out": {
+            "seq": 69,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000045"
+          }
+        },
+        {
+          "operation_id": "P05-GRIND-02",
+          "step": "GRIND",
+          "station": "GRIND-01",
+          "start": 84012,
+          "end": 86412,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 77,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P05-20261220-G",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P05",
+                "confidence": 0.9241009609750709
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 78,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000051"
+          },
+          "mes_out": {
+            "seq": 82,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000054"
+          }
+        },
+        {
+          "operation_id": "P05-WIRE-03",
+          "step": "WIRE",
+          "station": "WIRE-01",
+          "start": 93011,
+          "end": 97811,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 89,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P05-20261220-G",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P05",
+                "confidence": 0.9394880242379962
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 90,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000059"
+          },
+          "mes_out": {
+            "seq": 94,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000062"
+          }
+        },
+        {
+          "operation_id": "P05-R02-04",
+          "step": "R02",
+          "station": "CNC-FEAT-01",
+          "start": 100630,
+          "end": 104230,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 99,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P05-20261220-G",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P05",
+                "confidence": 0.9394880242379962
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 100,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000066"
+          },
+          "mes_out": {
+            "seq": 101,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000067"
+          }
+        },
+        {
+          "operation_id": "P05-EDM-05",
+          "step": "EDM",
+          "station": "EDM-01",
+          "start": 107954,
+          "end": 113954,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 107,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P05-20261220-G",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P05",
+                "confidence": 0.9394880242379962
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 108,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000071"
+          },
+          "mes_out": {
+            "seq": 110,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000073"
+          }
+        },
+        {
+          "operation_id": "P05-L02-06",
+          "step": "L02",
+          "station": "CNC-FIN-01",
+          "start": 116129,
+          "end": 120329,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 113,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P05-20261220-G",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P05",
+                "confidence": 0.9324513191749412
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 114,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000075"
+          },
+          "mes_out": {
+            "seq": 118,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000078"
+          }
+        },
+        {
+          "operation_id": "P05-CMM-07",
+          "step": "CMM",
+          "station": "CMM-01",
+          "start": 122482,
+          "end": 124282,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 119,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P05-20261220-G",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P05",
+                "confidence": 0.9310012879101213
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 120,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000079"
+          },
+          "mes_out": {
+            "seq": 121,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000080"
+          }
+        }
+      ]
+    },
+    "P06": {
+      "production_run_id": "prod-20261220-001",
+      "piece": "P06",
+      "as_of_seq": 129,
+      "status": "completed",
+      "schedule_revision": 1,
+      "operations": [
+        {
+          "operation_id": "P06-ROUGH-01",
+          "step": "ROUGH",
+          "station": "CNC-ROUGH-01",
+          "start": 88119,
+          "end": 95319,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 83,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P06-20261220-J",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P06",
+                "confidence": 0.9187924773446504
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 84,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000055"
+          },
+          "mes_out": {
+            "seq": 93,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000061"
+          }
+        },
+        {
+          "operation_id": "P06-GRIND-02",
+          "step": "GRIND",
+          "station": "GRIND-01",
+          "start": 98040,
+          "end": 100440,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 95,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P06-20261220-J",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P06",
+                "confidence": 0.9241009609750709
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 96,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000063"
+          },
+          "mes_out": {
+            "seq": 98,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000065"
+          }
+        },
+        {
+          "operation_id": "P06-WIRE-03",
+          "step": "WIRE",
+          "station": "WIRE-01",
+          "start": 104240,
+          "end": 109040,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 102,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P06-20261220-J",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P06",
+                "confidence": 0.9394880242379962
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 103,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000068"
+          },
+          "mes_out": {
+            "seq": 109,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000072"
+          }
+        },
+        {
+          "operation_id": "P06-R02-04",
+          "step": "R02",
+          "station": "CNC-FEAT-01",
+          "start": 113986,
+          "end": 117586,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 111,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P06-20261220-J",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P06",
+                "confidence": 0.9394880242379962
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 112,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000074"
+          },
+          "mes_out": {
+            "seq": 115,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000076"
+          }
+        },
+        {
+          "operation_id": "P06-EDM-05",
+          "step": "EDM",
+          "station": "EDM-01",
+          "start": 119184,
+          "end": 125184,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 116,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P06-20261220-J",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P06",
+                "confidence": 0.9394880242379962
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 117,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000077"
+          },
+          "mes_out": {
+            "seq": 122,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000081"
+          }
+        },
+        {
+          "operation_id": "P06-L02-06",
+          "step": "L02",
+          "station": "CNC-FIN-01",
+          "start": 125887,
+          "end": 130087,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 123,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P06-20261220-J",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P06",
+                "confidence": 0.9041904064252533
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 124,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000082"
+          },
+          "mes_out": {
+            "seq": 125,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000083"
+          }
+        },
+        {
+          "operation_id": "P06-CMM-07",
+          "step": "CMM",
+          "station": "CMM-01",
+          "start": 132240,
+          "end": 134040,
+          "planned_revision": 1,
+          "cancelled": false,
+          "cancelled_revision": null,
+          "stage": "done",
+          "recognition_attempts": [
+            {
+              "seq": 126,
+              "attempt": 1,
+              "schedule_revision": 1,
+              "result": "match",
+              "reason": null,
+              "datamatrix": {
+                "text": "PM6-P06-20261220-J",
+                "confidence": 1
+              },
+              "ocr": {
+                "text": "P06",
+                "confidence": 0.9310012879101213
+              },
+              "operator": null
+            }
+          ],
+          "interventions": [],
+          "mes_in": {
+            "seq": 127,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000084"
+          },
+          "mes_out": {
+            "seq": 128,
+            "schedule_revision": 1,
+            "transaction_id": "MES-000085"
+          }
+        }
+      ]
+    }
+  }
+}

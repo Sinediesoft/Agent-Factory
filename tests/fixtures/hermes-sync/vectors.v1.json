@@ -1,0 +1,137 @@
+{
+  "run_uid": {
+    "namespace": "13ea4f45-b957-5b50-b016-29fa61e9bd8d",
+    "namespace_from": "uuid5(NAMESPACE_URL, \"urn:agent-factory:hermes:run-uid:v1\")",
+    "vectors": [
+      {
+        "case": "so001_normal",
+        "identity": {
+          "v": 1,
+          "source": "mac",
+          "production_run_id": "prod-20261220-001",
+          "created_at": "2026-12-20T10:27:56.527Z",
+          "order_id": "SO-001",
+          "recipe": {
+            "code": "PM6",
+            "version": "1.74-cmm-synthetic"
+          },
+          "scenario": {
+            "name": "baseline",
+            "seed": 1
+          },
+          "revision1_sha256": "2513bfae03b4a350c531093836446a94be4b7fb8bc4ea24273c04344824d780c"
+        },
+        "name": "{\"created_at\":\"2026-12-20T10:27:56.527Z\",\"order_id\":\"SO-001\",\"production_run_id\":\"prod-20261220-001\",\"recipe\":{\"code\":\"PM6\",\"version\":\"1.74-cmm-synthetic\"},\"revision1_sha256\":\"2513bfae03b4a350c531093836446a94be4b7fb8bc4ea24273c04344824d780c\",\"scenario\":{\"name\":\"baseline\",\"seed\":1},\"source\":\"mac\",\"v\":1}",
+        "uuid": "8b604f3f-fe3b-5a02-af42-45d41be5f7b3"
+      },
+      {
+        "case": "so002_swap",
+        "identity": {
+          "v": 1,
+          "source": "mac",
+          "production_run_id": "prod-20261220-011",
+          "created_at": "2026-12-20T10:37:08.729Z",
+          "order_id": "SO-002",
+          "recipe": {
+            "code": "SP3",
+            "version": "1.0-synthetic"
+          },
+          "scenario": {
+            "name": "swap",
+            "seed": 1
+          },
+          "revision1_sha256": "a31cd0b039390a4844ff242aff94f4baee30dd03b7289f3893ae24b2601fd1d0"
+        },
+        "name": "{\"created_at\":\"2026-12-20T10:37:08.729Z\",\"order_id\":\"SO-002\",\"production_run_id\":\"prod-20261220-011\",\"recipe\":{\"code\":\"SP3\",\"version\":\"1.0-synthetic\"},\"revision1_sha256\":\"a31cd0b039390a4844ff242aff94f4baee30dd03b7289f3893ae24b2601fd1d0\",\"scenario\":{\"name\":\"swap\",\"seed\":1},\"source\":\"mac\",\"v\":1}",
+        "uuid": "bc2dd2c9-11ce-58c7-8151-64c86e9568a0"
+      },
+      {
+        "case": "so002_isolate",
+        "identity": {
+          "v": 1,
+          "source": "mac",
+          "production_run_id": "prod-20261220-017",
+          "created_at": "2026-12-20T10:43:29.487Z",
+          "order_id": "SO-002",
+          "recipe": {
+            "code": "SP3",
+            "version": "1.0-synthetic"
+          },
+          "scenario": {
+            "name": "swap",
+            "seed": 1
+          },
+          "revision1_sha256": "a31cd0b039390a4844ff242aff94f4baee30dd03b7289f3893ae24b2601fd1d0"
+        },
+        "name": "{\"created_at\":\"2026-12-20T10:43:29.487Z\",\"order_id\":\"SO-002\",\"production_run_id\":\"prod-20261220-017\",\"recipe\":{\"code\":\"SP3\",\"version\":\"1.0-synthetic\"},\"revision1_sha256\":\"a31cd0b039390a4844ff242aff94f4baee30dd03b7289f3893ae24b2601fd1d0\",\"scenario\":{\"name\":\"swap\",\"seed\":1},\"source\":\"mac\",\"v\":1}",
+        "uuid": "ade08cde-26ae-55dc-9003-5ed28cc27310"
+      },
+      {
+        "case": "so002_swap_live_source",
+        "identity": {
+          "v": 1,
+          "source": "mac-p5-live-1",
+          "production_run_id": "prod-20261220-011",
+          "created_at": "2026-12-20T10:37:08.729Z",
+          "order_id": "SO-002",
+          "recipe": {
+            "code": "SP3",
+            "version": "1.0-synthetic"
+          },
+          "scenario": {
+            "name": "swap",
+            "seed": 1
+          },
+          "revision1_sha256": "a31cd0b039390a4844ff242aff94f4baee30dd03b7289f3893ae24b2601fd1d0"
+        },
+        "name": "{\"created_at\":\"2026-12-20T10:37:08.729Z\",\"order_id\":\"SO-002\",\"production_run_id\":\"prod-20261220-011\",\"recipe\":{\"code\":\"SP3\",\"version\":\"1.0-synthetic\"},\"revision1_sha256\":\"a31cd0b039390a4844ff242aff94f4baee30dd03b7289f3893ae24b2601fd1d0\",\"scenario\":{\"name\":\"swap\",\"seed\":1},\"source\":\"mac-p5-live-1\",\"v\":1}",
+        "uuid": "853f4655-2a74-5188-b9f3-55285aba3545"
+      }
+    ]
+  },
+  "canonical": [
+    {
+      "value": {
+        "b": 1,
+        "a": [
+          0.9272473663485781,
+          1,
+          0,
+          0,
+          1e-7,
+          1e+21,
+          123456789012
+        ],
+        "c": null
+      },
+      "canonical": "{\"a\":[0.9272473663485781,1,0,0,1e-7,1e+21,123456789012],\"b\":1,\"c\":null}",
+      "sha256": "fcdc02f8ed3198e3b36c5201fc6b83461d53fc75b08d728265f9d5e19b8e5772"
+    },
+    {
+      "value": {
+        "z": "中文 P03",
+        "a": "tab\tquote\"back\\slash",
+        "é": "é",
+        "A": true
+      },
+      "canonical": "{\"A\":true,\"a\":\"tab\\tquote\\\"back\\\\slash\",\"z\":\"中文 P03\",\"é\":\"é\"}",
+      "sha256": "75ed64d39325e36c1495e1ab903cdc90ef0b248624b2766e79847a3071327cf1"
+    },
+    {
+      "value": {
+        "nested": {
+          "y": [
+            {
+              "b": 2,
+              "a": 1
+            }
+          ],
+          "x": {}
+        },
+        "empty": []
+      },
+      "canonical": "{\"empty\":[],\"nested\":{\"x\":{},\"y\":[{\"a\":1,\"b\":2}]}}",
+      "sha256": "d47269f3d66253b5822d892628d41fd3301fe55642a825202fc12e3fa515644f"
+    }
+  ]
+}

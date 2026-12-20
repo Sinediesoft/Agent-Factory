@@ -1,0 +1,1531 @@
+[
+  {
+    "schema_version": 1,
+    "source": "mac",
+    "run_uid": "5f9c2c1e-3b7a-4d2e-9a41-0c6d8e7f1a01",
+    "production_run_id": "prod-20261219-001",
+    "from_seq": 1,
+    "local_seq": 60,
+    "run": {
+      "order_id": "SO-002",
+      "recipe": {
+        "code": "SP3",
+        "version": null
+      },
+      "scenario": {
+        "name": "swap",
+        "seed": 1
+      },
+      "created_at": "2026-12-19T02:00:00.000Z"
+    },
+    "revisions": [
+      {
+        "revision": 1,
+        "effective_seq": 1,
+        "effective_tick": 0,
+        "duration_ticks": 97804,
+        "isolate": [],
+        "operations": [
+          {
+            "id": "P01-ROUGH-01",
+            "piece": "P01",
+            "step": "ROUGH",
+            "station": "CNC-L01",
+            "start": 4070,
+            "end": 11270
+          },
+          {
+            "id": "P02-ROUGH-01",
+            "piece": "P02",
+            "step": "ROUGH",
+            "station": "CNC-R01",
+            "start": 5332,
+            "end": 12532
+          },
+          {
+            "id": "P01-GRIND-02",
+            "piece": "P01",
+            "step": "GRIND",
+            "station": "GRIND-01",
+            "start": 12527,
+            "end": 14927
+          },
+          {
+            "id": "P03-ROUGH-01",
+            "piece": "P03",
+            "step": "ROUGH",
+            "station": "CNC-L01",
+            "start": 15640,
+            "end": 22840
+          },
+          {
+            "id": "P04-ROUGH-01",
+            "piece": "P04",
+            "step": "ROUGH",
+            "station": "CNC-R01",
+            "start": 20096,
+            "end": 27296
+          },
+          {
+            "id": "P01-CMM-03",
+            "piece": "P01",
+            "step": "CMM",
+            "station": "CMM-01",
+            "start": 21749,
+            "end": 23549
+          },
+          {
+            "id": "P02-GRIND-02",
+            "piece": "P02",
+            "step": "GRIND",
+            "station": "GRIND-01",
+            "start": 25444,
+            "end": 27844
+          },
+          {
+            "id": "P02-CMM-03",
+            "piece": "P02",
+            "step": "CMM",
+            "station": "CMM-01",
+            "start": 38248,
+            "end": 40048
+          },
+          {
+            "id": "P03-GRIND-02",
+            "piece": "P03",
+            "step": "GRIND",
+            "station": "GRIND-01",
+            "start": 40180,
+            "end": 42580
+          },
+          {
+            "id": "P05-ROUGH-01",
+            "piece": "P05",
+            "step": "ROUGH",
+            "station": "CNC-L01",
+            "start": 44509,
+            "end": 51709
+          },
+          {
+            "id": "P06-ROUGH-01",
+            "piece": "P06",
+            "step": "ROUGH",
+            "station": "CNC-R01",
+            "start": 53796,
+            "end": 60996
+          },
+          {
+            "id": "P03-CMM-03",
+            "piece": "P03",
+            "step": "CMM",
+            "station": "CMM-01",
+            "start": 55903,
+            "end": 57703
+          },
+          {
+            "id": "P04-GRIND-02",
+            "piece": "P04",
+            "step": "GRIND",
+            "station": "GRIND-01",
+            "start": 57491,
+            "end": 59891
+          },
+          {
+            "id": "P04-CMM-03",
+            "piece": "P04",
+            "step": "CMM",
+            "station": "CMM-01",
+            "start": 71877,
+            "end": 73677
+          },
+          {
+            "id": "P05-GRIND-02",
+            "piece": "P05",
+            "step": "GRIND",
+            "station": "GRIND-01",
+            "start": 73809,
+            "end": 76209
+          },
+          {
+            "id": "P05-CMM-03",
+            "piece": "P05",
+            "step": "CMM",
+            "station": "CMM-01",
+            "start": 81927,
+            "end": 83727
+          },
+          {
+            "id": "P06-GRIND-02",
+            "piece": "P06",
+            "step": "GRIND",
+            "station": "GRIND-01",
+            "start": 86222,
+            "end": 88622
+          },
+          {
+            "id": "P06-CMM-03",
+            "piece": "P06",
+            "step": "CMM",
+            "station": "CMM-01",
+            "start": 92545,
+            "end": 94345
+          }
+        ]
+      },
+      {
+        "revision": 2,
+        "effective_seq": 22,
+        "effective_tick": 25444,
+        "duration_ticks": 88377,
+        "isolate": [
+          {
+            "piece": "P02",
+            "tick": 25444
+          }
+        ],
+        "operations": [
+          {
+            "id": "P01-ROUGH-01",
+            "piece": "P01",
+            "step": "ROUGH",
+            "station": "CNC-L01",
+            "start": 4070,
+            "end": 11270
+          },
+          {
+            "id": "P02-ROUGH-01",
+            "piece": "P02",
+            "step": "ROUGH",
+            "station": "CNC-R01",
+            "start": 5332,
+            "end": 12532
+          },
+          {
+            "id": "P01-GRIND-02",
+            "piece": "P01",
+            "step": "GRIND",
+            "station": "GRIND-01",
+            "start": 12527,
+            "end": 14927
+          },
+          {
+            "id": "P03-ROUGH-01",
+            "piece": "P03",
+            "step": "ROUGH",
+            "station": "CNC-L01",
+            "start": 15640,
+            "end": 22840
+          },
+          {
+            "id": "P04-ROUGH-01",
+            "piece": "P04",
+            "step": "ROUGH",
+            "station": "CNC-R01",
+            "start": 20096,
+            "end": 27296
+          },
+          {
+            "id": "P01-CMM-03",
+            "piece": "P01",
+            "step": "CMM",
+            "station": "CMM-01",
+            "start": 21749,
+            "end": 23549
+          },
+          {
+            "id": "P03-GRIND-02",
+            "piece": "P03",
+            "step": "GRIND",
+            "station": "GRIND-01",
+            "start": 33914,
+            "end": 36314
+          },
+          {
+            "id": "P05-ROUGH-01",
+            "piece": "P05",
+            "step": "ROUGH",
+            "station": "CNC-L01",
+            "start": 38408,
+            "end": 45608
+          },
+          {
+            "id": "P03-CMM-03",
+            "piece": "P03",
+            "step": "CMM",
+            "station": "CMM-01",
+            "start": 41760,
+            "end": 43560
+          },
+          {
+            "id": "P06-ROUGH-01",
+            "piece": "P06",
+            "step": "ROUGH",
+            "station": "CNC-R01",
+            "start": 42898,
+            "end": 50098
+          },
+          {
+            "id": "P04-GRIND-02",
+            "piece": "P04",
+            "step": "GRIND",
+            "station": "GRIND-01",
+            "start": 49064,
+            "end": 51464
+          },
+          {
+            "id": "P04-CMM-03",
+            "piece": "P04",
+            "step": "CMM",
+            "station": "CMM-01",
+            "start": 57257,
+            "end": 59057
+          },
+          {
+            "id": "P05-GRIND-02",
+            "piece": "P05",
+            "step": "GRIND",
+            "station": "GRIND-01",
+            "start": 65389,
+            "end": 67789
+          },
+          {
+            "id": "P05-CMM-03",
+            "piece": "P05",
+            "step": "CMM",
+            "station": "CMM-01",
+            "start": 71712,
+            "end": 73512
+          },
+          {
+            "id": "P06-GRIND-02",
+            "piece": "P06",
+            "step": "GRIND",
+            "station": "GRIND-01",
+            "start": 75000,
+            "end": 77400
+          },
+          {
+            "id": "P06-CMM-03",
+            "piece": "P06",
+            "step": "CMM",
+            "station": "CMM-01",
+            "start": 83118,
+            "end": 84918
+          }
+        ]
+      },
+      {
+        "revision": 3,
+        "effective_seq": 33,
+        "effective_tick": 41760,
+        "duration_ticks": 85652,
+        "isolate": [
+          {
+            "piece": "P02",
+            "tick": 25444
+          },
+          {
+            "piece": "P03",
+            "tick": 41760
+          }
+        ],
+        "operations": [
+          {
+            "id": "P01-ROUGH-01",
+            "piece": "P01",
+            "step": "ROUGH",
+            "station": "CNC-L01",
+            "start": 4070,
+            "end": 11270
+          },
+          {
+            "id": "P02-ROUGH-01",
+            "piece": "P02",
+            "step": "ROUGH",
+            "station": "CNC-R01",
+            "start": 5332,
+            "end": 12532
+          },
+          {
+            "id": "P01-GRIND-02",
+            "piece": "P01",
+            "step": "GRIND",
+            "station": "GRIND-01",
+            "start": 12527,
+            "end": 14927
+          },
+          {
+            "id": "P03-ROUGH-01",
+            "piece": "P03",
+            "step": "ROUGH",
+            "station": "CNC-L01",
+            "start": 15640,
+            "end": 22840
+          },
+          {
+            "id": "P04-ROUGH-01",
+            "piece": "P04",
+            "step": "ROUGH",
+            "station": "CNC-R01",
+            "start": 20096,
+            "end": 27296
+          },
+          {
+            "id": "P01-CMM-03",
+            "piece": "P01",
+            "step": "CMM",
+            "station": "CMM-01",
+            "start": 21749,
+            "end": 23549
+          },
+          {
+            "id": "P03-GRIND-02",
+            "piece": "P03",
+            "step": "GRIND",
+            "station": "GRIND-01",
+            "start": 33914,
+            "end": 36314
+          },
+          {
+            "id": "P05-ROUGH-01",
+            "piece": "P05",
+            "step": "ROUGH",
+            "station": "CNC-L01",
+            "start": 38408,
+            "end": 45608
+          },
+          {
+            "id": "P06-ROUGH-01",
+            "piece": "P06",
+            "step": "ROUGH",
+            "station": "CNC-R01",
+            "start": 42898,
+            "end": 50098
+          },
+          {
+            "id": "P04-GRIND-02",
+            "piece": "P04",
+            "step": "GRIND",
+            "station": "GRIND-01",
+            "start": 49064,
+            "end": 51464
+          },
+          {
+            "id": "P04-CMM-03",
+            "piece": "P04",
+            "step": "CMM",
+            "station": "CMM-01",
+            "start": 58649,
+            "end": 60449
+          },
+          {
+            "id": "P05-GRIND-02",
+            "piece": "P05",
+            "step": "GRIND",
+            "station": "GRIND-01",
+            "start": 62664,
+            "end": 65064
+          },
+          {
+            "id": "P05-CMM-03",
+            "piece": "P05",
+            "step": "CMM",
+            "station": "CMM-01",
+            "start": 68987,
+            "end": 70787
+          },
+          {
+            "id": "P06-GRIND-02",
+            "piece": "P06",
+            "step": "GRIND",
+            "station": "GRIND-01",
+            "start": 72275,
+            "end": 74675
+          },
+          {
+            "id": "P06-CMM-03",
+            "piece": "P06",
+            "step": "CMM",
+            "station": "CMM-01",
+            "start": 80393,
+            "end": 82193
+          }
+        ]
+      },
+      {
+        "revision": 4,
+        "effective_seq": 45,
+        "effective_tick": 58649,
+        "duration_ticks": 85551,
+        "isolate": [
+          {
+            "piece": "P02",
+            "tick": 25444
+          },
+          {
+            "piece": "P03",
+            "tick": 41760
+          },
+          {
+            "piece": "P04",
+            "tick": 58649
+          }
+        ],
+        "operations": [
+          {
+            "id": "P01-ROUGH-01",
+            "piece": "P01",
+            "step": "ROUGH",
+            "station": "CNC-L01",
+            "start": 4070,
+            "end": 11270
+          },
+          {
+            "id": "P02-ROUGH-01",
+            "piece": "P02",
+            "step": "ROUGH",
+            "station": "CNC-R01",
+            "start": 5332,
+            "end": 12532
+          },
+          {
+            "id": "P01-GRIND-02",
+            "piece": "P01",
+            "step": "GRIND",
+            "station": "GRIND-01",
+            "start": 12527,
+            "end": 14927
+          },
+          {
+            "id": "P03-ROUGH-01",
+            "piece": "P03",
+            "step": "ROUGH",
+            "station": "CNC-L01",
+            "start": 15640,
+            "end": 22840
+          },
+          {
+            "id": "P04-ROUGH-01",
+            "piece": "P04",
+            "step": "ROUGH",
+            "station": "CNC-R01",
+            "start": 20096,
+            "end": 27296
+          },
+          {
+            "id": "P01-CMM-03",
+            "piece": "P01",
+            "step": "CMM",
+            "station": "CMM-01",
+            "start": 21749,
+            "end": 23549
+          },
+          {
+            "id": "P03-GRIND-02",
+            "piece": "P03",
+            "step": "GRIND",
+            "station": "GRIND-01",
+            "start": 33914,
+            "end": 36314
+          },
+          {
+            "id": "P05-ROUGH-01",
+            "piece": "P05",
+            "step": "ROUGH",
+            "station": "CNC-L01",
+            "start": 38408,
+            "end": 45608
+          },
+          {
+            "id": "P06-ROUGH-01",
+            "piece": "P06",
+            "step": "ROUGH",
+            "station": "CNC-R01",
+            "start": 42898,
+            "end": 50098
+          },
+          {
+            "id": "P04-GRIND-02",
+            "piece": "P04",
+            "step": "GRIND",
+            "station": "GRIND-01",
+            "start": 49064,
+            "end": 51464
+          },
+          {
+            "id": "P05-GRIND-02",
+            "piece": "P05",
+            "step": "GRIND",
+            "station": "GRIND-01",
+            "start": 62664,
+            "end": 65064
+          },
+          {
+            "id": "P05-CMM-03",
+            "piece": "P05",
+            "step": "CMM",
+            "station": "CMM-01",
+            "start": 68886,
+            "end": 70686
+          },
+          {
+            "id": "P06-GRIND-02",
+            "piece": "P06",
+            "step": "GRIND",
+            "station": "GRIND-01",
+            "start": 72174,
+            "end": 74574
+          },
+          {
+            "id": "P06-CMM-03",
+            "piece": "P06",
+            "step": "CMM",
+            "station": "CMM-01",
+            "start": 80292,
+            "end": 82092
+          }
+        ]
+      }
+    ],
+    "events": [
+      {
+        "seq": 1,
+        "event_id": "prod-20261219-001:schedule:1",
+        "type": "schedule.published",
+        "sim_tick": 0,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 1,
+        "transaction_id": "MES-000001"
+      },
+      {
+        "seq": 2,
+        "event_id": "prod-20261219-001:production.started:2",
+        "type": "production.started",
+        "sim_tick": 0,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 1
+      },
+      {
+        "seq": 3,
+        "event_id": "prod-20261219-001:P01-ROUGH-01:recognition:1",
+        "type": "recognition.completed",
+        "sim_tick": 4070,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 1,
+        "operation_id": "P01-ROUGH-01",
+        "station": "CNC-L01",
+        "step": "ROUGH",
+        "attempt": 1,
+        "expected_piece": "P01",
+        "result": "match",
+        "reading": {
+          "datamatrix": {
+            "text": "SP3-P01-20261219-8",
+            "confidence": 0.93
+          },
+          "ocr": {
+            "text": "P01",
+            "confidence": 0.95
+          },
+          "capture_id": null
+        }
+      },
+      {
+        "seq": 4,
+        "event_id": "prod-20261219-001:P01-ROUGH-01:track_in",
+        "type": "mes.track_in",
+        "sim_tick": 4070,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 1,
+        "operation_id": "P01-ROUGH-01",
+        "station": "CNC-L01",
+        "transaction_id": "MES-000002"
+      },
+      {
+        "seq": 5,
+        "event_id": "prod-20261219-001:P02-ROUGH-01:recognition:1",
+        "type": "recognition.completed",
+        "sim_tick": 5332,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 1,
+        "operation_id": "P02-ROUGH-01",
+        "station": "CNC-R01",
+        "step": "ROUGH",
+        "attempt": 1,
+        "expected_piece": "P02",
+        "result": "match",
+        "reading": {
+          "datamatrix": {
+            "text": "SP3-P02-20261219-9",
+            "confidence": 0.96
+          },
+          "ocr": {
+            "text": "P02",
+            "confidence": 0.9
+          },
+          "capture_id": null
+        }
+      },
+      {
+        "seq": 6,
+        "event_id": "prod-20261219-001:P02-ROUGH-01:track_in",
+        "type": "mes.track_in",
+        "sim_tick": 5332,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 1,
+        "operation_id": "P02-ROUGH-01",
+        "station": "CNC-R01",
+        "transaction_id": "MES-000003"
+      },
+      {
+        "seq": 7,
+        "event_id": "prod-20261219-001:P01-ROUGH-01:track_out",
+        "type": "mes.track_out",
+        "sim_tick": 11270,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 1,
+        "operation_id": "P01-ROUGH-01",
+        "station": "CNC-L01",
+        "transaction_id": "MES-000004"
+      },
+      {
+        "seq": 8,
+        "event_id": "prod-20261219-001:P01-GRIND-02:recognition:1",
+        "type": "recognition.completed",
+        "sim_tick": 12527,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 1,
+        "operation_id": "P01-GRIND-02",
+        "station": "GRIND-01",
+        "step": "GRIND",
+        "attempt": 1,
+        "expected_piece": "P01",
+        "result": "match",
+        "reading": {
+          "datamatrix": {
+            "text": "SP3-P01-20261219-8",
+            "confidence": 0.95
+          },
+          "ocr": {
+            "text": "P01",
+            "confidence": 0.94
+          },
+          "capture_id": null
+        }
+      },
+      {
+        "seq": 9,
+        "event_id": "prod-20261219-001:P01-GRIND-02:track_in",
+        "type": "mes.track_in",
+        "sim_tick": 12527,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 1,
+        "operation_id": "P01-GRIND-02",
+        "station": "GRIND-01",
+        "transaction_id": "MES-000005"
+      },
+      {
+        "seq": 10,
+        "event_id": "prod-20261219-001:P02-ROUGH-01:track_out",
+        "type": "mes.track_out",
+        "sim_tick": 12532,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 1,
+        "operation_id": "P02-ROUGH-01",
+        "station": "CNC-R01",
+        "transaction_id": "MES-000006"
+      },
+      {
+        "seq": 11,
+        "event_id": "prod-20261219-001:P01-GRIND-02:track_out",
+        "type": "mes.track_out",
+        "sim_tick": 14927,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 1,
+        "operation_id": "P01-GRIND-02",
+        "station": "GRIND-01",
+        "transaction_id": "MES-000007"
+      },
+      {
+        "seq": 12,
+        "event_id": "prod-20261219-001:P03-ROUGH-01:recognition:1",
+        "type": "recognition.completed",
+        "sim_tick": 15640,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 1,
+        "operation_id": "P03-ROUGH-01",
+        "station": "CNC-L01",
+        "step": "ROUGH",
+        "attempt": 1,
+        "expected_piece": "P03",
+        "result": "match",
+        "reading": {
+          "datamatrix": {
+            "text": "SP3-P03-20261219-7",
+            "confidence": 0.99
+          },
+          "ocr": {
+            "text": "P03",
+            "confidence": 0.92
+          },
+          "capture_id": null
+        }
+      },
+      {
+        "seq": 13,
+        "event_id": "prod-20261219-001:P03-ROUGH-01:track_in",
+        "type": "mes.track_in",
+        "sim_tick": 15640,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 1,
+        "operation_id": "P03-ROUGH-01",
+        "station": "CNC-L01",
+        "transaction_id": "MES-000008"
+      },
+      {
+        "seq": 14,
+        "event_id": "prod-20261219-001:P04-ROUGH-01:recognition:1",
+        "type": "recognition.completed",
+        "sim_tick": 20096,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 1,
+        "operation_id": "P04-ROUGH-01",
+        "station": "CNC-R01",
+        "step": "ROUGH",
+        "attempt": 1,
+        "expected_piece": "P04",
+        "result": "match",
+        "reading": {
+          "datamatrix": {
+            "text": "SP3-P04-20261219-J",
+            "confidence": 0.95
+          },
+          "ocr": {
+            "text": "P04",
+            "confidence": 0.87
+          },
+          "capture_id": null
+        }
+      },
+      {
+        "seq": 15,
+        "event_id": "prod-20261219-001:P04-ROUGH-01:track_in",
+        "type": "mes.track_in",
+        "sim_tick": 20096,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 1,
+        "operation_id": "P04-ROUGH-01",
+        "station": "CNC-R01",
+        "transaction_id": "MES-000009"
+      },
+      {
+        "seq": 16,
+        "event_id": "prod-20261219-001:P01-CMM-03:recognition:1",
+        "type": "recognition.completed",
+        "sim_tick": 21749,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 1,
+        "operation_id": "P01-CMM-03",
+        "station": "CMM-01",
+        "step": "CMM",
+        "attempt": 1,
+        "expected_piece": "P01",
+        "result": "match",
+        "reading": {
+          "datamatrix": {
+            "text": "SP3-P01-20261219-8",
+            "confidence": 0.98
+          },
+          "ocr": {
+            "text": "P01",
+            "confidence": 0.86
+          },
+          "capture_id": null
+        }
+      },
+      {
+        "seq": 17,
+        "event_id": "prod-20261219-001:P01-CMM-03:track_in",
+        "type": "mes.track_in",
+        "sim_tick": 21749,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 1,
+        "operation_id": "P01-CMM-03",
+        "station": "CMM-01",
+        "transaction_id": "MES-000010"
+      },
+      {
+        "seq": 18,
+        "event_id": "prod-20261219-001:P03-ROUGH-01:track_out",
+        "type": "mes.track_out",
+        "sim_tick": 22840,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 1,
+        "operation_id": "P03-ROUGH-01",
+        "station": "CNC-L01",
+        "transaction_id": "MES-000011"
+      },
+      {
+        "seq": 19,
+        "event_id": "prod-20261219-001:P01-CMM-03:track_out",
+        "type": "mes.track_out",
+        "sim_tick": 23549,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 1,
+        "operation_id": "P01-CMM-03",
+        "station": "CMM-01",
+        "transaction_id": "MES-000012"
+      },
+      {
+        "seq": 20,
+        "event_id": "prod-20261219-001:P02-GRIND-02:recognition:1",
+        "type": "recognition.completed",
+        "sim_tick": 25444,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 1,
+        "operation_id": "P02-GRIND-02",
+        "station": "GRIND-01",
+        "step": "GRIND",
+        "attempt": 1,
+        "expected_piece": "P02",
+        "result": "mismatch",
+        "reading": {
+          "datamatrix": {
+            "text": "SP3-P05-20261219-P",
+            "confidence": 0.96
+          },
+          "ocr": {
+            "text": "P05",
+            "confidence": 0.9
+          },
+          "capture_id": null
+        }
+      },
+      {
+        "seq": 21,
+        "event_id": "prod-20261219-001:interlock.raised:21",
+        "type": "interlock.raised",
+        "sim_tick": 25444,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 1,
+        "operation_id": "P02-GRIND-02",
+        "reason": "mismatch"
+      },
+      {
+        "seq": 22,
+        "event_id": "prod-20261219-001:schedule.revised:22",
+        "type": "schedule.revised",
+        "sim_tick": 25444,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 2,
+        "operation_id": "P02-GRIND-02",
+        "piece": "P02",
+        "operator": "本機操作員",
+        "revision": 2
+      },
+      {
+        "seq": 23,
+        "event_id": "prod-20261219-001:schedule:2",
+        "type": "schedule.published",
+        "sim_tick": 25444,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 2,
+        "transaction_id": "MES-000013"
+      },
+      {
+        "seq": 24,
+        "event_id": "prod-20261219-001:production.resumed:24",
+        "type": "production.resumed",
+        "sim_tick": 25444,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 2,
+        "operator": "本機操作員"
+      },
+      {
+        "seq": 25,
+        "event_id": "prod-20261219-001:P04-ROUGH-01:track_out",
+        "type": "mes.track_out",
+        "sim_tick": 27296,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 2,
+        "operation_id": "P04-ROUGH-01",
+        "station": "CNC-R01",
+        "transaction_id": "MES-000014"
+      },
+      {
+        "seq": 26,
+        "event_id": "prod-20261219-001:P03-GRIND-02:recognition:1",
+        "type": "recognition.completed",
+        "sim_tick": 33914,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 2,
+        "operation_id": "P03-GRIND-02",
+        "station": "GRIND-01",
+        "step": "GRIND",
+        "attempt": 1,
+        "expected_piece": "P03",
+        "result": "match",
+        "reading": {
+          "datamatrix": {
+            "text": "SP3-P03-20261219-7",
+            "confidence": 0.94
+          },
+          "ocr": {
+            "text": "P03",
+            "confidence": 0.91
+          },
+          "capture_id": null
+        }
+      },
+      {
+        "seq": 27,
+        "event_id": "prod-20261219-001:P03-GRIND-02:track_in",
+        "type": "mes.track_in",
+        "sim_tick": 33914,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 2,
+        "operation_id": "P03-GRIND-02",
+        "station": "GRIND-01",
+        "transaction_id": "MES-000015"
+      },
+      {
+        "seq": 28,
+        "event_id": "prod-20261219-001:P03-GRIND-02:track_out",
+        "type": "mes.track_out",
+        "sim_tick": 36314,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 2,
+        "operation_id": "P03-GRIND-02",
+        "station": "GRIND-01",
+        "transaction_id": "MES-000016"
+      },
+      {
+        "seq": 29,
+        "event_id": "prod-20261219-001:P05-ROUGH-01:recognition:1",
+        "type": "recognition.completed",
+        "sim_tick": 38408,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 2,
+        "operation_id": "P05-ROUGH-01",
+        "station": "CNC-L01",
+        "step": "ROUGH",
+        "attempt": 1,
+        "expected_piece": "P05",
+        "result": "match",
+        "reading": {
+          "datamatrix": {
+            "text": "SP3-P05-20261219-P",
+            "confidence": 0.95
+          },
+          "ocr": {
+            "text": "P05",
+            "confidence": 0.9
+          },
+          "capture_id": null
+        }
+      },
+      {
+        "seq": 30,
+        "event_id": "prod-20261219-001:P05-ROUGH-01:track_in",
+        "type": "mes.track_in",
+        "sim_tick": 38408,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 2,
+        "operation_id": "P05-ROUGH-01",
+        "station": "CNC-L01",
+        "transaction_id": "MES-000017"
+      },
+      {
+        "seq": 31,
+        "event_id": "prod-20261219-001:P03-CMM-03:recognition:1",
+        "type": "recognition.completed",
+        "sim_tick": 41760,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 2,
+        "operation_id": "P03-CMM-03",
+        "station": "CMM-01",
+        "step": "CMM",
+        "attempt": 1,
+        "expected_piece": "P03",
+        "result": "mismatch",
+        "reading": {
+          "datamatrix": {
+            "text": "SP3-P05-20261219-P",
+            "confidence": 0.99
+          },
+          "ocr": {
+            "text": "P05",
+            "confidence": 0.88
+          },
+          "capture_id": null
+        }
+      },
+      {
+        "seq": 32,
+        "event_id": "prod-20261219-001:interlock.raised:32",
+        "type": "interlock.raised",
+        "sim_tick": 41760,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 2,
+        "operation_id": "P03-CMM-03",
+        "reason": "mismatch"
+      },
+      {
+        "seq": 33,
+        "event_id": "prod-20261219-001:schedule.revised:33",
+        "type": "schedule.revised",
+        "sim_tick": 41760,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 3,
+        "operation_id": "P03-CMM-03",
+        "piece": "P03",
+        "operator": "本機操作員",
+        "revision": 3
+      },
+      {
+        "seq": 34,
+        "event_id": "prod-20261219-001:schedule:3",
+        "type": "schedule.published",
+        "sim_tick": 41760,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 3,
+        "transaction_id": "MES-000018"
+      },
+      {
+        "seq": 35,
+        "event_id": "prod-20261219-001:production.resumed:35",
+        "type": "production.resumed",
+        "sim_tick": 41760,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 3,
+        "operator": "本機操作員"
+      },
+      {
+        "seq": 36,
+        "event_id": "prod-20261219-001:P06-ROUGH-01:recognition:1",
+        "type": "recognition.completed",
+        "sim_tick": 42898,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 3,
+        "operation_id": "P06-ROUGH-01",
+        "station": "CNC-R01",
+        "step": "ROUGH",
+        "attempt": 1,
+        "expected_piece": "P06",
+        "result": "match",
+        "reading": {
+          "datamatrix": {
+            "text": "SP3-P06-20261219-K",
+            "confidence": 0.99
+          },
+          "ocr": {
+            "text": "P06",
+            "confidence": 0.93
+          },
+          "capture_id": null
+        }
+      },
+      {
+        "seq": 37,
+        "event_id": "prod-20261219-001:P06-ROUGH-01:track_in",
+        "type": "mes.track_in",
+        "sim_tick": 42898,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 3,
+        "operation_id": "P06-ROUGH-01",
+        "station": "CNC-R01",
+        "transaction_id": "MES-000019"
+      },
+      {
+        "seq": 38,
+        "event_id": "prod-20261219-001:P05-ROUGH-01:track_out",
+        "type": "mes.track_out",
+        "sim_tick": 45608,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 3,
+        "operation_id": "P05-ROUGH-01",
+        "station": "CNC-L01",
+        "transaction_id": "MES-000020"
+      },
+      {
+        "seq": 39,
+        "event_id": "prod-20261219-001:P04-GRIND-02:recognition:1",
+        "type": "recognition.completed",
+        "sim_tick": 49064,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 3,
+        "operation_id": "P04-GRIND-02",
+        "station": "GRIND-01",
+        "step": "GRIND",
+        "attempt": 1,
+        "expected_piece": "P04",
+        "result": "match",
+        "reading": {
+          "datamatrix": {
+            "text": "SP3-P04-20261219-J",
+            "confidence": 0.99
+          },
+          "ocr": {
+            "text": "P04",
+            "confidence": 0.91
+          },
+          "capture_id": null
+        }
+      },
+      {
+        "seq": 40,
+        "event_id": "prod-20261219-001:P04-GRIND-02:track_in",
+        "type": "mes.track_in",
+        "sim_tick": 49064,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 3,
+        "operation_id": "P04-GRIND-02",
+        "station": "GRIND-01",
+        "transaction_id": "MES-000021"
+      },
+      {
+        "seq": 41,
+        "event_id": "prod-20261219-001:P06-ROUGH-01:track_out",
+        "type": "mes.track_out",
+        "sim_tick": 50098,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 3,
+        "operation_id": "P06-ROUGH-01",
+        "station": "CNC-R01",
+        "transaction_id": "MES-000022"
+      },
+      {
+        "seq": 42,
+        "event_id": "prod-20261219-001:P04-GRIND-02:track_out",
+        "type": "mes.track_out",
+        "sim_tick": 51464,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 3,
+        "operation_id": "P04-GRIND-02",
+        "station": "GRIND-01",
+        "transaction_id": "MES-000023"
+      },
+      {
+        "seq": 43,
+        "event_id": "prod-20261219-001:P04-CMM-03:recognition:1",
+        "type": "recognition.completed",
+        "sim_tick": 58649,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 3,
+        "operation_id": "P04-CMM-03",
+        "station": "CMM-01",
+        "step": "CMM",
+        "attempt": 1,
+        "expected_piece": "P04",
+        "result": "mismatch",
+        "reading": {
+          "datamatrix": {
+            "text": "SP3-P05-20261219-P",
+            "confidence": 0.94
+          },
+          "ocr": {
+            "text": "P05",
+            "confidence": 0.89
+          },
+          "capture_id": null
+        }
+      },
+      {
+        "seq": 44,
+        "event_id": "prod-20261219-001:interlock.raised:44",
+        "type": "interlock.raised",
+        "sim_tick": 58649,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 3,
+        "operation_id": "P04-CMM-03",
+        "reason": "mismatch"
+      },
+      {
+        "seq": 45,
+        "event_id": "prod-20261219-001:schedule.revised:45",
+        "type": "schedule.revised",
+        "sim_tick": 58649,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 4,
+        "operation_id": "P04-CMM-03",
+        "piece": "P04",
+        "operator": "本機操作員",
+        "revision": 4
+      },
+      {
+        "seq": 46,
+        "event_id": "prod-20261219-001:schedule:4",
+        "type": "schedule.published",
+        "sim_tick": 58649,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 4,
+        "transaction_id": "MES-000024"
+      },
+      {
+        "seq": 47,
+        "event_id": "prod-20261219-001:production.resumed:47",
+        "type": "production.resumed",
+        "sim_tick": 58649,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 4,
+        "operator": "本機操作員"
+      },
+      {
+        "seq": 48,
+        "event_id": "prod-20261219-001:P05-GRIND-02:recognition:1",
+        "type": "recognition.completed",
+        "sim_tick": 62664,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 4,
+        "operation_id": "P05-GRIND-02",
+        "station": "GRIND-01",
+        "step": "GRIND",
+        "attempt": 1,
+        "expected_piece": "P05",
+        "result": "match",
+        "reading": {
+          "datamatrix": {
+            "text": "SP3-P05-20261219-P",
+            "confidence": 0.98
+          },
+          "ocr": {
+            "text": "P05",
+            "confidence": 0.88
+          },
+          "capture_id": null
+        }
+      },
+      {
+        "seq": 49,
+        "event_id": "prod-20261219-001:P05-GRIND-02:track_in",
+        "type": "mes.track_in",
+        "sim_tick": 62664,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 4,
+        "operation_id": "P05-GRIND-02",
+        "station": "GRIND-01",
+        "transaction_id": "MES-000025"
+      },
+      {
+        "seq": 50,
+        "event_id": "prod-20261219-001:P05-GRIND-02:track_out",
+        "type": "mes.track_out",
+        "sim_tick": 65064,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 4,
+        "operation_id": "P05-GRIND-02",
+        "station": "GRIND-01",
+        "transaction_id": "MES-000026"
+      },
+      {
+        "seq": 51,
+        "event_id": "prod-20261219-001:P05-CMM-03:recognition:1",
+        "type": "recognition.completed",
+        "sim_tick": 68886,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 4,
+        "operation_id": "P05-CMM-03",
+        "station": "CMM-01",
+        "step": "CMM",
+        "attempt": 1,
+        "expected_piece": "P05",
+        "result": "match",
+        "reading": {
+          "datamatrix": {
+            "text": "SP3-P05-20261219-P",
+            "confidence": 0.98
+          },
+          "ocr": {
+            "text": "P05",
+            "confidence": 0.9
+          },
+          "capture_id": null
+        }
+      },
+      {
+        "seq": 52,
+        "event_id": "prod-20261219-001:P05-CMM-03:track_in",
+        "type": "mes.track_in",
+        "sim_tick": 68886,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 4,
+        "operation_id": "P05-CMM-03",
+        "station": "CMM-01",
+        "transaction_id": "MES-000027"
+      },
+      {
+        "seq": 53,
+        "event_id": "prod-20261219-001:P05-CMM-03:track_out",
+        "type": "mes.track_out",
+        "sim_tick": 70686,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 4,
+        "operation_id": "P05-CMM-03",
+        "station": "CMM-01",
+        "transaction_id": "MES-000028"
+      },
+      {
+        "seq": 54,
+        "event_id": "prod-20261219-001:P06-GRIND-02:recognition:1",
+        "type": "recognition.completed",
+        "sim_tick": 72174,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 4,
+        "operation_id": "P06-GRIND-02",
+        "station": "GRIND-01",
+        "step": "GRIND",
+        "attempt": 1,
+        "expected_piece": "P06",
+        "result": "match",
+        "reading": {
+          "datamatrix": {
+            "text": "SP3-P06-20261219-K",
+            "confidence": 0.98
+          },
+          "ocr": {
+            "text": "P06",
+            "confidence": 0.88
+          },
+          "capture_id": null
+        }
+      },
+      {
+        "seq": 55,
+        "event_id": "prod-20261219-001:P06-GRIND-02:track_in",
+        "type": "mes.track_in",
+        "sim_tick": 72174,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 4,
+        "operation_id": "P06-GRIND-02",
+        "station": "GRIND-01",
+        "transaction_id": "MES-000029"
+      },
+      {
+        "seq": 56,
+        "event_id": "prod-20261219-001:P06-GRIND-02:track_out",
+        "type": "mes.track_out",
+        "sim_tick": 74574,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 4,
+        "operation_id": "P06-GRIND-02",
+        "station": "GRIND-01",
+        "transaction_id": "MES-000030"
+      },
+      {
+        "seq": 57,
+        "event_id": "prod-20261219-001:P06-CMM-03:recognition:1",
+        "type": "recognition.completed",
+        "sim_tick": 80292,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 4,
+        "operation_id": "P06-CMM-03",
+        "station": "CMM-01",
+        "step": "CMM",
+        "attempt": 1,
+        "expected_piece": "P06",
+        "result": "match",
+        "reading": {
+          "datamatrix": {
+            "text": "SP3-P06-20261219-K",
+            "confidence": 0.95
+          },
+          "ocr": {
+            "text": "P06",
+            "confidence": 0.96
+          },
+          "capture_id": null
+        }
+      },
+      {
+        "seq": 58,
+        "event_id": "prod-20261219-001:P06-CMM-03:track_in",
+        "type": "mes.track_in",
+        "sim_tick": 80292,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 4,
+        "operation_id": "P06-CMM-03",
+        "station": "CMM-01",
+        "transaction_id": "MES-000031"
+      },
+      {
+        "seq": 59,
+        "event_id": "prod-20261219-001:P06-CMM-03:track_out",
+        "type": "mes.track_out",
+        "sim_tick": 82092,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 4,
+        "operation_id": "P06-CMM-03",
+        "station": "CMM-01",
+        "transaction_id": "MES-000032"
+      },
+      {
+        "seq": 60,
+        "event_id": "prod-20261219-001:production.completed:60",
+        "type": "production.completed",
+        "sim_tick": 85551,
+        "occurred_at": null,
+        "recorded_at": null,
+        "schedule_revision": 4
+      }
+    ]
+  }
+]
