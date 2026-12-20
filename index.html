@@ -89,8 +89,8 @@
               <p class="production-text" id="production-text" role="status"></p>
               <button type="button" id="production-start" class="primary" hidden>▶ 開始生產</button>
               <button type="button" id="production-new" hidden>再生產一批</button>
-              <select id="production-scenario" aria-label="情境"></select>
               <select id="production-history" aria-label="歷史批次"></select>
+              <div class="scenario-buttons" id="production-scenario" role="group" aria-label="情境"></div>
             </div>
             <section class="stop-panel" id="stop-panel" role="alertdialog" aria-label="停線處置" hidden>
               <dl class="stop-facts" id="stop-facts"></dl>
@@ -114,6 +114,10 @@
               <div class="scene-wrap" id="scene-wrap">
                 <canvas id="scene" tabindex="0" aria-label="3D 產線，編輯時可用方向鍵移動機台"></canvas>
                 <div class="monitor-feed-badge" id="monitor-feed-badge" hidden><span>SIM CAM</span><strong id="monitor-feed-name">—</strong><small id="monitor-feed-status">模擬監視</small></div>
+                <figure class="vision-pip" id="vision-pip" hidden aria-label="最近一次辨識截圖">
+                  <div class="vision-pip-frame"><img id="vision-pip-img" alt="送去辨識的截圖" hidden><svg id="vision-pip-marks" hidden aria-hidden="true"></svg><p class="vision-pip-empty" id="vision-pip-empty"></p></div>
+                  <figcaption><i class="vision-light" aria-hidden="true"></i><b id="vision-pip-caption"></b><span class="vision-pip-lines" id="vision-pip-lines"></span></figcaption>
+                </figure>
                 <div class="machining-hud" id="machining-hud" hidden><div><strong id="machining-hud-title">工序動畫</strong><span id="machining-hud-progress">0%</span></div><div class="machining-hud-track"><i id="machining-hud-fill"></i></div></div>
                 <div class="draft-actions" id="draft-actions" role="group" aria-label="草稿" hidden>
                   <div class="draft-text"><b id="draft-state">草稿</b><small id="draft-note" role="status"></small><small id="draft-diff" class="draft-diff" hidden></small></div>

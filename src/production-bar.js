@@ -8,33 +8,40 @@ const REASON_TEXT = { cause_unresolved: '停線原因還沒排除', mes_pending:
 // production：驅動端，null 是靜態版。canCreate()：正式布局能不能建批次（回原因字串或 null）。
 // create()：用正式布局建一批（「再生產一批」）。reviewing()：3D 現在是不是在播這一批（草稿有改動或在編輯時播草稿）。
 // onPick(id)：歷史選單選了一批（'' 是清掉），看板與甘特圖切過去。
-// scenarios()：情境選單 [{ name, label, missing }]（missing 是找不到注入目標的原因）；scenario()：下一批要用的情境；
-// onScenario(name)：選了情境（P3-5，主企劃 7.7）。停線的恢復與終止在停線面板（stop-panel.js）
+// scenarios()：情境 [{ name, label, missing }]（missing 是找不到注入目標的原因）；scenario()：下一批要用的情境；
+// onScenario(name)：按了情境按鈕（P3-5 選單，P4-4 改成一鍵按鈕，主企劃 7.7）。停線的恢復與終止在停線面板（stop-panel.js）
 export function mountProductionBar({ production, canCreate, create, reviewing, onPick = () => {},
   scenarios = () => [], scenario = () => 'baseline', onScenario = () => {} }) {
   const $ = id => document.getElementById(id);
   const root = $('production-bar'), idEl = $('production-id'), statusEl = $('production-status'), text = $('production-text');
   const startBtn = $('production-start'), newBtn = $('production-new'), historySelect = $('production-history');
-  const scenarioSelect = $('production-scenario');
+  const scenarioRow = $('production-scenario');
   let historyKey = '', scenarioKey = '';
 
   startBtn.addEventListener('click', () => production?.start());
   newBtn.addEventListener('click', () => create());
   historySelect.addEventListener('change', () => { render(); onPick(historySelect.value); });
-  scenarioSelect.addEventListener('change', () => onScenario(scenarioSelect.value));
+  scenarioRow.addEventListener('click', e => {
+    const button = e.target.closest('button[data-scenario]');
+    if (button && !button.disabled) onScenario(button.dataset.scenario);
+  });
 
-  // 生產中與停線時顯示這一批的情境（不能換）；其他時候是下一批要用的情境，就緒時換情境會重建這一批
+  // 生產中與停線時按下的是這一批的情境（不能換）；其他時候是下一批要用的情境，就緒時按別的情境會重建這一批。
+  // 找不到注入目標的停用，滑鼠移上去看原因
   function renderScenario(batch) {
     const list = scenarios(), live = ['running', 'stopped'].includes(batch?.state.status);
-    const key = JSON.stringify(list);
-    if (key !== scenarioKey) {
-      scenarioKey = key;
-      scenarioSelect.replaceChildren(...list.map(s => Object.assign(new Option(`情境：${s.label}`, s.name),
-        { disabled: Boolean(s.missing), title: s.missing ?? '' })));
-    }
-    scenarioSelect.value = live ? batch.run.scenario.name : scenario();
-    scenarioSelect.disabled = !production || live || production.busy;
-    scenarioSelect.title = live ? `批次 ${batch.run.id} 用這個情境，完成或終止後才能換` : '下一批用的情境；就緒時換情境會重建這一批';
+    const pressed = live ? batch.run.scenario.name : scenario(), locked = !production || live || production.busy;
+    const key = JSON.stringify([list, pressed, locked, live && batch.run.id]);
+    if (key === scenarioKey) return;
+    scenarioKey = key;
+    scenarioRow.replaceChildren(...list.map(s => {
+      const button = Object.assign(document.createElement('button'), { type: 'button', textContent: s.label,
+        disabled: locked || Boolean(s.missing),
+        title: s.missing ?? (live ? `批次 ${batch.run.id} 生產中，完成或終止後才能換情境` : '下一批用這個情境；就緒時按下會重建這一批') });
+      button.dataset.scenario = s.name;
+      button.setAttribute('aria-pressed', String(s.name === pressed));
+      return button;
+    }));
   }
 
   function line(batch) {
@@ -76,7 +83,8 @@ export function mountProductionBar({ production, canCreate, create, reviewing, o
       idEl.textContent = '—';
       statusEl.textContent = '停用';
       text.textContent = '靜態版沒有生產服務：只能預排回放。正式生產要在本機用 npm run dev 開啟。';
-      for (const b of [startBtn, newBtn, historySelect, scenarioSelect]) b.disabled = true;
+      for (const b of [startBtn, newBtn, historySelect]) b.disabled = true;
+      renderScenario(null);
       return;
     }
     const batch = production.batch, status = batch?.state.status ?? 'none';

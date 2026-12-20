@@ -157,6 +157,28 @@ test('a decode slower than the timeout reads as unreadable without holding up ot
   } finally { h.close(); }
 });
 
+// 辨識延遲（P4-4，11.5.3 第 3 點）：前 times 次晚回，延遲算在逾時裡
+test('a vision_delay injection holds the reply back for its attempts, and a delay past the timeout reads as unreadable', async () => {
+  const slow = harness({ inject: [{ kind: 'vision_delay', at, times: 1, delay_ms: 150 }], timeoutMs: 1000 });
+  try {
+    let started = performance.now();
+    const first = await slow.read(1);
+    assert.ok(performance.now() - started >= 140, '第 1 次晚回');
+    assert.equal(first.reading.timing.delay, 150);
+    assert.equal(verdictOf(first.reading).result, 'match', '延遲不改讀值');
+    started = performance.now();
+    const second = await slow.read(2);
+    assert.ok(performance.now() - started < 140, '第 2 次照常');
+    assert.equal(second.reading.timing.delay, undefined);
+  } finally { slow.close(); }
+  const over = harness({ inject: [{ kind: 'vision_delay', at, times: 1, delay_ms: 300 }], timeoutMs: 80 });
+  try {
+    const r = await over.read(1);
+    assert.equal(r.reading.timeout, true);
+    assert.equal(verdictOf(r.reading).result, 'unreadable');
+  } finally { over.close(); }
+});
+
 test('the /vision routes read a PNG, serve the capture back and report status', async () => {
   const h = harness();
   const server = createServer(visionRoutes({ vision: Promise.resolve(h.vision), store: h.store })).listen(0);

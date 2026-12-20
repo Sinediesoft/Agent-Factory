@@ -312,6 +312,28 @@ input[type="range"]:disabled { cursor: not-allowed; opacity: .65; }
 .machining-hud-track { height: 4px; margin-top: 6px; background: #52565a; }
 .machining-hud-track i { height: 100%; display: block; background: var(--green); }
 .monitor-view .scene-label[data-machine] { font-size: 11px; }
+/* 監控子畫面（P4-4）：最近一次送去辨識的截圖，框位是 Vision 回的像素座標 */
+.vision-pip { position: absolute; z-index: 4; right: 12px; bottom: 44px; width: min(280px, 38%); margin: 0; pointer-events: none; border: 1px solid #7f8387; border-left: 3px solid #8a9096; color: #f1f3f5; background: #262a2ef2; font-size: 11px; }
+.vision-pip[data-light="match"] { border-left-color: #2fbf71; }
+.vision-pip[data-light="mismatch"] { border-left-color: #e5484d; }
+.vision-pip[data-light="warn"] { border-left-color: #f08c2e; }
+.vision-pip-frame { position: relative; aspect-ratio: 4/3; background: #111416; }
+.vision-pip-frame img, .vision-pip-frame svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.vision-pip-frame svg polygon { fill: none; stroke-width: 4; }
+.vision-pip-frame svg text { font: 700 30px var(--mono); paint-order: stroke; stroke: #111416; stroke-width: 5px; }
+.vision-pip-frame .tone-match { stroke: #2fbf71; } .vision-pip-frame text.tone-match { fill: #7ff0b0; stroke: #111416; }
+.vision-pip-frame .tone-mismatch { stroke: #e5484d; } .vision-pip-frame text.tone-mismatch { fill: #ff9a9d; stroke: #111416; }
+.vision-pip-frame .tone-warn { stroke: #f08c2e; } .vision-pip-frame text.tone-warn { fill: #ffc58a; stroke: #111416; }
+.vision-pip-empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: #9da3a8; }
+.vision-pip figcaption { display: grid; grid-template-columns: auto 1fr; gap: 2px 6px; align-items: center; padding: 5px 7px; }
+.vision-pip figcaption b { font: 650 11px var(--mono); }
+.vision-pip-lines { grid-column: 1 / -1; display: grid; color: #c7cbcf; font: 10px/1.4 var(--mono); overflow-wrap: anywhere; }
+.vision-light { width: 9px; height: 9px; border-radius: 50%; background: #8a9096; }
+.vision-pip[data-light="match"] .vision-light { background: #2fbf71; }
+.vision-pip[data-light="mismatch"] .vision-light { background: #e5484d; }
+.vision-pip[data-light="warn"] .vision-light { background: #f08c2e; }
+.vision-pip[data-light="pending"] .vision-light { background: #b9bec3; animation: vision-blink 0.8s steps(2) infinite; }
+@keyframes vision-blink { 50% { opacity: .25; } }
 
 /* Service panels below the main case */
 .data-section { margin-top: 25px; }
@@ -426,6 +448,11 @@ input[type="range"]:disabled { cursor: not-allowed; opacity: .65; }
 .piece-step.rec-warn { border-left-color: #c1661f; }
 .piece-step-head { display: flex; justify-content: space-between; gap: 8px; }
 .piece-step-head strong { font: 650 11px var(--mono); }
+details.piece-read summary { cursor: pointer; }
+details.piece-read summary::marker { color: #6a7075; }
+.piece-capture { display: inline-block; width: min(240px, 48%); margin: 5px 6px 0 0; }
+.piece-capture img { width: 100%; display: block; border: 1px solid #9aa0a6; background: #111416; }
+.piece-capture figcaption { color: #50555a; font-size: 10px; }
 .piece-step-head time, .piece-step-mes { color: var(--muted); font: 10px var(--mono); }
 .piece-read { color: var(--body); font: 10.5px var(--mono); overflow-wrap: anywhere; }
 .piece-read.muted, .board-empty { color: var(--muted); }
@@ -689,6 +716,10 @@ textarea { width: 100%; min-height: 58px; resize: vertical; padding: 8px; color:
 .production-text[data-tone="error"] { color: var(--red); }
 .production-bar button.primary { min-height: 28px; }
 .production-bar select { max-width: 260px; font-size: 11px; }
+.scenario-buttons { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.scenario-buttons::before { content: "情境"; margin-right: 4px; color: #a9aeb2; }
+.scenario-buttons button { min-height: 24px; padding: 2px 8px; font-size: 11px; }
+.scenario-buttons button[aria-pressed="true"] { color: #1d2023; background: var(--gold); border-color: var(--gold); font-weight: 700; }
 .stop-panel { display: grid; gap: 7px; padding: 9px 12px; color: #e5e7e9; background: #3a2422; border-bottom: 2px solid var(--red); font-size: 12px; }
 .stop-facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; }
 .stop-facts dt { color: #d9b1ab; font-size: 11px; }

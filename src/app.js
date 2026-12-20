@@ -36,6 +36,7 @@ import { prepareZXingModule, writeBarcode } from 'zxing-wasm/writer';
 import zxingWriterWasm from 'zxing-wasm/writer/zxing_writer.wasm?url';
 import { MARK, dataMatrixSymbol, drawMark, markFootprint, markOf } from './workpiece-marking.js';
 import { createCaptureRig, visionReader } from './vision-capture.js';
+import { mountVisionPip, overlayModel } from './vision-overlay.js';
 import { mountProductionBar } from './production-bar.js';
 import { mountStopPanel } from './stop-panel.js';
 import { drawGantt, ganttCounts, ganttModel, moveGantt } from './gantt.js';
@@ -103,7 +104,7 @@ const productionApi=import.meta.env.DEV?productionClient():null;
 const production=productionApi&&createProductionDriver({api:productionApi,onChange:()=>syncProduction(),
   reader:visionReader({capture:request=>captureGate(request)}),prepare:run=>bindCaptureRig(run)});
 let sceneBatch=null; // 3D 正在播的批次代號；null 時播草稿試算或正式布局的預排
-let productionBar=null;
+let productionBar=null,visionPip=null;
 let editMode=false;
 // 批次不存時刻表（D4）：用快照的布局重跑，第 2 版起帶那一版累計的隔離（P3-6）。
 // 程式改過、算出的工序跟批次不同時，畫面註明以紀錄為準
@@ -807,21 +808,29 @@ const sceneLoaded=Promise.withResolvers();
 const captureRig=createCaptureRig({THREE,renderer,scene,scale:()=>modelScale});
 async function bindCaptureRig(run){
   await sceneLoaded.promise;
-  return captureRig.bind(batchRun(run,1).config.stations);
+  return inCaptureView(sceneState(),()=>captureRig.bind(batchRun(run,1).config.stations));
 }
-// 一次辨識截圖：3D 設到關卡那個 tick（工件在夾具上），那件貼上這一次的標記，拍完馬上還原，下一幀照常畫
+// 辨識相機拍的是實際的場景，不是使用者正在看的畫面：機內監視會藏別台機台與工件、剖開機殼，
+// 機外監視藏別區，上下料試播藏別台。拍的當下切回一般場景，拍完馬上回到使用者的畫面
+function inCaptureView(state,shoot){
+  const view={monitorMode,shellTrialView};
+  monitorMode=false;shellTrialView=false;
+  try{applyMonitorCutaway();updateScene(state);return shoot();}
+  finally{({monitorMode,shellTrialView}=view);applyMonitorCutaway();updateScene(sceneState());}
+}
+// 一次辨識截圖：3D 設到關卡那個 tick（工件在夾具上），那件貼上這一次的標記，拍完馬上還原
 async function captureGate({run,operation,attempt,tick,replaced}){
   const look=textureFor(run.scenario,operation,{attempt,replaced});
   const texture=await markTextureReady(markOf({recipeCode:run.recipeCode,date:run.date,...look}));
   if(!texture)throw new Error('工件標記貼圖產生失敗');
   if(sceneBatch!==run.id)throw new Error(`3D 沒有在播批次 ${run.id}`);
-  updateScene(sceneState(tick));
-  const mesh=workpieceMeshes[operation.piece],top=mesh.material[2],before={visible:mesh.visible,map:top.map};
-  // 還沒貼過圖的頂面換上貼圖要重編著色器（needsUpdate），還原時也一樣
-  mesh.visible=true;top.map=texture;top.needsUpdate=!before.map;
-  let shot;
-  try{shot=captureRig.shoot(operation.station);}
-  finally{mesh.visible=before.visible;top.map=before.map;top.needsUpdate=!before.map;}
+  const shot=inCaptureView(sceneState(tick),()=>{
+    const mesh=workpieceMeshes[operation.piece],top=mesh.material[2],before={visible:mesh.visible,map:top.map};
+    // 還沒貼過圖的頂面換上貼圖要重編著色器（needsUpdate），還原時也一樣
+    mesh.visible=true;top.map=texture;top.needsUpdate=!before.map;
+    try{return captureRig.shoot(operation.station);}
+    finally{mesh.visible=before.visible;top.map=before.map;top.needsUpdate=!before.map;}
+  });
   return captureRig.encode(shot);
 }
 // 頂面跟著工序顏色淡淡染一點（完工綠、加工後藍、素材橘），從上面看還分得出進度
@@ -1128,6 +1137,7 @@ $('machine-status-list').addEventListener('click',event=>{
 });
 function updatePanel(state){
   renderProductionDashboard(state);
+  visionPip?.render();
   drawRailMap(config,state,config.activeWire);
   $('clock-big').textContent=format(state.tick);
   $('scene-tick').textContent=`T + ${format(state.tick)}`;
@@ -1550,6 +1560,10 @@ syncShowcaseControls();
 // 換了才重畫；重畫只換場景，不碰批次的時鐘（CR-08）
 productionBar=mountProductionBar({production,canCreate:batchBlock,create:()=>createBatch(false),reviewing:()=>Boolean(sceneBatch),
   onPick:pickHistory,scenarios:scenarioOptions,scenario:()=>scenarioName,onScenario:pickScenario});
+// 監控子畫面（P4-4，D3）：機內監視時，右下角是這台機台在 3D 正在播的批次裡最近一次送去辨識的截圖與框。
+// 換批後新批還沒辨識，子畫面就是空的，不會留舊批的圖
+visionPip=mountVisionPip({model:()=>production&&monitorMode&&monitorView==='inside'&&sceneBatch
+  ?overlayModel(production.batch,monitorTargetSelect.value,production.wait?.recognizing):null});
 // 停線面板（P3-5）：停線時才出現，處置按鈕問驅動端的 dispositions
 const stopPanel=production?mountStopPanel({production}):null;
 // 看板（P3-4）：工件履歷、辨識統計、MES 連線。MES 連線讀 /production/status，批次帳有變動時最多每秒讀一次

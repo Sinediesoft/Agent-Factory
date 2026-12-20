@@ -148,7 +148,8 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
 
   // 一次讀值：等相機、呼叫 reader，逾時或失敗算讀不到（原因記在讀值裡，看板與履歷看得到）
   async function look(op, attempt, tick) {
-    wait = { text: `辨識中 ${op.id}，第 ${attempt} 次`, until: 0 };
+    // recognizing 給監控子畫面（P4-4）亮「等結果」的灰燈
+    wait = { text: `辨識中 ${op.id}，第 ${attempt} 次`, until: 0, recognizing: { operation_id: op.id, station: op.station, attempt } };
     changed();
     let timer;
     try {

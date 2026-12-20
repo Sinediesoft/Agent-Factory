@@ -4,7 +4,7 @@
 // 回的讀值是 recognition.js 的 Reading，多帶 box（疊加用）、capture 與 timing：
 //   capture: { id, width, height, degrade: DegradeSpec | null }，id＝辨識事件 ID `${批次}:${工序}:recognition:${第幾次}`
 //   timing: { png, datamatrix, ocr, total }（毫秒）；逾時時 timeout: true，兩欄都讀不到
-import { degradeFor } from '../../src/scenario-readings.js';
+import { degradeFor, delayFor } from '../../src/scenario-readings.js';
 import { degrade } from './degrade.js';
 import { decodePng, encodePng } from './png.js';
 
@@ -25,8 +25,11 @@ export function createVisionService({ decoder, store, runOf, timeoutMs = DEFAULT
       return fail('bad_request', error.message);
     }
     const pngMs = performance.now() - started, spec = degradeFor(run.scenario, op, attempt);
+    const delay = delayFor(run.scenario, op, attempt);
     let degraded = null;
+    // 辨識延遲注入（P4-4）排在解碼前，跟解碼一起算逾時
     const work = (async () => {
+      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
       const clean = await decoder.read(image);
       if (!spec) return clean;
       degraded = degrade(image, spec, clean);
@@ -38,7 +41,7 @@ export function createVisionService({ decoder, store, runOf, timeoutMs = DEFAULT
     const reading = {
       ...(got ?? { datamatrix: UNREAD, ocr: UNREAD, timeout: true }),
       capture: { id, width: image.width, height: image.height, degrade: spec },
-      timing: { png: pngMs, ...got?.timing, total: performance.now() - started },
+      timing: { png: pngMs, ...got?.timing, ...(delay && { delay }), total: performance.now() - started },
     };
     store.save(run.id, id, { raw: png, degraded: got && degraded && encodePng(degraded), reading });
     return { ok: true, reading };

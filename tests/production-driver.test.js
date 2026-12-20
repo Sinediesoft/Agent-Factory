@@ -206,6 +206,8 @@ test('each read goes through the reader at the gate tick, and the reading it ret
   const asked = [];
   const reader = request => {
     asked.push({ operation: request.operation.id, attempt: request.attempt, tick: request.tick, start: request.operation.start, replaced: request.replaced });
+    // 讀值中驅動端說是哪一道在讀（監控子畫面的灰燈，P4-4）
+    assert.deepEqual(d.wait?.recognizing, { operation_id: request.operation.id, station: request.operation.station, attempt: request.attempt });
     return { ...scenarioReader(request), capture: { id: `${request.run.id}:${request.operation.id}:recognition:${request.attempt}` } };
   };
   const d = env.driver(undefined, { reader });
@@ -217,6 +219,7 @@ test('each read goes through the reader at the gate tick, and the reading it ret
   assert.ok(asked.every(a => a.tick === a.start && a.attempt === 1 && a.replaced === false), '截圖在工序起點那個 tick');
   const reads = d.batch.events.filter(e => e.type === 'recognition.completed');
   assert.ok(reads.every(e => e.reading.capture.id === e.event_id), '讀值原樣入帳，截圖 ID 就是辨識事件 ID');
+  assert.equal(d.wait?.recognizing, undefined, '讀完就清掉');
 });
 
 test('a reader that times out or fails counts as unreadable: one miss rereads, three misses stop the line', async t => {

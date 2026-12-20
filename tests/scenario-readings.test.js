@@ -4,7 +4,7 @@ import { ORDERS } from '../src/config.js';
 import { factoryConfig, restoreFactoryLayout } from '../src/factory-layout.js';
 import { operationsOf } from '../src/production-run.js';
 import { judge } from '../src/recognition.js';
-import { BASELINE, actualPiece, degradeFor, missingTargets, readingFor, textureFor } from '../src/scenario-readings.js';
+import { BASELINE, PRESETS, actualPiece, degradeFor, delayFor, missingTargets, presetScenario, readingFor, textureFor } from '../src/scenario-readings.js';
 import { buildSimulation } from '../src/sim.js';
 
 const opsOf = orderId => operationsOf(buildSimulation(factoryConfig(restoreFactoryLayout(null), ORDERS[orderId])));
@@ -109,4 +109,16 @@ test('degradeFor and textureFor follow the same attempt counts as the readings',
   assert.deepEqual(textureFor(swap, grind, { attempt: 2 }), { piece: 'P04', glyphs: 'slashed' });
   assert.deepEqual(textureFor(swap, grind, { replaced: true }), { piece: 'P03', glyphs: 'slashed' });
   assert.deepEqual(textureFor(swap, wire), { piece: 'P03', glyphs: 'slashed' });
+});
+
+test('the vision delay preset delays only the first read of its target and changes no reading', () => {
+  const ops = opsOf('SO-002'), scenario = presetScenario('vision_delay', ops);
+  assert.ok(PRESETS.some(p => p.name === 'vision_delay' && p.label === '辨識延遲'));
+  assert.deepEqual(missingTargets(scenario, ops), []);
+  const target = ops.find(op => op.step === scenario.inject[0].at.step && op.piece === scenario.inject[0].at.piece);
+  assert.equal(delayFor(scenario, target, 1), 1500);
+  assert.equal(delayFor(scenario, target, 2), 0);
+  assert.ok(ops.filter(op => op !== target).every(op => delayFor(scenario, op, 1) === 0));
+  assert.equal(degradeFor(scenario, target, 1), null);
+  assert.deepEqual(read(scenario, target), read(BASELINE, target));
 });

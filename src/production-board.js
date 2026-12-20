@@ -4,6 +4,7 @@
 import { ticksToSeconds } from './config.js';
 import { STOP_TEXT } from './production-bar.js';
 import { isolatedIn } from './production-run.js';
+import { captureUrl } from './vision-overlay.js';
 
 // 生效中的排程版本
 export const revisionOf = view => view.run.revisions.find(r => r.revision === view.state.revision);
@@ -68,15 +69,22 @@ export function latestRecognition(view) {
 }
 
 // 一件工件的履歷：走過的站（依預排先後）、每次讀值與信心（人工重新辨識帶操作人）、換件與人工放行、MES 狀態。
+// 讀值帶截圖（P4-4）：captures 是送去辨識的那張與原圖的網址，原圖只在有套劣化時另列；沒有截圖是 null
 // 隔離件也列出被取消的工序（cancelled），停線那一站的讀值留在上面
 export function pieceHistory(view, piece) {
   return operationsSeen(view).filter(({ op }) => op.piece === piece).sort((a, b) => a.op.start - b.op.start).map(({ op, cancelled }) => ({
     id: op.id, step: op.step, station: op.station, start: op.start, end: op.end, cancelled, ...operationProgress(view, op),
     readings: view.state.operations[op.id].recognitions.map(e => ({ attempt: e.attempt, result: e.result, reason: e.reason ?? null,
-      datamatrix: e.reading.datamatrix, ocr: e.reading.ocr, operator: e.operator ?? null })),
+      datamatrix: e.reading.datamatrix, ocr: e.reading.ocr, operator: e.operator ?? null, captures: capturesOf(view.run.id, e.reading) })),
     interventions: view.events.filter(e => e.type === 'intervention.recorded' && e.operation_id === op.id && e.action !== 'retry_mes')
       .map(e => ({ action: e.action, operator: e.operator, note: e.note ?? null })),
   }));
+}
+
+function capturesOf(runId, reading) {
+  const c = reading.capture;
+  if (!c) return null;
+  return { id: c.id, sent: captureUrl(runId, c.id), raw: c.degrade ? captureUrl(runId, c.id, { raw: true }) : null };
 }
 
 // 事件追溯用：批次帳裡的辨識、MES 與停線事件（新的在前）
@@ -125,6 +133,7 @@ export function mountProductionBoard({ getView, mesStatus, offline = null }) {
   const $ = id => document.getElementById(id);
   const chips = $('piece-chips'), history = $('piece-history'), stats = $('recognition-stats'), mes = $('mes-link');
   let picked = null, key = '';
+  const opened = new Set(); // 展開看截圖的讀值（截圖 ID），重畫時保持展開
   chips.addEventListener('click', e => {
     const chip = e.target.closest('[data-piece]');
     if (chip) pick(chip.dataset.piece);
@@ -148,8 +157,7 @@ export function mountProductionBoard({ getView, mesStatus, offline = null }) {
         el('time', null, `${fmt(h.start)}–${fmt(h.end)}`));
       const mesLine = el('div', 'piece-step-mes',
         `進站 ${MES_TEXT[h.mesIn] ?? '—'} · 出站 ${MES_TEXT[h.mesOut] ?? '—'} · ${h.id}`);
-      const reads = h.readings.length ? h.readings.map(r => el('div', 'piece-read',
-        `第 ${r.attempt} 次 ${RESULT_TEXT[r.result]}${r.reason ? `（${r.reason}）` : ''} · 微碼 ${r.datamatrix.text ?? '讀不到'} ${pct(r.datamatrix.confidence)} · 字元 ${r.ocr.text ?? '讀不到'} ${pct(r.ocr.confidence)}${r.operator ? ` · 人工 ${r.operator}` : ''}`))
+      const reads = h.readings.length ? h.readings.map(r => readRow(r, `第 ${r.attempt} 次 ${RESULT_TEXT[r.result]}${r.reason ? `（${r.reason}）` : ''} · 微碼 ${r.datamatrix.text ?? '讀不到'} ${pct(r.datamatrix.confidence)} · 字元 ${r.ocr.text ?? '讀不到'} ${pct(r.ocr.confidence)}${r.operator ? ` · 人工 ${r.operator}` : ''}`))
         : [el('div', 'piece-read muted', h.cancelled ? '工件隔離，這一站取消' : h.recognition === 'pending' ? '等辨識結果' : '還沒到這一站')];
       const acts = h.interventions.map(a => el('div', 'piece-read intervention',
         `${INTERVENTION_TEXT[a.action]} · ${a.operator}${a.note ? `：${a.note}` : ''}`));
@@ -157,6 +165,27 @@ export function mountProductionBoard({ getView, mesStatus, offline = null }) {
       return row;
     });
     history.replaceChildren(el('h4', null, `${picked} 履歷`), ...rows);
+  }
+  // 有截圖的讀值可以展開看（送去辨識的那張；有套劣化時另列原圖）。圖片展開時才載入
+  function readRow(r, text) {
+    if (!r.captures) return el('div', 'piece-read', text);
+    const box = el('details', 'piece-read'), summary = el('summary', null, text);
+    box.append(summary);
+    const fill = () => {
+      if (box.querySelector('img')) return;
+      const shots = [['送去辨識', r.captures.sent], ...(r.captures.raw ? [['原圖（劣化前）', r.captures.raw]] : [])];
+      box.append(...shots.map(([label, src]) => {
+        const fig = el('figure', 'piece-capture'), img = el('img');
+        img.src = src; img.alt = `${r.captures.id} ${label}`; img.loading = 'lazy';
+        fig.append(img, el('figcaption', null, label));
+        return fig;
+      }));
+    };
+    box.addEventListener('toggle', () => {
+      if (box.open) { opened.add(r.captures.id); fill(); } else opened.delete(r.captures.id);
+    });
+    if (opened.has(r.captures.id)) { box.open = true; fill(); }
+    return box;
   }
   function renderStats(view) {
     const s = recognitionStats(view);
