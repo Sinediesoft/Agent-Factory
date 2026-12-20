@@ -23,7 +23,7 @@ export function mountShowcasePanel({ showcase, planner, hermesTimes, batch = () 
   const bar = $('showcase-bar'), steps = $('showcase-steps'), list = $('changeover-list');
   let listSignature = '';
 
-  const stoppedBatch = state => { const b = batch(); return b?.id === state.runId && b.status === 'stopped'; };
+  const stoppedBatch = state => { const b = batch(); return Boolean(b) && b.id === state.runId && b.status === 'stopped'; };
   function renderBar(state) {
     bar.hidden = !state || state.phase === 'stopped';
     if (bar.hidden) return;

@@ -1421,7 +1421,9 @@ moduleEditor=createModuleEditor({
   canvas,camera,modelRoot,getLayout:()=>layout,getFloor:()=>plan.draft.resources.floor,getConfig:()=>config,frameEditor:frameModuleEditor,
   getObject:objectOf,
   getTemplate:row=>groupOf(row)==='rail'?railTemplate(row.shape):groupOf(row)==='robot'?templates.robot:
-    groupOf(row)==='fixture'?fixtureTemplate(row.type):machineMeshes[catalog[row.type].source].group,
+    groupOf(row)==='fixture'?fixtureTemplate(row.type):
+    // 出廠機台（CNC-L01 等）不在場上時（Hermes 或工具腳本建的線用 CNC-ROUGH-01 等代號），改用載入的模型
+    machineMeshes[catalog[row.type].source]?.group??templates[catalog[row.type].model],
   beginEditing(pose,id,wide,type){
     playback.pause();trialMachiningWindow=null;
     enterGlobalView();
