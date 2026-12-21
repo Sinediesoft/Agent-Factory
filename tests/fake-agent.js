@@ -1,6 +1,7 @@
 // 假 Agent（P5-3）：在記憶體裡照契約第 4、5 節收履歷副本，給同步服務做故障注入。
 // 每個請求先驗簽、再用共用 schema 驗格式，所以同步服務送出的每一段都順便核對了契約。
-// 規則對照 Mail-Agent 的 agent/modules/factory/events.py：連續前綴、重疊逐筆比對、gap、conflict、表頭與版本不可改寫。
+// 規則對照 Mail-Agent 的 agent/modules/factory/events.py：連續前綴、重疊逐筆比對、gap、conflict、表頭與版本不可改寫，
+// 衝突記在批次上（對帳的 blocked），下一次成功的 /events 才清掉。
 //   faults.push({ path, reply | drop | hang | reset, times, when })  依序套用到符合的請求
 //     reply: { status, body, headers }  不處理，直接回
 //     drop: true   照常入帳，然後切斷連線（回覆遺失）
@@ -25,8 +26,10 @@ export async function fakeAgent({ secret = 'test-secret', maxBytes = 65536, sour
   const now = () => new Date().toISOString();
 
   const reject = (status, error, message, extra = {}) => ({ status, body: { error, message, ...extra } });
-  const conflict = (req, run, kind, message, where = {}) =>
-    reject(409, 'conflict', message, { source: req.source, run_uid: req.run_uid, synced_seq: run.synced, conflict: { kind, ...where } });
+  const conflict = (req, run, kind, message, where = {}) => {
+    run.conflict = `${kind}: ${message}`;
+    return reject(409, 'conflict', message, { source: req.source, run_uid: req.run_uid, synced_seq: run.synced, conflict: { kind, ...where } });
+  };
 
   function events(req) {
     const k = `${req.source}:${req.run_uid}`;
@@ -34,7 +37,7 @@ export async function fakeAgent({ secret = 'test-secret', maxBytes = 65536, sour
     if (!run) {
       if (req.from_seq > 1) return reject(409, 'gap', '遠端沒有這個批次', { source: req.source, run_uid: req.run_uid, synced_seq: 0 });
       run = { id: req.production_run_id, header: req.run, revisions: [], events: [], synced: 0, sourceLocal: 0,
-        progressAt: null, contactAt: null };
+        progressAt: null, contactAt: null, conflict: null };
       runs.set(k, run);
     }
     if (run.id !== req.production_run_id) return conflict(req, run, 'identity', '批號不符', { field: 'production_run_id' });
@@ -69,6 +72,7 @@ export async function fakeAgent({ secret = 'test-secret', maxBytes = 65536, sour
     }
     run.sourceLocal = Math.max(run.sourceLocal, req.local_seq);
     run.contactAt = stamp;
+    run.conflict = null;
     return { status: 200, body: { source: req.source, run_uid: req.run_uid, synced_seq: run.synced, stored: fresh.length,
       duplicate: req.events.length - fresh.length, source_local_seq: run.sourceLocal, last_progress_at: run.progressAt,
       last_contact_at: run.contactAt, status: replicaStatus(run.events) } };
@@ -83,7 +87,7 @@ export async function fakeAgent({ secret = 'test-secret', maxBytes = 65536, sour
       run.sourceLocal = Math.max(run.sourceLocal, item.local_seq);
       run.contactAt = stamp;
       return { run_uid: item.run_uid, exists: true, synced_seq: run.synced, source_local_seq: run.sourceLocal,
-        last_progress_at: run.progressAt, last_contact_at: run.contactAt, blocked: null };
+        last_progress_at: run.progressAt, last_contact_at: run.contactAt, blocked: run.conflict };
     }) } };
   }
 

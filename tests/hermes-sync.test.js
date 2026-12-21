@@ -11,7 +11,7 @@ import { MockMes } from '../services/mes/mock-mes.js';
 import { ProductionLedger } from '../services/production/store.js';
 import { SyncStore } from '../services/production/sync-store.js';
 import { buildRequests, legacyRunUid } from '../src/hermes-projection.js';
-import { createHermesSync, destinationId, httpTransport, syncConfig } from '../src/hermes-sync.js';
+import { createHermesSync, destinationId, httpTransport, syncConfig, TransportError } from '../src/hermes-sync.js';
 import { makeEvent, operationsOf } from '../src/production-run.js';
 import { productionRoutes } from '../src/production-server.js';
 import { fakeAgent } from './fake-agent.js';
@@ -56,13 +56,13 @@ function copy() {
   return path;
 }
 
-// 同步服務一套：store、假 Agent 或給定的 Agent、服務本身。stop() 可重複呼叫
-async function rig(t, { path = copy(), source = 'mac', settings = {}, agent, agentOptions } = {}) {
+// 同步服務一套：store、假 Agent 或給定的 Agent、服務本身。wrap 可以包住 transport。stop() 可重複呼叫
+async function rig(t, { path = copy(), source = 'mac', settings = {}, agent, agentOptions, wrap = x => x } = {}) {
   agent ??= await fakeAgent(agentOptions);
   const store = new SyncStore({ path });
   const destination = destinationId(agent.url);
   const sync = createHermesSync({ store, source, destination, settings: { ...FAST, ...settings },
-    transport: httpTransport({ url: agent.url, secret: agent.secret, timeoutMs: settings.requestTimeoutMs ?? FAST.requestTimeoutMs }) });
+    transport: wrap(httpTransport({ url: agent.url, secret: agent.secret, timeoutMs: settings.requestTimeoutMs ?? FAST.requestTimeoutMs })) });
   let closed = false;
   const stop = async () => { if (closed) return; closed = true; await sync.stop(); store.close(); };
   t.after(async () => { await stop(); await agent.close(); });
@@ -235,6 +235,42 @@ test('T08: 401 pauses the whole connection without retry storms and resumes afte
   assert.equal(r.sync.status().paused, null);
 });
 
+test('T08: a gap that reconciling cannot explain, or a 200 that does not move the cursor, backs off and says why', async t => {
+  const r = await rig(t);
+  const base = { source: 'mac', run_uid: A.uid, synced_seq: 0 };
+  const stuck = { path: '/factory/events', when: b => b?.run_uid === A.uid, times: Infinity,
+    reply: { status: 409, body: { error: 'gap', message: '遠端只到 0', ...base } } };
+  r.agent.faults.push(stuck);
+  r.sync.start();
+  await until(caughtUp(r, B), { what: 'B 照常追上' });
+  // 退避封頂 0.08 秒：400 ms 內最多十來次。沒退避的話是上百次
+  const burst = async () => { const from = eventPosts(r.agent, A.uid).length; await sleep(400); return eventPosts(r.agent, A.uid).length - from; };
+  const gaps = await burst();
+  assert.ok(gaps >= 1 && gaps <= 12, `gap 送了 ${gaps} 次`);
+  assert.match(r.sync.status(A.id).error, /^gap 遠端只到 0/);
+  stuck.reply = { status: 200, body: { ...base, stored: 0, duplicate: 0, source_local_seq: 0, last_progress_at: null, last_contact_at: null, status: 'ready' } };
+  const idle = await burst();
+  assert.ok(idle >= 1 && idle <= 12, `沒前進的 200 送了 ${idle} 次`);
+  assert.match(r.sync.status(A.id).error, /遠端仍回第 0 筆/);
+  stuck.times = 0;
+  await until(caughtUp(r, A), { what: '恢復後追上' });
+  assert.equal(r.sync.status(A.id).error, null);
+});
+
+test('T08: an unexpected error in one batch backs off instead of spinning in the dev server process', async t => {
+  let calls = 0;
+  const r = await rig(t, { wrap: send => async (path, payload) => {
+    if (path !== '/events' || payload.run_uid !== A.uid) return send(path, payload);
+    if (++calls > 500) throw new TransportError('測試停損'); // 沒退避時會在微任務裡轉到這裡才停
+    throw new TypeError('壞掉的事件');
+  } });
+  r.sync.start();
+  await until(caughtUp(r, B), { what: 'B 照常追上' });
+  await sleep(300);
+  assert.ok(calls >= 1 && calls <= 12, `試了 ${calls} 次`);
+  assert.match(r.sync.status(A.id).error, /內部錯誤（TypeError）/);
+});
+
 test('T04: a reply lost after the Agent stored the segment is resent once more and stored once', async t => {
   const r = await rig(t);
   r.agent.faults.push({ path: '/factory/events', drop: true, times: 2 });
@@ -272,6 +308,47 @@ test('T07: a remote that lost part of a finished batch is refilled after a resta
   await until(() => caughtUp(other, A)() && caughtUp(other, B)(), { what: '新目的端追上' });
   assert.equal(other.agent.events('mac', B.uid).length, full);
   assert.equal(r2.sync.status(B.id).synced_seq, full);
+});
+
+test('T07: sync() reconciles before waiting, so a remote emptied since the last patrol is refilled, not called caught up', async t => {
+  const r = await rig(t);
+  r.sync.start();
+  await until(() => caughtUp(r, A)() && caughtUp(r, B)(), { what: '追上' });
+  r.agent.wipe('mac', A.uid);
+  assert.equal((await r.sync.sync(A.id)).state, 'caught_up');
+  assert.deepEqual(r.agent.events('mac', A.uid), expected(r.path, A.id, 'mac', A.uid));
+
+  // 對帳掛住最多等 waitMs；連不上就不必等滿
+  r.agent.faults.push({ path: '/factory/events/status', hang: true, times: 1 });
+  const hung = Date.now();
+  await r.sync.sync(A.id, 5, 200);
+  assert.ok(Date.now() - hung >= 190 && Date.now() - hung < 390, `等了 ${Date.now() - hung} ms`);
+  r.agent.release();
+  r.agent.faults.push({ path: '/factory/events/status', reset: true, times: Infinity });
+  const refused = Date.now();
+  await r.sync.sync(A.id, 5, 2000);
+  assert.ok(Date.now() - refused < 1000, `連不上等了 ${Date.now() - refused} ms`);
+});
+
+test('T07: after an outage every batch is reconciled again without waiting for the five-minute patrol', async t => {
+  const path = copy();
+  const { live } = await production(t, path);
+  const r = await rig(t, { path });
+  r.sync.start();
+  await until(() => caughtUp(r, A)() && caughtUp(r, B)(), { what: '追上' });
+  const outage = { reset: true, times: Infinity };
+  r.agent.faults.push(outage);
+  const fresh = await live();
+  r.sync.notify();
+  await until(() => r.sync.status(fresh.id).error, { what: '發現斷線' });
+  r.agent.wipe('mac', A.uid); // 斷線期間遠端被還原，兩個已完成的批次不會再有新事件
+  r.agent.wipe('mac', B.uid, 40);
+  outage.times = 0;
+  for (const batch of [A, B]) {
+    const full = expected(r.path, batch.id, 'mac', batch.uid);
+    await until(() => r.agent.events('mac', batch.uid).length === full.length, { what: '重連後補齊' });
+    assert.deepEqual(r.agent.events('mac', batch.uid), full);
+  }
 });
 
 test('T06: a ledger restored to an earlier point of the same batch is blocked instead of trusting the larger remote cursor', async t => {
@@ -327,6 +404,48 @@ test('T06: a 200 reply only confirms what was sent and compared, so a later mism
   await until(() => sync.status(A.id).state === 'conflict', { what: '第 40 筆衝突' });
   assert.match(sync.status(A.id).blocked, /^conflict .*seq 40/);
   assert.equal(sync.status(A.id).synced_seq, 30);
+});
+
+test('T06: a conflict left on the remote is compared again and cleared once the authoritative ledger is back', async t => {
+  const r = await rig(t);
+  r.sync.start();
+  await until(() => caughtUp(r, A)() && caughtUp(r, B)(), { what: '追上' });
+  await r.stop();
+  const good = copy();
+  copyFileSync(r.path, good);
+  const remote = () => r.agent.run('mac', A.uid), kept = structuredClone(remote().events);
+  const tamper = (path, reset) => {
+    const raw = new DatabaseSync(path), row = raw.prepare('select body from events where production_run_id = ? and seq = 40').get(A.id);
+    raw.prepare('update events set body = ? where production_run_id = ? and seq = 40')
+      .run(JSON.stringify({ ...JSON.parse(row.body), sim_tick: JSON.parse(row.body).sim_tick + 1 }), A.id);
+    if (reset) raw.prepare('delete from hermes_sync').run();
+    raw.close();
+  };
+
+  // 內容走樣的帳送過一次：兩端都記下衝突
+  tamper(r.path, true);
+  const bad = await rig(t, { path: r.path, agent: r.agent });
+  bad.sync.start();
+  await until(() => bad.sync.status(A.id).state === 'conflict', { what: '衝突' });
+  await bad.stop();
+  assert.match(remote().conflict, /seq 40/);
+
+  // 換回權威的帳：游標早就到底、不會再有新事件，仍要重新比對讓遠端解除。第一次比對遇到 503，下一輪再來
+  r.agent.faults.push({ path: '/factory/events', when: b => b?.run_uid === A.uid, times: 1, reply: { status: 503, body: { error: 'unavailable', message: '維護中' } } });
+  const back = await rig(t, { path: good, agent: r.agent });
+  back.sync.start();
+  await until(() => remote().conflict === null && back.sync.status(A.id).error === null, { what: '遠端解除衝突' });
+  assert.equal(back.sync.status(A.id).state, 'caught_up');
+  assert.deepEqual(remote().events, kept, '比對不改動遠端');
+  await back.stop();
+
+  // 遠端記著衝突、本機內容真的不同：封鎖並留下原因，不顯示已追上
+  tamper(good, false);
+  remote().conflict = 'event: seq 40 不符';
+  const wrong = await rig(t, { path: good, agent: r.agent });
+  wrong.sync.start();
+  await until(() => wrong.sync.status(A.id).state === 'conflict', { what: '封鎖' });
+  assert.match(wrong.sync.status(A.id).blocked, /^conflict .*seq 40/);
 });
 
 test('T09: a 413 shrinks the segment; one event over the limit blocks the batch and leaves the cursor', async t => {

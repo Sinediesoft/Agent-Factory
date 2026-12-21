@@ -8,7 +8,7 @@
 //
 // 每批一次只有一段在途，整體至多 maxInFlight 段，分析目標優先，其餘依上次處理時間輪替。
 // 每段推完都重新排程，所以多批積壓時不會被一批占滿。回覆依契約第 5 節分類（REPLY）：
-//   前移游標、對帳、封鎖該批、暫停整條連線、縮段、退避重試。永久錯誤不熱重試。
+//   前移游標、對帳、封鎖該批、暫停整條連線、縮段、退避重試。永久錯誤不熱重試，沒有進展也不熱重試。
 import { randomUUID } from 'node:crypto';
 import { buildRequests, LIMITS, ProjectionError, SCHEMA_VERSION, SOURCE_PATTERN } from './hermes-projection.js';
 import { signRequest } from './hermes-server.js';
@@ -87,6 +87,7 @@ export function createHermesSync({ store, transport, source, destination, settin
   const priority = new Map(); // run_uid → 分析目標到期時間
   let running = false, leased = false, paused = null, coalesce = null, retryTimer = null, stopping = null;
   let lastReport = 0, lastReconcile = 0, connectionError = null;
+  let unreconciled = false; // 斷線過，還沒把所有批次重新對帳：中斷期間遠端可能被還原
 
   const keyOf = row => ({ destination, source, uid: row.run_uid, runId: row.id });
   const after = (ms, fn) => {
@@ -105,10 +106,12 @@ export function createHermesSync({ store, transport, source, destination, settin
     try {
       const reply = await transport(path, payload);
       connectionError = null;
+      if (reply.status >= 500) unreconciled = true;
       return reply;
     } catch (error) {
       if (!(error instanceof TransportError)) throw error;
       connectionError = error.message;
+      unreconciled = true;
       return { status: 0, body: { error: 'unavailable', message: error.message }, retryAfter: null };
     }
   }
@@ -128,7 +131,11 @@ export function createHermesSync({ store, transport, source, destination, settin
       .sort((a, b) => urgent(b.run_uid) - urgent(a.run_uid) || (a.updated_at ?? '').localeCompare(b.updated_at ?? ''));
     for (const row of queue) {
       if (inFlight.size >= s.maxInFlight) break;
-      const job = push(row).catch(error => log('同步失敗', row.id, error)).finally(() => {
+      // 沒預期到的錯誤（本機事件壞掉、程式錯誤）也要退避：這裡跟 dev server 同一個行程，馬上重來會佔住事件迴圈
+      const job = push(row).catch(error => {
+        log('同步失敗', row.id, error);
+        store.failed(keyOf(row), `同步服務內部錯誤（${error.code ?? error.name}）`, clock.now() + backoff(row.attempts));
+      }).catch(error => log('同步失敗', row.id, error)).finally(() => {
         inFlight.delete(row.run_uid);
         wake();
         pump();
@@ -163,17 +170,25 @@ export function createHermesSync({ store, transport, source, destination, settin
 
   async function settle(key, row, body, localSeq, reply) {
     const action = classify(reply), last = body.events.at(-1).seq, sent = body.events.length;
+    const retry = (reason, wait = backoff(row.attempts)) => store.failed(key, reason.slice(0, 200), clock.now() + wait);
+    // 重新對帳。游標有下調就從缺口補送；沒有就是這一段推了也沒進展，退避並留下原因，不立刻重送同一段
+    const recheck = async reason => {
+      await reconcile([row]);
+      const next = running && store.runs(destination, source, row.id);
+      if (next && !next.blocked && next.synced_seq >= row.synced_seq) retry(reason);
+    };
     if (action === 'advance') {
       const r = reply.body;
-      if (r?.source !== source || r?.run_uid !== row.run_uid) return store.failed(key, '回覆的批次不符', clock.now() + backoff(row.attempts));
-      if (r.synced_seq > localSeq) return reconcile([row]); // 遠端比本機新：可能本機被還原
+      if (r?.source !== source || r?.run_uid !== row.run_uid) return retry('回覆的批次不符');
+      if (r.synced_seq > localSeq) return recheck(`遠端回第 ${r.synced_seq} 筆，超過本機的 ${localSeq}`); // 可能本機被還原
+      if (!(r.synced_seq > row.synced_seq)) return retry(`送出第 ${body.from_seq}～${last} 筆後，遠端仍回第 ${r.synced_seq} 筆`);
       // 只承認這次送出的範圍：遠端多出來的部分還沒跟本機比對過
       store.advance(key, { synced: Math.min(r.synced_seq, last), remoteLocalSeq: r.source_local_seq,
         lastProgressAt: r.last_progress_at, lastContactAt: r.last_contact_at });
       shrink.delete(row.run_uid);
       return;
     }
-    if (action === 'reconcile') return reconcile([row]);
+    if (action === 'reconcile') return recheck(detail(reply));
     if (action === 'block') return store.block(key, detail(reply));
     if (action === 'pause') {
       paused = { reason: detail(reply), at: new Date(clock.now()).toISOString() };
@@ -187,13 +202,14 @@ export function createHermesSync({ store, transport, source, destination, settin
     }
     const wait = reply.status === 429 && (reply.retryAfter ?? reply.body?.retry_after) != null
       ? (reply.retryAfter ?? reply.body.retry_after) * 1000 : backoff(row.attempts);
-    store.failed(key, detail(reply), clock.now() + wait);
+    retry(detail(reply), wait);
   }
 
   // ---- 對帳 ----
 
   // 送各批的本機最大序號，依遠端回覆調整游標。遠端沒這批或較少：下調游標從缺口補送。
-  // 遠端比本機最新進度還多（本機被還原到同一 UID 的舊進度）：先核對共同前綴，再封鎖等人確認
+  // 遠端比本機最新進度還多（本機被還原到同一 UID 的舊進度）：先核對共同前綴，再封鎖等人確認。
+  // 遠端記著衝突、本機沒封鎖也沒有要送的：從頭重新比對，相符遠端就解除
   async function reconcile(rows) {
     for (let i = 0; i < rows.length; i += s.statusPageSize) {
       const page = rows.slice(i, i + s.statusPageSize);
@@ -215,42 +231,57 @@ export function createHermesSync({ store, transport, source, destination, settin
         if (!r.exists) { if (row.synced_seq > 0) store.lower(key, 0); continue; }
         if (r.synced_seq > row.local_seq || r.source_local_seq > row.local_seq) { await remoteAhead(key, row, r); continue; }
         if (r.synced_seq < row.synced_seq) store.lower(key, r.synced_seq);
+        else if (r.blocked && !row.blocked && row.local_seq === row.synced_seq && !inFlight.has(row.run_uid)) await remoteConflict(key, row, r);
       }
     }
     pump();
   }
 
-  // 只重送遠端已有的範圍（逐筆比對），不把本機之後的事件接上去
-  async function remoteAhead(key, row, remote) {
-    let verdict = '共同前綴一致';
-    const upto = Math.min(row.local_seq, remote.synced_seq);
-    if (upto > 0) {
+  // 從第 1 筆重送到 upto，讓遠端逐筆比對；不把本機之後的事件接上去。
+  // 回 { same: true }、{ same: false, reason }（內容不符），或 { same: null, reason }（斷線、本機事件壞掉，沒有結論）
+  async function recompare(row, upto) {
+    try {
       const slice = store.slice(row.id, 1), events = slice.events.filter(e => e.seq <= upto);
-      try {
-        for (const body of buildRequests({ source, runUid: row.run_uid, run: slice.run, events, localSeq: slice.localSeq, limits })) {
-          const reply = await call('/events', body);
-          if (reply.status === 200) continue;
-          verdict = `共同前綴不符：${detail(reply)}`;
-          break;
-        }
-      } catch (error) {
-        if (!(error instanceof ProjectionError)) throw error;
-        verdict = `無法核對：${error.code}`;
+      for (const body of buildRequests({ source, runUid: row.run_uid, run: slice.run, events, localSeq: slice.localSeq, limits })) {
+        const reply = await call('/events', body);
+        if (reply.status !== 200) return { same: classify(reply) === 'block' ? false : null, reason: detail(reply) };
       }
+      return { same: true };
+    } catch (error) {
+      return { same: null, reason: error.code ?? error.name };
     }
+  }
+
+  async function remoteAhead(key, row, remote) {
+    const { same, reason } = await recompare(row, Math.min(row.local_seq, remote.synced_seq));
+    if (!running) return;
+    const verdict = same ? '共同前綴一致' : `${same === false ? '共同前綴不符' : '無法核對'}：${reason}`;
     store.block(key, `remote_ahead 遠端 ${remote.synced_seq}／來源 ${remote.source_local_seq} > 本機 ${row.local_seq}，${verdict}`.slice(0, 200));
   }
 
-  // 每 progressReportS 秒：續租、回報活動批的進度、掃描補漏；每 reconcileIntervalS 秒對帳所有納入的批次
+  async function remoteConflict(key, row, remote) {
+    const job = recompare(row, row.synced_seq);
+    inFlight.set(row.run_uid, job); // 佔住這批的在途名額，比對完新事件才接著送
+    const { same, reason } = await job;
+    inFlight.delete(row.run_uid);
+    if (!running) return;
+    if (same === false) return store.block(key, reason);
+    if (same === null) return store.failed(key, `遠端標記衝突，還沒核對完：${reason}`.slice(0, 200), clock.now() + backoff(row.attempts));
+    store.advance(key, { synced: row.synced_seq, remoteLocalSeq: remote.source_local_seq, lastProgressAt: remote.last_progress_at,
+      lastContactAt: remote.last_contact_at });
+  }
+
+  // 每 progressReportS 秒：續租、回報活動批的進度、掃描補漏。啟動、重連後與每 reconcileIntervalS 秒對帳所有納入的批次
   async function tick() {
     if (!running) return;
     try {
       leased = store.lease(destination, source, owner, s.leaseS * 1000);
       if (leased) {
         const now = clock.now(), rows = store.runs(destination, source);
-        if (now - lastReconcile >= s.reconcileIntervalS * 1000) {
+        if (now - lastReconcile >= s.reconcileIntervalS * 1000 || (unreconciled && !paused)) {
           lastReconcile = now;
           lastReport = now;
+          unreconciled = false; // 這次對帳若連不上，call 會再設回來
           await reconcile(rows);
         } else if (!paused && now - lastReport >= s.progressReportS * 1000) {
           lastReport = now;
@@ -296,15 +327,21 @@ export function createHermesSync({ store, transport, source, destination, settin
       coalesce = after(s.coalesceMs, () => { coalesce = null; pump(); });
     },
 
-    // 分析前補送：這批排到最前面，最多等 waitMs 到遠端確認 targetSeq。等不到也不取消背景補送
+    // 分析前補送：這批排到最前面並先對一次帳（遠端可能被還原過，光看本機游標會把沒有說成已追上），
+    // 最多等 waitMs 到遠端確認 targetSeq。等不到也不取消背景補送，對帳掛住也不擋推送
     async sync(runId, targetSeq, waitMs = s.waitMs) {
       const row = store.runs(destination, source, runId);
       if (!row) return this.status(runId);
       priority.set(row.run_uid, clock.now() + waitMs + s.coalesceMs);
       const target = Math.min(targetSeq ?? row.local_seq, row.local_seq);
-      const done = () => { const r = store.runs(destination, source, runId); return !running || !r || r.blocked || paused || r.synced_seq >= target; };
+      let checked = !running || !leased || Boolean(row.blocked);
+      const done = () => {
+        const r = store.runs(destination, source, runId);
+        return !running || !r || r.blocked || (checked && (paused || r.synced_seq >= target));
+      };
       if (!done()) {
         const deadline = clock.now() + waitMs;
+        if (!checked) reconcile([row]).catch(error => log('對帳失敗', row.id, error)).finally(() => { checked = true; wake(); });
         pump();
         await new Promise(resolve => {
           const finish = () => { waiters.delete(check); cancel(timer); resolve(); };
