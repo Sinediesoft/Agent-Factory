@@ -42,6 +42,8 @@ test('the stop and each history row focus on their own event; the click-time pro
   assert.match(text, new RegExp(`${id}.*第 ${rows[1].seq} 筆：辨識錯件（第 1 次） · 工件 P03 · CMM-01 CMM · 工序 P03-CMM-03`));
   const reading = view.events.find(e => e.seq === rows[1].seq).reading;
   assert.ok(!text.includes(reading.datamatrix.text) && !text.includes(reading.ocr.text), '讀值不拼進問題');
+  for (const item of ['預期工件', '實讀工件', '微碼全文', '信心值', '本機操作員'])
+    assert.ok(text.includes(item), `問題要求回答列出${item}`);
 
   // 換件、再讀一致、復線、完工之後再點同一列：焦點不變，進度是這一次點擊時的
   await d.replace(OPERATOR);

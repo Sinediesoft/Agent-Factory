@@ -59,13 +59,16 @@ const syncProblem = hermes => !hermes ? '還沒讀到履歷同步狀態'
   : !hermes.enabled ? '履歷同步沒有開（HERMES_FACTORY_SYNC_ENABLED）'
   : `履歷同步設定不齊：${hermes.problem ?? '原因不明'}`;
 
-// 送給 Hermes 的問題：目標的識別欄位與事件名稱，不含讀值、備註與操作人輸入的文字
+// 送給 Hermes 的問題：目標的識別欄位與事件名稱，不含讀值、備註與操作人輸入的文字。
+// 要列的項目逐一寫明：P5-live 只說「當時發生什麼」時，Hermes 兩次都漏掉微碼全文、信心值與由誰處置
 export function analysisMessage(target, label) {
   const where = [target.piece && `工件 ${target.piece}`, label.station && `${label.station}${label.step ? ` ${label.step}` : ''}`,
     target.operation_id && `工序 ${target.operation_id}`].filter(Boolean).join(' · ');
   return `請分析批次 ${target.production_run_id}（訂單 ${target.order_id}，第 ${target.schedule_revision} 版派工）第 ${target.focus_seq} 筆：`
     + `${label.event}${where ? ` · ${where}` : ''}。點擊時本機到第 ${target.local_seq} 筆。\n`
-    + '請先用履歷工具查證，分開說明當時發生什麼與之後的處置，並說明副本能確認到哪一筆。';
+    + '請先用履歷工具查證，分開說明當時發生什麼與之後的處置，並說明副本能確認到哪一筆。\n'
+    + '當時有辨識異常時，逐項列出站點、工序、預期工件、實讀工件、微碼全文，以及微碼與字元各自的信心值；副本查不到的項目寫查不到。\n'
+    + '最後寫明停線的處置與恢復都由本機操作員在畫面上執行。';
 }
 
 const clock = iso => iso ? new Date(iso).toLocaleTimeString('zh-TW', { hour12: false }) : '—';
