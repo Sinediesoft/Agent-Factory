@@ -88,6 +88,7 @@ export function createHermesSync({ store, transport, source, destination, settin
   let running = false, leased = false, paused = null, coalesce = null, retryTimer = null, stopping = null;
   let lastReport = 0, lastReconcile = 0, connectionError = null;
   let unreconciled = false; // 斷線過，還沒把所有批次重新對帳：中斷期間遠端可能被還原
+  let localError = null; // 本機資料庫寫不進去（磁碟滿）：游標與退避都記不下來，再送只會重複，停送到巡檢續租寫得進去為止
 
   const keyOf = row => ({ destination, source, uid: row.run_uid, runId: row.id });
   const after = (ms, fn) => {
@@ -123,7 +124,7 @@ export function createHermesSync({ store, transport, source, destination, settin
   }
 
   function pump() {
-    if (!running || !leased || paused) return;
+    if (!running || !leased || paused || localError) return;
     const now = clock.now();
     const rows = store.runs(destination, source);
     const urgent = uid => (priority.get(uid) ?? 0) > now;
@@ -135,7 +136,10 @@ export function createHermesSync({ store, transport, source, destination, settin
       const job = push(row).catch(error => {
         log('同步失敗', row.id, error);
         store.failed(keyOf(row), `同步服務內部錯誤（${error.code ?? error.name}）`, clock.now() + backoff(row.attempts));
-      }).catch(error => log('同步失敗', row.id, error)).finally(() => {
+      }).catch(error => {
+        log('本機資料庫寫不進去，停止推送', row.id, error);
+        localError = `本機資料庫寫不進去：${error.message}`;
+      }).finally(() => {
         inFlight.delete(row.run_uid);
         wake();
         pump();
@@ -276,6 +280,7 @@ export function createHermesSync({ store, transport, source, destination, settin
     if (!running) return;
     try {
       leased = store.lease(destination, source, owner, s.leaseS * 1000);
+      localError = null;
       if (leased) {
         const now = clock.now(), rows = store.runs(destination, source);
         if (now - lastReconcile >= s.reconcileIntervalS * 1000 || (unreconciled && !paused)) {
@@ -337,7 +342,7 @@ export function createHermesSync({ store, transport, source, destination, settin
       let checked = !running || !leased || Boolean(row.blocked);
       const done = () => {
         const r = store.runs(destination, source, runId);
-        return !running || !r || r.blocked || (checked && (paused || r.synced_seq >= target));
+        return !running || !r || r.blocked || (checked && (paused || localError || r.synced_seq >= target));
       };
       if (!done()) {
         const deadline = clock.now() + waitMs;
@@ -372,7 +377,7 @@ export function createHermesSync({ store, transport, source, destination, settin
       return { ...base, production_run_id: row.id, run_uid: row.run_uid, included: true, state, local_seq: row.local_seq,
         synced_seq: row.synced_seq, behind_by: behind > 0 ? behind : null, remote_local_seq: row.remote_local_seq,
         last_progress_at: row.last_progress_at, last_contact_at: row.last_contact_at, blocked: row.blocked,
-        error: row.blocked ?? row.last_error ?? paused?.reason ?? connectionError, attempts: row.attempts,
+        error: row.blocked ?? localError ?? row.last_error ?? paused?.reason ?? connectionError, attempts: row.attempts,
         next_retry_at: row.next_retry_at == null ? null : new Date(row.next_retry_at).toISOString() };
     },
   };

@@ -271,6 +271,28 @@ test('T08: an unexpected error in one batch backs off instead of spinning in the
   assert.match(r.sync.status(A.id).error, /內部錯誤（TypeError）/);
 });
 
+test('T08: when the local database refuses writes, sync stops sending, says why, and resumes once it can write', async t => {
+  const r = await rig(t);
+  r.sync.start(); // 租約這時已經拿到，之後才寫不進去
+  const raw = new DatabaseSync(r.path), names = ['hermes_sync', 'hermes_lease'].flatMap(table => ['insert', 'update'].map(op => [table, op]));
+  t.after(() => raw.close());
+  for (const [table, op] of names) raw.exec(`create trigger ${table}_${op} before ${op} on ${table} begin select raise(abort, 'database or disk is full'); end`);
+  await sleep(400);
+  const sent = eventPosts(r.agent).length;
+  assert.ok(sent >= 1 && sent <= 4, `400 ms 內送了 ${sent} 段`); // 沒停下來的話是上百段
+  const status = r.sync.status(A.id);
+  assert.deepEqual([status.state, status.synced_seq], ['behind', 0]);
+  assert.match(status.error, /本機資料庫寫不進去：.*disk is full/);
+  const asked = Date.now();
+  assert.equal((await r.sync.sync(A.id, undefined, 2000)).state, 'behind');
+  assert.ok(Date.now() - asked < 1000, `等不到的補送等了 ${Date.now() - asked} ms`);
+
+  for (const [table, op] of names) raw.exec(`drop trigger ${table}_${op}`);
+  await until(() => caughtUp(r, A)() && caughtUp(r, B)(), { what: '寫得進去後追上' });
+  assert.equal(r.sync.status(A.id).error, null);
+  for (const batch of [A, B]) assert.deepEqual(r.agent.events('mac', batch.uid), expected(r.path, batch.id, 'mac', batch.uid));
+});
+
 test('T04: a reply lost after the Agent stored the segment is resent once more and stored once', async t => {
   const r = await rig(t);
   r.agent.faults.push({ path: '/factory/events', drop: true, times: 2 });
