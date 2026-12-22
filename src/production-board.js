@@ -4,7 +4,7 @@
 import { ticksToSeconds } from './config.js';
 import { STOP_TEXT } from './production-bar.js';
 import { isolatedIn } from './production-run.js';
-import { captureUrl } from './vision-overlay.js';
+import { captureUrl, markedPicture, readingMarks } from './vision-overlay.js';
 import { exceptionRows, replicaLine } from './production-analysis.js';
 
 // 生效中的排程版本
@@ -70,23 +70,28 @@ export function latestRecognition(view) {
 }
 
 // 一件工件的履歷：走過的站（依預排先後）、每次讀值與信心（人工重新辨識帶操作人）、換件與人工放行、MES 狀態。
-// 讀值帶截圖（P4-4）：captures 是送去辨識的那張與原圖的網址，原圖只在有套劣化時另列；沒有截圖是 null
+// 讀值帶截圖（P4-4）：captures 是送去辨識的那張（帶框）與原圖的網址，原圖只在有套劣化時另列；沒有截圖是 null
 // 隔離件也列出被取消的工序（cancelled），停線那一站的讀值留在上面
 export function pieceHistory(view, piece) {
   return operationsSeen(view).filter(({ op }) => op.piece === piece).sort((a, b) => a.op.start - b.op.start).map(({ op, cancelled }) => ({
     id: op.id, step: op.step, station: op.station, start: op.start, end: op.end, cancelled, ...operationProgress(view, op),
     readings: view.state.operations[op.id].recognitions.map(e => ({ attempt: e.attempt, result: e.result, reason: e.reason ?? null,
-      datamatrix: e.reading.datamatrix, ocr: e.reading.ocr, operator: e.operator ?? null, captures: capturesOf(view.run.id, e.reading) })),
+      datamatrix: e.reading.datamatrix, ocr: e.reading.ocr, operator: e.operator ?? null, captures: capturesOf(view.run, e) })),
     interventions: view.events.filter(e => e.type === 'intervention.recorded' && e.operation_id === op.id && e.action !== 'retry_mes')
       .map(e => ({ action: e.action, operator: e.operator, note: e.note ?? null })),
   }));
 }
 
-function capturesOf(runId, reading) {
-  const c = reading.capture;
+function capturesOf(run, event) {
+  const c = event.reading.capture;
   if (!c) return null;
-  return { id: c.id, sent: captureUrl(runId, c.id), raw: c.degrade ? captureUrl(runId, c.id, { raw: true }) : null };
+  return { id: c.id, sent: captureUrl(run.id, c.id), raw: c.degrade ? captureUrl(run.id, c.id, { raw: true }) : null,
+    width: c.width, height: c.height, marks: readingMarks(run, event) };
 }
+
+// 看的是哪一批、哪一版派工。historical：從歷史選單切過來的，3D 播的是別批
+export const batchLabel = ({ run, state }, historical) => `${historical ? '歷史批次' : '目前批次'} ${run.id} · ${run.orderId}`
+  + ` · 第 ${state.revision} 版派工${state.published >= state.revision ? '（MES 已確認）' : '（等 MES 確認）'}`;
 
 // 事件追溯用：批次帳裡的辨識、MES 與停線事件（新的在前）
 const EVENT_TEXT = { 'production.started': '開始生產', 'production.resumed': '恢復生產', 'production.completed': '批次完成',
@@ -131,8 +136,8 @@ const pct = v => `${Math.round(v * 100)}%`;
 // getView() 回目前看板看的批次（null 是沒有批次）；mesStatus() 回 /production/status 的結果（null 是連不上）；
 // hermesStatus() 回同一個回覆裡這一批的履歷同步狀態（P5-3，null 是還沒讀到）；
 // analysis：production-analysis.js 的控制器，異常列的「分析」按鈕用它（null 是靜態版，不顯示按鈕）；
-// offline：沒有生產服務時寫的原因（靜態版）
-export function mountProductionBoard({ getView, mesStatus, hermesStatus = () => null, analysis = null, offline = null }) {
+// historical()：看的是不是歷史選單選的批次；offline：沒有生產服務時寫的原因（靜態版）
+export function mountProductionBoard({ getView, historical = () => false, mesStatus, hermesStatus = () => null, analysis = null, offline = null }) {
   const $ = id => document.getElementById(id);
   const chips = $('piece-chips'), history = $('piece-history'), stats = $('recognition-stats'), mes = $('mes-link');
   const exceptions = $('batch-exceptions'), replica = $('replica-link');
@@ -172,7 +177,9 @@ export function mountProductionBoard({ getView, mesStatus, hermesStatus = () => 
       row.append(head, ...reads, ...acts, mesLine);
       return row;
     });
-    history.replaceChildren(el('h4', null, `${picked} 履歷`), ...rows);
+    const batch = el('p', 'piece-batch', batchLabel(view, historical()));
+    batch.dataset.origin = historical() ? 'history' : 'current';
+    history.replaceChildren(el('h4', null, `${picked} 履歷`), batch, ...rows);
   }
   // 有截圖的讀值可以展開看（送去辨識的那張；有套劣化時另列原圖）。圖片展開時才載入
   function readRow(r, text) {
@@ -181,11 +188,10 @@ export function mountProductionBoard({ getView, mesStatus, hermesStatus = () => 
     box.append(summary);
     const fill = () => {
       if (box.querySelector('img')) return;
-      const shots = [['送去辨識', r.captures.sent], ...(r.captures.raw ? [['原圖（劣化前）', r.captures.raw]] : [])];
-      box.append(...shots.map(([label, src]) => {
-        const fig = el('figure', 'piece-capture'), img = el('img');
-        img.src = src; img.alt = `${r.captures.id} ${label}`; img.loading = 'lazy';
-        fig.append(img, el('figcaption', null, label));
+      const { id, sent, raw, width, height, marks } = r.captures;
+      box.append(...[['送去辨識', sent, marks], ...(raw ? [['原圖（劣化前）', raw, []]] : [])].map(([label, src, marks]) => {
+        const fig = el('figure', 'piece-capture');
+        fig.append(markedPicture({ src, alt: `${id} ${label}`, width, height, marks }), el('figcaption', null, label));
         return fig;
       }));
     };
@@ -243,7 +249,7 @@ export function mountProductionBoard({ getView, mesStatus, hermesStatus = () => 
   // latency：這一批的更新延遲摘要（批次結束後才有）
   function render(latency = null) {
     const view = getView();
-    const next = `${viewSignature(view)}|${picked}|${JSON.stringify(mesStatus())}|${latency?.count ?? ''}`
+    const next = `${viewSignature(view)}|${historical()}|${picked}|${JSON.stringify(mesStatus())}|${latency?.count ?? ''}`
       + `|${JSON.stringify(hermesStatus())}|${view && analysis?.block(view)}`;
     if (next === key) return;
     key = next;

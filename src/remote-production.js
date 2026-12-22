@@ -64,7 +64,8 @@ export function createRemoteProduction({ api, control, onChange = () => {}, poll
     }
     if (batch && !FINAL.has(status())) {
       if (reply.driving) clock.rate = reply.rate;
-      const tick = reply.driving && reply.run_id === batch.run.id ? reply.tick : batch.state.tick;
+      // 批次內容比時鐘晚一步讀到，可能又入帳了一筆：時鐘至少要到那一筆，不然 3D 會落後看板
+      const tick = Math.max(batch.state.tick, reply.driving && reply.run_id === batch.run.id ? reply.tick : 0);
       if (status() !== 'running') { clock.pause(); follow(tick); }
       else {
         if (reply.driving && !clock.playing) clock.play();
@@ -114,6 +115,8 @@ export function createRemoteProduction({ api, control, onChange = () => {}, poll
       await poll();
       const timer = setInterval(poll, pollMs);
       timer.unref?.();
+      // 背景分頁的計時器會被瀏覽器放慢，切回前景馬上問一次
+      globalThis.document?.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
     },
     poll,
     async verify(input) {

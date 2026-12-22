@@ -82,9 +82,15 @@ export function inventory(run) {
   return Object.keys(catalog).map(type => ({ type, label: catalog[type].label, unit: unitLabel(type),
     stock: run.resources.stock[type], placed: placed[type], storage: run.resources.stock[type] - placed[type] }));
 }
-// 布局的設備清單（換線前後比對用）：機台與手臂的 ID、種類、解算後的停靠位
-export const equipment = layout => layoutSnapshot(layout).modules.filter(m => ['machine', 'robot'].includes(m.group))
-  .map(({ id, type, dock }) => ({ id, type, dock }));
+// 設備清冊：每台機台、手臂、換爪架與交接台，解算後接在哪個路網的哪個停靠位。工程藍圖（C 頁）與驗收紀錄用同一份。
+// 交接台跨在路網之間，列兩面 faces；沒接上的 dock、network 是 null
+export function equipment(layout) {
+  const { modules, networks, handoffs } = layoutSnapshot(layout);
+  return modules.filter(m => m.group !== 'rail').map(({ id, type, dock }) => {
+    const faces = handoffs.find(h => h.id === id)?.faces;
+    return faces ? { id, type, faces } : { id, type, dock, network: networks.find(n => n.docks.includes(dock))?.id ?? null };
+  });
+}
 
 // ── 切單核對（11.5.2 兩次切單）──
 

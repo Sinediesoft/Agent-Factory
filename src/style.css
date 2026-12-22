@@ -278,6 +278,7 @@ input[type="range"]:disabled { cursor: not-allowed; opacity: .65; }
 .vision-pip[data-light="warn"] { border-left-color: #f08c2e; }
 .vision-pip-frame { position: relative; aspect-ratio: 4/3; background: #111416; }
 .vision-pip-frame img, .vision-pip-frame svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.vision-pip-frame[data-loading] :is(img, svg) { visibility: hidden; }
 .vision-pip-frame svg polygon { fill: none; stroke-width: 4; }
 .vision-pip-frame svg text { font: 700 30px var(--mono); paint-order: stroke; stroke: #111416; stroke-width: 5px; }
 .vision-pip-frame .tone-match { stroke: #2fbf71; } .vision-pip-frame text.tone-match { fill: #7ff0b0; stroke: #111416; }
@@ -410,7 +411,11 @@ input[type="range"]:disabled { cursor: not-allowed; opacity: .65; }
 details.piece-read summary { cursor: pointer; }
 details.piece-read summary::marker { color: #6a7075; }
 .piece-capture { display: inline-block; width: min(240px, 48%); margin: 5px 6px 0 0; }
-.piece-capture img { width: 100%; display: block; border: 1px solid #9aa0a6; background: #111416; }
+.piece-batch { margin: 0 0 6px; color: var(--muted); font: 10.5px var(--mono); overflow-wrap: anywhere; }
+/* 看的是目前批次、歷史批次還是 P6 離線報告 */
+[data-origin] { padding-left: 8px; border-left: 3px solid var(--green); }
+[data-origin="history"] { border-left-color: #f0a83c; color: #f0a83c; }
+[data-origin="p6"] { border-left-color: #8a9096; }
 .piece-capture figcaption { color: #50555a; font-size: 10px; }
 .piece-step-head time, .piece-step-mes { color: var(--muted); font: 10px var(--mono); }
 .piece-read { color: var(--body); font: 10.5px var(--mono); overflow-wrap: anywhere; }

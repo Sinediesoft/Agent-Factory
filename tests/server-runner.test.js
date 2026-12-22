@@ -167,6 +167,19 @@ test('followers show the same batch, never pass an open gate, and only the contr
   assert.deepEqual([other.clock.tick, main.clock.tick === 100], [100, false], '回看只動自己的時鐘');
 });
 
+test('a report booked between asking for the clock and reading the batch does not leave the follower behind it', async t => {
+  const env = setup(t), runner = env.boot(), hold = Promise.withResolvers();
+  const id = await begin(env, runner), early = structuredClone(runner.live());
+  await until('進了幾站', () => env.ledger.getRun(id).state.counts.trackIn > 2);
+  env.camera.gate = hold.promise;
+  const view = createRemoteProduction({ pollMs: 1e6, control: { held: false, observe() {} }, api: {
+    live: async () => ({ ok: true, ...early }), get: async run => structuredClone({ ok: true, ...env.ledger.getRun(run) }), list: async () => ({ ok: true, runs: [] }) } });
+  await view.restore();
+  assert.ok(view.batch.state.tick > early.tick);
+  assert.equal(view.clock.tick, view.batch.state.tick);
+  hold.resolve();
+});
+
 test('when the ledger cannot write, the runner pauses instead of spinning and carries on once it can', async t => {
   const env = setup(t), runner = env.boot(), id = await begin(env, runner), append = env.ledger.appendEvent;
   await until('先做幾道', () => env.ledger.getRun(id).state.counts.trackOut >= 2);

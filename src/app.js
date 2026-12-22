@@ -50,6 +50,7 @@ import { mountProductionBar } from './production-bar.js';
 import { mountStopPanel } from './stop-panel.js';
 import { drawGantt, ganttCounts, ganttModel, moveGantt } from './gantt.js';
 import { batchTrace, latencySummary, latestRecognition, mountProductionBoard, orderSummary, viewSignature } from './production-board.js';
+import { createPaintLog } from './paint-log.js';
 
 const $ = id => document.getElementById(id);
 const playbackGauge=$('playback-gauge'), gaugeValue=$('gauge-value');
@@ -549,7 +550,8 @@ function syncPlaybackControls(editing=Boolean(moduleEditor?.editing)) {
   // 播批次時：生產與停線鎖住時間軸（倍率可調），回看可以拖；試播一律停用（CR-08）
   const locked=editing||!sim.stats||(sceneBatch?production.locked():changes.length>0);
   for(const id of ['play-btn','reset-btn','seek']) $(id).disabled=locked;
-  $('speed-select').disabled=editing||!sim.stats||(!sceneBatch&&changes.length>0);
+  // 生產中改倍率是控制命令，唯讀分頁不能改
+  $('speed-select').disabled=editing||!sim.stats||(sceneBatch?production.locked()&&Boolean(production.readOnly):changes.length>0);
   for(const id of ['monitor-demo-btn','cnc-trial-station']) $(id).disabled=locked||previewLocked();
   const needsShell=config.stations[trialPicker.value]?.type==='CNC';
   $('cnc-shell-demo').disabled=locked||previewLocked()||!modelsReady||(needsShell&&!cncShellReady);
@@ -1507,7 +1509,7 @@ function agentTool(name,args={}){const out=runTool(name,toolDraft(),args);
 // latency：各批的更新延遲樣本與摘要；gantt：目前甘特圖的數量（瀏覽器驗收用）
 // exportRound：匯出這一輪三單展示的驗收紀錄；injectStale(舊批)：對舊批注入遲到回應（P4-5）
 if(DEV)window.agentFactory={tool:agentTool,exportRound,injectStale:runId=>production.injectStale(runId),
-  latency:()=>({samples:Object.fromEntries(latencySamples),summary:Object.fromEntries([...latencySamples].map(([id,v])=>[id,latencySummary(v)]))}),
+  latency:()=>({samples:Object.fromEntries(paintLog.samples),summary:Object.fromEntries([...paintLog.samples].map(([id,v])=>[id,latencySummary(v)]))}),
   gantt:()=>ganttNow&&{heading:ganttNow.heading,...ganttCounts(ganttNow)}};
 
 // 三單連續展示（P2-8）：流程與計時在 changeover.js，這裡接上草稿、方案表、回放與規劃者
@@ -1563,7 +1565,7 @@ async function exportRound(){
     settings:{planner:plannerName().trim(),rate:Number($('speed-select').value)},
     changeovers:records.map(r=>({...r,times:showcase.times(r.index),
       hermes:hermes&&r.request&&!r.request.startsWith('script-')?planTimes(hermes.state.timeline,r.request):null})),
-    latency:{samples:Object.fromEntries([...latencySamples].filter(([id])=>runs.has(id)))}};
+    latency:{samples:Object.fromEntries([...paintLog.samples].filter(([id])=>runs.has(id)))}};
   try{
     const res=await fetch(`/evidence/rounds/${st.id}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
     return await res.json();
@@ -1650,10 +1652,11 @@ visionPip=mountVisionPip({model:()=>production&&monitorMode&&monitorView==='insi
   ?overlayModel(production.batch,monitorTargetSelect.value,production.wait?.recognizing):null});
 // 停線面板（P3-5）：停線時才出現，處置按鈕問驅動端的 dispositions
 const stopPanel=production?mountStopPanel({production,analysis}):null;
+const paintLog=createPaintLog();
 // 看板（P3-4）：工件履歷、辨識統計、MES 連線。MES 連線讀 /production/status，批次帳有變動時最多每秒讀一次
 let mesStatus=null,mesPolled=-Infinity;
 const productionBoard=mountProductionBoard({getView:boardView,mesStatus:()=>mesStatus,analysis,
-  hermesStatus:()=>replicaStatus.get(boardView()?.run.id??'')??null,
+  hermesStatus:()=>replicaStatus.get(boardView()?.run.id??'')??null,historical:()=>Boolean(viewedRun),
   offline:productionApi?null:'靜態版沒有生產服務：工件履歷、辨識與 MES 只在本機 npm run dev 時有。'});
 productionBoard.render();
 repaintAnalysis=()=>{stopPanel?.render();renderBoard();};
@@ -1675,21 +1678,17 @@ async function pickHistory(id){
   viewedRun=reply?.ok?reply:null;
   renderBoard();
 }
-// 更新延遲（主企劃 11.5.2）：批次帳有新狀態（辨識、MES 回應、本機狀態變更）就馬上畫看板與甘特圖，
-// 到下一個 requestAnimationFrame 記一筆。樣本依批次分開
-const latencySamples=new Map();
 let boardSignature='';
 function renderBoard(){
   renderGantt();
   const view=boardView();
-  productionBoard.render(view&&FINAL.has(view.state.status)?latencySummary(latencySamples.get(view.run.id)??[]):null);
+  productionBoard.render(view&&FINAL.has(view.state.status)?latencySummary(paintLog.samples.get(view.run.id)??[]):null);
   renderProductionDashboard(sceneState());
 }
 function syncProduction(){
-  // 伺服器推進時倍率以伺服器為準；唯讀分頁不能改生產中的倍率
+  // 伺服器推進時倍率以伺服器為準
   if(production.rate)$('speed-select').value=String(production.rate);
   else production.clock.rate=Number($('speed-select').value);
-  $('speed-select').disabled=Boolean(production.readOnly)&&production.locked();
   productionBar.render();
   stopPanel?.render();
   if(!modelsReady)return; // 模型還沒載入時不能換場景；載入完會再來一次
@@ -1705,22 +1704,21 @@ function syncProduction(){
     boardSignature=signature;
     renderBoard();
     pollMes();
-    if(same){
-      const samples=latencySamples.get(batch.run.id)??latencySamples.set(batch.run.id,[]).get(batch.run.id);
-      // 批次結束那一筆記完後再畫一次，看板的延遲摘要才算到最後一筆
-      requestAnimationFrame(()=>{samples.push(performance.now()-received);if(!LIVE.has(batch.state.status))renderBoard();});
-    }
+    // 下一幀就更新目前頁面，不等 updatePanel 的 110 毫秒間隔；3D 本來就每幀畫
+    lastPanel=-Infinity;
+    // 批次結束那一筆記完後再畫一次，看板的延遲摘要才算到最後一筆
+    if(batch)paintLog.track(batch,{received,sample:same,done(){if(same&&!LIVE.has(batch.state.status))renderBoard();}});
   }
   showcase?.tick();
 }
 workspace=mountWorkspace({
-  resize,
+  resize(){resize();lastPanel=-Infinity;},
   getDraft:()=>showcase.running()||moduleEditor.editing||!modelsReady?null:toolDraft(),
   onCompare:optionTable.show,
   onInspect(id){if(!moduleEditor.editing)openMachineInterior(id);},
   onEdit(){if(!editButton.disabled&&!editMode)setEditMode(true);},
   readScene:(state=sceneState())=>({
-    config,sim,state,view:boardView(),
+    config,layout,sim,state,view:boardView(),historical:Boolean(viewedRun),
     recognizing:sceneBatch&&!viewedRun?production.wait?.recognizing:null,
     resources:sceneBatch?production.batch.run.resources:plan.draft.resources,
     canEdit:!editButton.disabled, canInspect:!moduleEditor.editing,

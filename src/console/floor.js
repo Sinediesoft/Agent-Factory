@@ -2,6 +2,8 @@ import { factoryFloor, ticksToSeconds } from '../config.js';
 import { machineStatusText } from '../machine-status.js';
 import { completedOperations, sceneOperations } from './progress.js';
 import { railGauge } from '../rail-modules.js';
+import { catalog } from '../factory-layout.js';
+import { equipment } from '../evidence.js';
 
 const escape = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;')
   .replaceAll('>', '&gt;').replaceAll('"', '&quot;');
@@ -97,7 +99,14 @@ const detail = `<div class="af-job">
 </div>`;
 const edit = '<button type="button" data-af-edit>編輯布局 ↗</button>';
 
-function drawing({ config: c, resources }, ids) {
+// 設備清冊：跟匯出的驗收紀錄同一份（evidence.js equipment）
+export const unitRow = u => ({ id: u.id, label: catalog[u.type].label, network: (u.faces ?? [u]).map(f => f.network ?? '未連通').join(' ⇄ '),
+  dock: (u.faces ?? [u]).map(f => f.dock ?? '—').join(' ⇄ ') });
+const unitTable = units => `<section class="af-units" aria-label="設備清冊"><div class="af-head">設備清冊<small>${units.length} 項</small></div>
+  <div class="af-units-scroll"><table><thead><tr><th scope="col">設備</th><th scope="col">路網</th><th scope="col">停靠位</th><th scope="col">型式</th></tr></thead>
+  <tbody>${units.map(unitRow).map(u => `<tr><th scope="row">${escape(u.id)}</th><td>${escape(u.network)}</td><td>${escape(u.dock)}</td><td>${escape(u.label)}</td></tr>`).join('')}</tbody></table></div></section>`;
+
+function drawing({ config: c, resources }, ids, units) {
   const floor = resources?.floor ?? factoryFloor;
   const arms = Object.keys(c.armPlacements);
   const row = (id, label) => `<div><span>${escape(label)}</span><b data-f="${escape(id)}"></b></div>`;
@@ -127,7 +136,7 @@ function drawing({ config: c, resources }, ids) {
   </div>
   <section class="af-route" aria-label="依製程選取機台">${c.recipe.route.map((step, i) =>
     `<button type="button" data-af-step="${i}" ${step.machines.length ? '' : 'disabled'}>
-      <small>${pad(i+1)}</small> ${escape(step.title)}${step.machines.length ? '' : ' · 缺機台'}</button>`).join('')}</section>`;
+      <small>${pad(i+1)}</small> ${escape(step.title)}${step.machines.length ? '' : ' · 缺機台'}</button>`).join('')}</section>${unitTable(units)}`;
 }
 
 function shop({ config }, ids) {
@@ -186,8 +195,8 @@ function panel(root, view, data) {
   const { config, sim } = data, ids = Object.keys(config.stations);
   const operations = sceneOperations(sim);
   const jobs = new Map(ids.map(id => [id, operations.filter(op => op.station === id)]));
-  const isPlan = view === 'C';
-  root.innerHTML = (isPlan ? drawing : shop)(data, ids);
+  const isPlan = view === 'C', units = isPlan ? equipment(data.layout) : [];
+  root.innerHTML = (isPlan ? drawing : shop)(data, ids, units);
   const fields = new Map([...root.querySelectorAll('[data-f]')].map(el => [el.dataset.f, el]));
   const show = values => Object.entries(values).forEach(([key, value]) => text(fields.get(key), value));
   const picks = [...root.querySelectorAll('[data-af-pick]')].map(el =>
@@ -221,10 +230,10 @@ function panel(root, view, data) {
     if (isPlan) {
       if (select.value !== selected) select.value = selected;
       attr(image, 'src', art(unit));
-      const busy = tasks.reduce((sum, task) => sum + task.end - task.start, 0);
+      const busy = tasks.reduce((sum, task) => sum + task.end - task.start, 0), seat = units.find(u => u.id === selected);
       show({
         label: unit.label, position: `${unit.x} / ${unit.z} m`,
-        dock: unit.socket ? `${config.locationNetwork[selected]} / ${unit.socket}` : '未連通',
+        dock: [seat.dock && `${seat.network} / ${seat.dock}`, !unit.socket && '未連通'].filter(Boolean).join(' · '),
         count: sim.stats ? tasks.length + ' 道' : '—',
         usage: sim.durationTicks ? (100 * busy / sim.durationTicks).toFixed(1) + '%' : '—',
       });

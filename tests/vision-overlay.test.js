@@ -70,9 +70,10 @@ test('a degraded capture links the raw image too, and low confidence lights the 
   assert.equal(m.image.rawSrc, `${m.image.src}?raw=1`);
   assert.deepEqual(m.marks.map(x => x.tone), ['warn', 'match']);
   assert.match(m.marks[0].label, /43%/);
-  // 履歷：同一筆讀值的截圖網址跟子畫面一樣，有劣化時多一張原圖
+  // 履歷：同一筆讀值的截圖網址與框跟子畫面一樣，有劣化時多一張原圖
   const [h] = pieceHistory(viewOf([e]), 'P03');
-  assert.deepEqual(h.readings[0].captures, { id: e.event_id, sent: m.image.src, raw: m.image.rawSrc });
+  assert.deepEqual(h.readings[0].captures, { id: e.event_id, sent: m.image.src, raw: m.image.rawSrc,
+    width: m.image.width, height: m.image.height, marks: m.marks });
 });
 
 test('the latest read at the monitored station wins; reading in progress there shows grey; a read without a capture says why', async () => {

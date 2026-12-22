@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runTool } from '../src/agent-tools.js';
-import { floorDrawing, shopTotals } from '../src/console/floor.js';
+import { floorDrawing, shopTotals, unitRow } from '../src/console/floor.js';
+import { equipment } from '../src/evidence.js';
 import { restorePlan, runLayout } from '../src/plan-state.js';
 import { stateAt } from '../src/playback.js';
 import { operationsOf } from '../src/production-run.js';
@@ -21,6 +22,16 @@ test('工程藍圖依場地、路網與實際模組配置繪製', () => {
   assert.match(svg, /data-af-arm="R3"/);
   assert.equal(svg.match(/data-af-pick=/g).length, Object.keys(config.stations).length);
   assert.doesNotMatch(svg, /undefined|NaN/);
+});
+
+test('設備清冊列出每台的路網與停靠位，交接台列兩面，斷軌的列在自己的路網', () => {
+  const rows = layout => new Map(equipment(layout).map(unitRow).map(r => [r.id, `${r.network} / ${r.dock}`]));
+  const south = rows(southCell());
+  assert.equal(south.get('CNC-R02'), 'NET-1 / CNC-R02');
+  assert.equal(south.get('WIRE-01'), 'NET-2 / SPUR-03');
+  assert.equal(south.get('XFER-01'), 'NET-1 ⇄ NET-2 / A ⇄ SPUR-01');
+  const cut = rows({ ...draft.layout, modules: draft.layout.modules.filter(m => m.id !== 'MAIN-CNC') });
+  assert.notEqual(cut.get('CNC-L01').split(' / ')[0], cut.get('R1').split(' / ')[0]);
 });
 
 test('清空草稿後不顯示舊機台、工序或完工時間', () => {

@@ -1,0 +1,75 @@
+// 私有服務的本機演練環境（P7-2，P7-4 抽出共用）：真的 server/index.js ＋ 真的無畫面取像瀏覽器 ＋ 假 Hermes，資料放 out，
+// 不碰 .local/production。前面放一個代替 Tailscale Serve 的轉送（補登入帳號與網域），走的是跟 VPS 相同的存取檢查。
+//   openStage({ chrome, out, gl, port, connectCapture, dist }) → { front, factory, requests, … }
+//     front：瀏覽器用的網址；factory：目前的服務（restart 後換新的）；quit／relaunch：關掉與重開取像瀏覽器
+import { spawn } from 'node:child_process';
+import { createServer, request } from 'node:http';
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { readConfig } from '../server/config.js';
+import { startFactory } from '../server/index.js';
+
+const HOST = 'factory.example.ts.net', USER = 'operator@example.com';
+export const sleep = ms => new Promise(r => setTimeout(r, ms));
+export async function until(what, ok, seconds = 60) {
+  for (let i = 0; i < seconds * 20; i++) { if (await ok()) return; await sleep(50); }
+  throw new Error(`等不到：${what}`);
+}
+const listen = (server, port = 0) => new Promise(done => server.listen(port, '127.0.0.1', () => done(`http://127.0.0.1:${server.address().port}`)));
+
+// 旗標跟 deploy/capture.Dockerfile 相同（少了容器才需要的）。profile 是這個瀏覽器自己的資料夾
+export function launchChrome({ chrome, profile, port, gl = 'swiftshader', size = '1280,800' }) {
+  mkdirSync(profile, { recursive: true });
+  return spawn(resolve(chrome), [`--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--no-first-run', `--window-size=${size}`,
+    `--use-angle=${gl}`, '--enable-unsafe-swiftshader', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', 'about:blank'],
+  { stdio: 'ignore', env: { PATH: process.env.PATH, HOME: profile } });
+}
+export async function quitChrome(chrome) {
+  if (chrome.exitCode !== null || chrome.signalCode !== null) return;
+  const gone = new Promise(done => chrome.once('exit', done));
+  chrome.kill();
+  await Promise.race([gone, sleep(3000)]);
+  if (chrome.exitCode === null && chrome.signalCode === null) { chrome.kill('SIGKILL'); await gone; }
+}
+
+export async function openStage({ chrome: path, out, gl, port = 0, cdpPort = 9333, connectCapture, dist }) {
+  if (existsSync(out) && readdirSync(out).length) throw new Error(`${out} 不是空的`);
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, 'secret'), 'rehearsal-secret\n');
+  // 假 Hermes：只回佇列與空的對話清單，送訊息一律忙碌
+  const hermes = createServer((req, res) => {
+    const at = req.url.replace('/factory', ''), body = at === '/queue' ? { mode: 'fifo' } : { conversations: [{ id: 'other', active_run: 'run-1' }], id: 'mine' };
+    res.writeHead(req.method === 'POST' && at === '/conversations' ? 201 : 200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(body));
+  });
+  const launch = () => launchChrome({ chrome: path, profile: join(out, 'chrome'), port: cdpPort, gl });
+  const config = readConfig({ FACTORY_HOST: HOST, FACTORY_OPERATORS: USER, FACTORY_DATA: join(out, 'data'), PORT: '0',
+    HERMES_FACTORY_URL: await listen(hermes), HERMES_FACTORY_SECRET_FILE: join(out, 'secret'), FACTORY_CAPTURE_CDP: `http://127.0.0.1:${cdpPort}`, ...(dist && { FACTORY_DIST: resolve(dist) }) });
+  const start = () => startFactory(config, connectCapture && { connectCapture });
+  const requests = [];
+  const stage = { requests, chrome: launch(), factory: null, front: null,
+    quit: () => quitChrome(stage.chrome),
+    relaunch() { stage.chrome = launch(); },
+    async restart() { await stage.factory.close(); stage.factory = await start(); },
+    async close() {
+      serve.closeAllConnections(); serve.close();
+      await stage.factory.close();
+      hermes.closeAllConnections(); hermes.close();
+      await stage.quit();
+    } };
+  const serve = createServer((req, res) => {
+    const started = performance.now(), { port: up } = new URL(stage.factory.url); // 服務重啟後埠號會換
+    // Serve 對外是 https://HOST；瀏覽器這裡走 http://127.0.0.1，只有同一來源的 Origin 才換成對外的
+    const origin = req.headers.origin === `http://${req.headers.host}` ? { origin: `https://${HOST}` } : {};
+    const call = request({ hostname: '127.0.0.1', port: up, method: req.method, path: req.url,
+      headers: { ...req.headers, host: HOST, 'tailscale-user-login': USER, ...origin } }, reply => {
+      requests.push({ method: req.method, path: req.url, status: reply.statusCode, ms: Math.round(performance.now() - started) });
+      res.writeHead(reply.statusCode, reply.headers); reply.pipe(res);
+    });
+    call.on('error', () => res.destroy()); res.on('close', () => call.destroy()); req.pipe(call);
+  });
+  stage.factory = await start();
+  stage.front = await listen(serve, port);
+  await until('取像程序', () => stage.factory.capture.status().state === 'ready').catch(() => {});
+  return stage;
+}

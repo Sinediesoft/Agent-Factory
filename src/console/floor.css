@@ -67,6 +67,12 @@
   background:radial-gradient(#2867a2aa,transparent 70%); padding:14px; font-size:17px; flex:1;
 }
 .af-blueprint .af-unit img { width:85%; max-width:230px; height:134px; object-fit:contain }
+.af-blueprint .af-units { margin-top:var(--gap); background:var(--sheet); border:1px solid var(--line) }
+.af-blueprint .af-units-scroll { overflow-x:auto }
+.af-blueprint .af-units table { width:100%; border-collapse:collapse; font-size:13px; text-align:left; color:var(--af-ink) }
+.af-blueprint .af-units :is(th,td) { padding:7px 16px; border-top:1px solid var(--line); white-space:nowrap }
+.af-blueprint .af-units thead th { border:0; color:var(--subtle); font-weight:600 }
+.af-blueprint .af-units tbody :is(th,td:not(:last-child)) { font-family:var(--mono) }
 .af-blueprint dl {
   display:grid; grid-template-columns:auto 1fr; gap:12px; padding:16px; margin:0; font-size:13px;
   border-block:1px solid var(--line); color:var(--subtle);

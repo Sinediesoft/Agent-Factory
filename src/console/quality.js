@@ -1,3 +1,4 @@
+import { batchLabel } from '../production-board.js';
 import { mountVisionPip, overlayModel, RESULT_TEXT } from '../vision-overlay.js';
 
 // 只在檢視離線驗收時載入 P6 的合成樣本，與批次截圖、實際判定分開。
@@ -53,21 +54,22 @@ export function mountQuality(root, { onInspect }) {
   let source, selected, station, current, lastKey, image;
   const pip = mountVisionPip({ model: () => image, prefix: 'quality-pip' });
   function paint() {
-    const { view, recognizing, config } = current;
+    const { view, historical, recognizing, config } = current;
     const mode = source ?? (view ? 'batch' : 'p6');
     const run = view?.run.id;
-    const key = JSON.stringify([mode, run, view?.state.seq, recognizing, selected, Object.keys(config.stations), current.canInspect]);
+    const key = JSON.stringify([mode, run, historical, view?.state.seq, recognizing, selected, Object.keys(config.stations), current.canInspect]);
     if (lastKey === key) return;
     lastKey = key;
     for (const b of root.querySelectorAll('[data-source]')) b.setAttribute('aria-pressed', String(b.dataset.source === mode));
     offline.hidden = mode !== 'p6';
     batch.hidden = !offline.hidden;
+    $('.qc-origin').dataset.origin = mode === 'p6' ? 'p6' : historical ? 'history' : 'current';
     if (mode === 'p6') {
-      $('.qc-origin').textContent = '離線樣本 · 實拍僅驗微碼，金屬組共 16 張照片、35 碼';
+      $('.qc-origin').textContent = 'P6 離線報告 · 不是批次資料 · 實拍僅驗微碼，金屬組共 16 張照片、35 碼';
       if (!offline.hasChildNodes()) mountSamples(offline);
       return;
     }
-    $('.qc-origin').textContent = view ? `批次 ${run} · 依事件順序顯示` : '尚未選擇批次';
+    $('.qc-origin').textContent = view ? `${batchLabel(view, historical)} · 依事件順序顯示` : '尚未選擇批次';
     $('.qc-empty').hidden = Boolean(view);
     $('.qc-stations').hidden = !view;
     if (!view) { image = null; pip.render(); return; }

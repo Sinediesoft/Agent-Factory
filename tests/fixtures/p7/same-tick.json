@@ -1,0 +1,23 @@
+{
+  "note": "兩支手臂在不同站、同一個 tick 送件進站的布局。設備全在既有庫存內，照順序跑 edits 就能從出廠草稿重建。",
+  "orderId": "SO-003",
+  "edits": [
+    ["clear_layout", {}],
+    ["place_tracks", { "template": { "kind": "zone_hub", "attach": { "rail": "JCT-CNC", "port": 1 }, "docks": 3 } }],
+    ["place_tracks", { "template": { "kind": "zone_hub", "attach": { "rail": "JCT-GRIND", "port": 1 }, "docks": 3 } }],
+    ["place_tracks", { "template": { "kind": "zone_hub", "attach": { "rail": "JCT-WIRE", "port": 1 }, "docks": 3 } }],
+    ["place_tracks", { "template": { "kind": "zone_hub", "attach": { "rail": "JCT-EDM", "port": 1 }, "docks": 2 } }],
+    ["place_arms", { "arms": [{ "dock": "SPUR-08" }, { "dock": "SPUR-03" }] }],
+    ["place_machines", { "machines": [
+      { "type": "rough", "dock": "SPUR-06" }, { "type": "grind", "dock": "SPUR-05" }, { "type": "feature", "dock": "SPUR-11" },
+      { "type": "wire", "dock": "SPUR-02" }, { "type": "cmm", "dock": "SPUR-09" }, { "type": "finish", "dock": "SPUR-07" },
+      { "type": "rough", "dock": "SPUR-10" }, { "type": "edm", "dock": "SPUR-01" }] }]
+  ],
+  "gate": {
+    "tick": 57978,
+    "operations": [
+      { "id": "P02-L02-05", "station": "CNC-FIN-01", "arm": "R2" },
+      { "id": "P03-WIRE-03", "station": "WIRE-01", "arm": "R1" }
+    ]
+  }
+}

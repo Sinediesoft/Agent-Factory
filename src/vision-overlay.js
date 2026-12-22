@@ -33,26 +33,27 @@ export function latestAt(view, station) {
   return last;
 }
 
+// 一次讀值的兩個框：[{ field, tone, points, label }]，座標是截圖像素。監控子畫面與工件履歷共用
+export function readingMarks({ recipeCode, date, settings }, { reading, expected_piece: expected }) {
+  const thresholds = settings?.thresholds ?? DEFAULT_THRESHOLDS, { datamatrix, ocr } = reading, marks = [];
+  if (datamatrix.box) marks.push({ field: 'datamatrix', points: quadPoints(datamatrix.box),
+    tone: fieldTone(datamatrix, pieceCode(recipeCode, expected, date), thresholds.datamatrix, t => Boolean(parseCode(t))),
+    label: `微碼 ${parseCode(datamatrix.text)?.piece ?? '?'} ${pct(datamatrix.confidence)}` });
+  if (ocr.box) marks.push({ field: 'ocr', points: rectPoints(ocr.box),
+    tone: fieldTone(ocr, expected, thresholds.ocr, t => SERIAL.test(t)), label: `${ocr.text} ${pct(ocr.confidence)}` });
+  return marks;
+}
+
 // recognizing：驅動端正在讀的那一道（production.wait.recognizing），在這台時亮灰燈。
 // 回 null（沒有批次）或 { light, caption, lines, image?, marks }
-//   image: { src, rawSrc?, width, height }；marks: [{ field, tone, points, label }]，座標是截圖像素
+//   image: { src, rawSrc?, width, height }；marks 見 readingMarks
 export function overlayModel(view, station, recognizing = null) {
   if (!view) return null;
   const pending = recognizing?.station === station ? recognizing : null;
   const waiting = pending && `辨識中 ${pending.operation_id}，第 ${pending.attempt} 次…`;
   const event = latestAt(view, station);
   if (!event) return { light: pending ? 'pending' : null, caption: waiting ?? '這一批在這台還沒辨識', lines: [], image: null, marks: [] };
-  const { run } = view, thresholds = run.settings?.thresholds ?? DEFAULT_THRESHOLDS, { reading } = event;
-  const tones = {
-    datamatrix: fieldTone(reading.datamatrix, pieceCode(run.recipeCode, event.expected_piece, run.date), thresholds.datamatrix, t => Boolean(parseCode(t))),
-    ocr: fieldTone(reading.ocr, event.expected_piece, thresholds.ocr, t => SERIAL.test(t)),
-  };
-  const marks = [];
-  if (reading.datamatrix.box) marks.push({ field: 'datamatrix', tone: tones.datamatrix, points: quadPoints(reading.datamatrix.box),
-    label: `微碼 ${parseCode(reading.datamatrix.text)?.piece ?? '?'} ${pct(reading.datamatrix.confidence)}` });
-  if (reading.ocr.box) marks.push({ field: 'ocr', tone: tones.ocr, points: rectPoints(reading.ocr.box),
-    label: `${reading.ocr.text} ${pct(reading.ocr.confidence)}` });
-  const capture = reading.capture;
+  const { run } = view, { reading } = event, capture = reading.capture;
   const why = event.reason ? `（${FIELD_TEXT[event.reason] ?? event.reason}）` : '';
   const missing = reading.timeout ? '讀值逾時，沒有截圖' : reading.error ? `沒有截圖：${reading.error}` : null;
   return {
@@ -62,7 +63,7 @@ export function overlayModel(view, station, recognizing = null) {
       `字元 ${reading.ocr.text ?? '讀不到'} · ${pct(reading.ocr.confidence)}`, ...(missing ? [missing] : [])],
     image: capture ? { src: captureUrl(run.id, capture.id), rawSrc: capture.degrade ? captureUrl(run.id, capture.id, { raw: true }) : null,
       width: capture.width, height: capture.height } : null,
-    marks,
+    marks: readingMarks(run, event),
   };
 }
 
@@ -74,12 +75,35 @@ const svgEl = (tag, attrs) => {
   return node;
 };
 
+export function drawMarks(svg, { width, height }, marks) {
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  svg.replaceChildren(...marks.flatMap(mark => {
+    // 微碼標籤放框下方（右邊會超出截圖），字元標籤放框右邊（下方是微碼）
+    const xs = mark.points.map(p => p[0]), ys = mark.points.map(p => p[1]);
+    const [x, y] = mark.field === 'datamatrix' ? [Math.min(...xs), Math.max(...ys) + 30] : [Math.max(...xs) + 10, Math.min(...ys) + 28];
+    const text = svgEl('text', { x, y, class: `tone-${mark.tone}` });
+    text.textContent = mark.label;
+    return [svgEl('polygon', { points: mark.points.map(p => p.join(',')).join(' '), class: `tone-${mark.tone}` }), text];
+  }));
+}
+// 工件履歷裡的一張截圖，框疊在圖上
+export function markedPicture({ src, alt, width, height, marks }) {
+  const frame = document.createElement('div'), svg = svgEl('svg', { 'aria-hidden': 'true' });
+  frame.className = 'vision-pip-frame';
+  frame.append(Object.assign(document.createElement('img'), { alt, loading: 'lazy', src }), svg);
+  drawMarks(svg, { width, height }, marks);
+  return frame;
+}
+
 // model()：目前要畫的 overlayModel（null 時藏起來）
+// 換圖時，新圖載完之前（data-loading）圖與框都不顯示，框不會疊在上一張圖上
 export function mountVisionPip({ model, prefix = 'vision-pip' }) {
   const $ = suffix => document.getElementById(prefix + suffix);
   const root = $(''), img = $('-img'), marks = $('-marks'), caption = $('-caption');
   const lines = $('-lines'), empty = $('-empty');
   let key = '';
+  img.addEventListener('load', () => { delete img.parentElement.dataset.loading; });
+  img.addEventListener('error', () => { empty.hidden = false; empty.textContent = '截圖載入失敗'; });
   function render() {
     const m = model(), next = JSON.stringify(m);
     if (next === key) return;
@@ -94,16 +118,8 @@ export function mountVisionPip({ model, prefix = 'vision-pip' }) {
     img.hidden = !m.image;
     marks.toggleAttribute('hidden', !m.image); // SVG 元素沒有 hidden 屬性，要改 attribute
     if (!m.image) { img.removeAttribute('src'); marks.replaceChildren(); return; }
-    if (img.getAttribute('src') !== m.image.src) img.src = m.image.src;
-    marks.setAttribute('viewBox', `0 0 ${m.image.width} ${m.image.height}`);
-    marks.replaceChildren(...m.marks.flatMap(mark => {
-      // 微碼標籤放框下方（右邊會超出截圖），字元標籤放框右邊（下方是微碼）
-      const xs = mark.points.map(p => p[0]), ys = mark.points.map(p => p[1]);
-      const [x, y] = mark.field === 'datamatrix' ? [Math.min(...xs), Math.max(...ys) + 30] : [Math.max(...xs) + 10, Math.min(...ys) + 28];
-      const text = svgEl('text', { x, y, class: `tone-${mark.tone}` });
-      text.textContent = mark.label;
-      return [svgEl('polygon', { points: mark.points.map(p => p.join(',')).join(' '), class: `tone-${mark.tone}` }), text];
-    }));
+    if (img.getAttribute('src') !== m.image.src) { img.parentElement.dataset.loading = ''; img.src = m.image.src; }
+    drawMarks(marks, m.image, m.marks);
   }
   return { render };
 }

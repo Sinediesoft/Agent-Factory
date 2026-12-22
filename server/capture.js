@@ -13,7 +13,7 @@ const sleep = (ms, signal) => new Promise(resolve => {
 });
 
 // 一條 CDP 連線。斷線時所有等待中的呼叫都失敗
-async function openCdp(url) {
+export async function openCdp(url) {
   const ws = new WebSocket(url), waiting = new Map(), listeners = new Set();
   await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(new Error('連不上取像瀏覽器')); });
   let seq = 0;
