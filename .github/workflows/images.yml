@@ -1,0 +1,79 @@
+name: Build and try the private service images
+
+# 在跟 VPS 同架構（x86_64）的主機上建 deploy/ 的兩個映像並試跑。只在這次執行裡使用，不推到任何映像倉庫，也不碰 VPS 與 Tailscale 帳號。
+on:
+  push:
+    paths:
+      - '.github/workflows/images.yml'
+      - '.dockerignore'
+      - 'deploy/**'
+      - 'server/**'
+      - 'services/**'
+      - 'src/**'
+      - 'public/**'
+      - 'tests/**'
+      - 'tools/p7-image-smoke.mjs'
+      - '*.html'
+      - 'package*.json'
+      - 'vite.config.js'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24' # 跟映像相同
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Build both images and fetch the pinned ones
+        run: |
+          pids=()
+          docker build -q -f deploy/factory.Dockerfile -t "agent-factory:$GITHUB_SHA" . & pids+=($!)
+          docker build -q -f deploy/capture.Dockerfile -t "agent-factory-capture:$GITHUB_SHA" . & pids+=($!)
+          docker pull -q tailscale/tailscale:v1.106.4 & pids+=($!)
+          npm ci --ignore-scripts & pids+=($!)
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          docker images
+      - name: Start the Tailscale image under our restrictions, without network
+        run: |
+          docker run -d --name ts --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+            --memory 128m --cpus 0.25 --tmpfs /tmp --tmpfs /var/run -v ts_state:/var/lib/tailscale \
+            -v "$PWD/deploy/tailscale-serve.json:/config/serve.json:ro" -e TS_HOSTNAME=agent-factory -e TS_STATE_DIR=/var/lib/tailscale \
+            -e TS_USERSPACE=true -e TS_AUTH_ONCE=true -e TS_ACCEPT_DNS=false -e TS_SERVE_CONFIG=/config/serve.json \
+            -e TS_OUTBOUND_HTTP_PROXY_LISTEN=127.0.0.1:1055 tailscale/tailscale:v1.106.4
+          sleep 15
+          docker logs ts 2>&1 | tail -40
+          docker exec ts tailscale --socket=/tmp/tailscaled.sock version
+          docker rm -f ts >/dev/null
+      - name: Run the smoke test
+        run: node tools/p7-image-smoke.mjs --version "$GITHUB_SHA" --out "$RUNNER_TEMP/smoke"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: smoke-report
+          path: |
+            ${{ runner.temp }}/smoke/report.json
+            ${{ runner.temp }}/smoke/containers.log
+          if-no-files-found: ignore
