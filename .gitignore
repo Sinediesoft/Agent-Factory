@@ -10,6 +10,7 @@ __pycache__/
 *.log
 coverage/
 dist/
+dist-private/
 .vscode/
 .idea/
 
@@ -19,3 +20,4 @@ dist/
 # P3 本機批次帳與 MockMes 資料庫、真實 MES 設定（含網址與欄位對照）
 .local/
 mes.config.json
+deploy/factory.env

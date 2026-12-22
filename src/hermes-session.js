@@ -1,5 +1,5 @@
 // Hermes 對話的通訊與狀態（P1-5 寫成，P1-6 從面板拆出來，才能不靠 DOM 測重連與跨單）。
-// 經 Vite 中介 /hermes/* 跟 Mail-Agent 的 factory 對話，Hermes 呼叫的工具交給 hermes-tools.js。
+// 經伺服器中介 /hermes/* 跟 Mail-Agent 的 factory 對話，Hermes 呼叫的工具交給 hermes-tools.js。
 //
 // 狀態存在 storage（sessionStorage），重新整理後接著用：
 // - outbox：已決定送出、還沒拿到 run_id 的訊息。斷線或重新整理都用同一個 client_request_id 重送，伺服器回原本的 run_id。
@@ -256,11 +256,11 @@ export function createHermesSession({
     setLink('checking', '檢查連線…');
     try {
       const res = await api('GET', '/queue');
-      if (!res.ok) return setLink('offline', res.status === 503 ? '未設定 Hermes 密鑰（.env.local）' : await errorOf(res));
+      if (!res.ok) return setLink('offline', res.status === 503 ? '伺服器沒有設定 Hermes 連線' : await errorOf(res));
       demo = (await res.json()).mode === 'demo';
       setLink('online', '已連線');
     } catch {
-      setLink('offline', '連不上本機 dev server');
+      setLink('offline', '連不上工廠伺服器');
     }
   }
 

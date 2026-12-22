@@ -1,9 +1,8 @@
-// Vite dev 中介 /vision/*（計畫 P4-2）：跟 /production/* 一樣在 dev server 這邊，靜態版沒有（只有預排回放）。
+// /vision/* 路由（計畫 P4-2）：跟 /production/* 一樣在伺服器這邊，靜態版沒有（只有預排回放）。
 // 規則在 services/vision/service.js，這裡只對路由與狀態碼。
 //   POST /vision/read?run=&operation=&attempt=    body 是 PNG，回 Reading；原圖、劣化後的圖與讀值存檔
 //   GET  /vision/captures/{批次}/{截圖 ID}[?raw=1] 取回截圖（送去辨識的那張；raw 拿原圖）
 //   GET  /vision/status                           解碼器版本、字元樣板版本、是否就緒
-import { join } from 'node:path';
 import { createDecoder } from '../services/vision/decode.js';
 import { createVisionService } from '../services/vision/service.js';
 import { createCaptureStore } from '../services/vision/store.js';
@@ -60,13 +59,11 @@ function json(res, status, payload) {
   res.end(JSON.stringify(payload));
 }
 
-// 截圖存 .local/production/captures/（不進 git）。批次快照從 /production 中介的批次帳讀
-export function visionServerPlugin() {
-  return { name: 'agent-factory-vision', configureServer(server) {
-    const production = server.config.plugins.find(p => p.name === 'agent-factory-production');
-    const store = createCaptureStore(join(server.config.root, '.local', 'production', 'captures'));
-    const vision = createDecoder().then(decoder => createVisionService({ decoder, store, runOf: id => production.api.ledger.getRun(id) }));
-    vision.catch(error => server.config.logger.error(`Vision 服務起不來：${error.message}`));
-    server.middlewares.use(visionRoutes({ vision, store }));
-  } };
+// 開 Vision 服務。截圖存 dir；ledger() 是批次帳，批次快照的情境從那裡讀。
+// 解碼器載入中 vision 是還沒完成的 Promise；載入失敗記一次錯，之後的請求回 500
+export function openVision({ dir, ledger, log }) {
+  const store = createCaptureStore(dir);
+  const vision = createDecoder().then(decoder => createVisionService({ decoder, store, runOf: id => ledger().getRun(id) }));
+  vision.catch(error => log.error(`Vision 服務起不來：${error.message}`));
+  return { vision, store };
 }

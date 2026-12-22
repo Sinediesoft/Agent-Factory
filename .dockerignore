@@ -1,0 +1,15 @@
+# 只放建置需要的東西，其他（.env*、.local、文件、測試、工具）一律不進映像
+*
+!package.json
+!package-lock.json
+!index.html
+!studio.html
+!app.html
+!factory-agent-proposal.html
+!vite.config.js
+!public
+!src
+!services
+!server
+**/.DS_Store
+services/datagen

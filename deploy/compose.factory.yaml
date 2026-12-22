@@ -1,0 +1,76 @@
+# Agent Factory 私有部署（P7-2，計畫 D3）。獨立的 Compose 專案、Tailscale 節點與資料卷，跟 Mail-Agent 沒有共用的網路或卷。
+# 三個容器共用 tailscale 的網路命名空間：factory 與取像瀏覽器都只聽 loopback，沒有對外的埠，也沒有 Funnel。
+# 必填變數見 deploy/factory.env.example：docker compose -f deploy/compose.factory.yaml --env-file deploy/factory.env config
+name: agent-factory
+
+x-common: &common
+  restart: on-failure:5
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+
+services:
+  tailscale:
+    <<: *common
+    image: tailscale/tailscale:v1.106.4
+    hostname: agent-factory
+    environment:
+      TS_HOSTNAME: agent-factory
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_AUTH_ONCE: "true"
+      TS_ACCEPT_DNS: "false"
+      TS_SERVE_CONFIG: /config/serve.json
+      # factory 連 Mail-Agent 走這個代理：userspace 模式下容器自己的連線到不了 tailnet，網域也由它解析
+      TS_OUTBOUND_HTTP_PROXY_LISTEN: 127.0.0.1:1055
+    volumes:
+      - tailscale_state:/var/lib/tailscale
+      - ./tailscale-serve.json:/config/serve.json:ro
+    tmpfs: [/tmp, /var/run]
+    mem_limit: 128m
+    cpus: 0.25
+
+  factory:
+    <<: *common
+    image: agent-factory:${FACTORY_VERSION:?映像版本（commit）}
+    network_mode: service:tailscale
+    depends_on: [tailscale]
+    environment:
+      FACTORY_HOST: ${FACTORY_HOST:?新節點的 tailnet 網域}
+      FACTORY_OPERATORS: ${FACTORY_OPERATORS:?准許的 Tailscale 帳號}
+      FACTORY_DATA: /data
+      FACTORY_CAPTURE_CDP: http://127.0.0.1:9222
+      HERMES_FACTORY_URL: ${HERMES_FACTORY_URL:?Mail-Agent 的 https 網址}
+      HERMES_FACTORY_SECRET_FILE: /run/secrets/factory_hmac
+      HERMES_FACTORY_SYNC_ENABLED: "false"
+      NODE_USE_ENV_PROXY: "1"
+      HTTPS_PROXY: http://127.0.0.1:1055
+      NO_PROXY: 127.0.0.1,localhost
+    volumes:
+      - factory_data:/data
+      - ${FACTORY_HMAC_FILE:?factory_hmac 的絕對路徑}:/run/secrets/factory_hmac:ro
+    tmpfs: [/tmp]
+    mem_limit: 512m
+    cpus: 0.5
+    stop_grace_period: 15s
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8080/health/live').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+
+  # 上限是第一輪值：Mac 實測瀏覽器約 1.05 GB（行程相加，偏高）。P7-live 依 VPS 實測調整
+  capture:
+    <<: *common
+    image: agent-factory-capture:${FACTORY_VERSION}
+    network_mode: service:tailscale
+    depends_on: [tailscale]
+    tmpfs: ["/tmp:size=256m,uid=10001,mode=700"]
+    mem_limit: 1536m
+    cpus: 1.0
+    pids_limit: 256
+
+volumes:
+  factory_data: {}
+  tailscale_state: {}

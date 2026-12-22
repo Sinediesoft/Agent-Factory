@@ -16,6 +16,7 @@ export function mountProductionBar({ production, canCreate, create, reviewing, o
   const root = $('production-bar'), idEl = $('production-id'), statusEl = $('production-status'), text = $('production-text');
   const startBtn = $('production-start'), newBtn = $('production-new'), historySelect = $('production-history');
   const scenarioRow = $('production-scenario');
+  scenarioRow.hidden = !scenarios().length; // 私有服務不收測試注入，整列不顯示
   let historyKey = '', scenarioKey = '';
 
   startBtn.addEventListener('click', () => production?.start());

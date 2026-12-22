@@ -16,9 +16,9 @@ const QUERY_TEXT = { querying: '查詢履歷副本中', done: '已查到', error
 const PLACEHOLDER = { planning: '場上有幾台模組？', [ANALYSIS]: 'prod-20261220-011 的 P03 走過哪些站？（唯讀，只查履歷副本）' };
 
 // 回 { session, analysis }：session 給三單連續展示送規劃要求與記方案可確認，analysis 給停線面板與看板的分析按鈕。
-// 靜態版沒有連線，回 null。sync(body)：POST /production/sync；statusOf(runId)：看板讀到的履歷同步狀態；
+// 靜態版沒有連線，回 null。queueControl：能不能切展示模式（私有服務不行）。sync(body)：POST /production/sync；statusOf(runId)：看板讀到的履歷同步狀態；
 // onChange()：連線、忙碌或分析進度變了（分析按鈕要重畫）
-export function mountHermesPanel({ enabled, draft, commit, compared, onSettled, storage = sessionStorage,
+export function mountHermesPanel({ enabled, queueControl = true, draft, commit, compared, onSettled, storage = sessionStorage,
   sync = async () => ({ ok: false, code: 'offline' }), statusOf, onChange = () => {} }) {
   const $ = id => document.getElementById(id);
   const root = $('hermes-panel'), log = $('hermes-log'), input = $('hermes-input'), form = $('hermes-form');
@@ -27,6 +27,7 @@ export function mountHermesPanel({ enabled, draft, commit, compared, onSettled, 
   const jobLine = $('hermes-analysis'), jobText = $('hermes-analysis-text');
   const jobRetry = $('hermes-analysis-retry'), jobDismiss = $('hermes-analysis-dismiss');
   let painted = false;
+  demo.closest('label').hidden = !queueControl;
   const changed = () => { render(); onChange(); };
   const session = createHermesSession({ draft, commit, compared, onSettled, storage, onChange: changed });
   const analysis = enabled ? createAnalysis({ session, sync, statusOf, onChange: changed }) : null;
