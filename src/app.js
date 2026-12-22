@@ -1500,7 +1500,8 @@ let repaintAnalysis=()=>{};
 const replicaStatus=new Map(); // /production/status 回的履歷同步狀態，依批次；沒有批次時的總狀態放 ''
 const hermesPanel=mountHermesPanel({enabled:SERVICES&&!CAPTURE_PAGE,fetch:control?.fetch,queueControl:DEV,draft:toolDraft,commit:editByHermes,compared:optionTable.show,
   onSettled:outcome=>{showcase?.settled(outcome.request,outcome);updateDraftBar();},
-  sync:body=>productionApi.sync(body),statusOf:runId=>replicaStatus.get(runId),onChange:()=>repaintAnalysis()});
+  sync:body=>productionApi.sync(body),statusOf:runId=>replicaStatus.get(runId),
+  current:()=>replicaStatus.get(boardView()?.run.id??''),onChange:()=>repaintAnalysis()});
 hermes=hermesPanel?.session??null;
 const analysis=hermesPanel?.analysis??null;
 // 開發用：不經 Hermes，用同一條寫回路徑跑工具（P2-6 錄動畫、P2-8 代替 Hermes 跑三單）
@@ -1666,10 +1667,12 @@ function pollMes(){
   mesPolled=performance.now();
   const runId=boardView()?.run.id??'';
   productionApi.status(runId).then(reply=>{
-    const before=JSON.stringify([mesStatus,replicaStatus.get(runId)]);
+    const before=JSON.stringify([mesStatus,replicaStatus.get(runId)]),ahead=String(replicaStatus.get(runId)?.remote_ahead_runs);
     mesStatus=reply.ok?{adapter:reply.adapter,lastSyncAt:reply.lastSyncAt,pending:reply.pending}:null;
     if(reply.hermes)replicaStatus.set(runId,reply.hermes);else replicaStatus.delete(runId);
     if(JSON.stringify([mesStatus,replicaStatus.get(runId)])!==before){renderBoard();stopPanel?.render();}
+    // 自由履歷查詢看遠端超前的批次清單：清單變了才重畫 Hermes 面板（整串對話重建，不跟著每次同步進度重畫）
+    if(String(replicaStatus.get(runId)?.remote_ahead_runs)!==ahead)hermesPanel?.render();
   });
 }
 // 歷史批次：選了別批，看板與甘特圖切到那一批；選回目前或清掉就回到目前

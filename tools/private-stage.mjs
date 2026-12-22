@@ -1,7 +1,8 @@
 // 私有服務的本機演練環境（P7-2，P7-4 抽出共用）：真的 server/index.js ＋ 真的無畫面取像瀏覽器 ＋ 假 Hermes，資料放 out，
 // 不碰 .local/production。前面放一個代替 Tailscale Serve 的轉送（補登入帳號與網域），走的是跟 VPS 相同的存取檢查。
-//   openStage({ chrome, out, gl, port, connectCapture, dist }) → { front, factory, requests, … }
+//   openStage({ chrome, out, gl, port, connectCapture, dist, env, secret }) → { front, factory, requests, … }
 //     front：瀏覽器用的網址；factory：目前的服務（restart 後換新的）；quit／relaunch：關掉與重開取像瀏覽器
+//     env：另加的服務設定（例如改接真的 Mail-Agent、開履歷同步）；restart(env) 換設定重開，之後的重開沿用
 import { spawn } from 'node:child_process';
 import { createServer, request } from 'node:http';
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
@@ -32,10 +33,10 @@ export async function quitChrome(chrome) {
   if (chrome.exitCode === null && chrome.signalCode === null) { chrome.kill('SIGKILL'); await gone; }
 }
 
-export async function openStage({ chrome: path, out, gl, port = 0, cdpPort = 9333, connectCapture, dist }) {
+export async function openStage({ chrome: path, out, gl, port = 0, cdpPort = 9333, connectCapture, dist, env = {}, secret = 'rehearsal-secret' }) {
   if (existsSync(out) && readdirSync(out).length) throw new Error(`${out} 不是空的`);
   mkdirSync(out, { recursive: true });
-  writeFileSync(join(out, 'secret'), 'rehearsal-secret\n');
+  writeFileSync(join(out, 'secret'), `${secret}\n`);
   // 假 Hermes：只回佇列與空的對話清單，送訊息一律忙碌
   const hermes = createServer((req, res) => {
     const at = req.url.replace('/factory', ''), body = at === '/queue' ? { mode: 'fifo' } : { conversations: [{ id: 'other', active_run: 'run-1' }], id: 'mine' };
@@ -43,14 +44,19 @@ export async function openStage({ chrome: path, out, gl, port = 0, cdpPort = 933
     res.end(JSON.stringify(body));
   });
   const launch = () => launchChrome({ chrome: path, profile: join(out, 'chrome'), port: cdpPort, gl });
-  const config = readConfig({ FACTORY_HOST: HOST, FACTORY_OPERATORS: USER, FACTORY_DATA: join(out, 'data'), PORT: '0',
-    HERMES_FACTORY_URL: await listen(hermes), HERMES_FACTORY_SECRET_FILE: join(out, 'secret'), FACTORY_CAPTURE_CDP: `http://127.0.0.1:${cdpPort}`, ...(dist && { FACTORY_DIST: resolve(dist) }) });
+  const base = { FACTORY_HOST: HOST, FACTORY_OPERATORS: USER, FACTORY_DATA: join(out, 'data'), PORT: '0',
+    HERMES_FACTORY_URL: await listen(hermes), HERMES_FACTORY_SECRET_FILE: join(out, 'secret'), FACTORY_CAPTURE_CDP: `http://127.0.0.1:${cdpPort}`, ...(dist && { FACTORY_DIST: resolve(dist) }), ...env };
+  let config = readConfig(base);
   const start = () => startFactory(config, connectCapture && { connectCapture });
   const requests = [];
   const stage = { requests, chrome: launch(), factory: null, front: null,
     quit: () => quitChrome(stage.chrome),
     relaunch() { stage.chrome = launch(); },
-    async restart() { await stage.factory.close(); stage.factory = await start(); },
+    async restart(more) {
+      await stage.factory.close();
+      if (more) config = readConfig(Object.assign(base, more));
+      stage.factory = await start();
+    },
     async close() {
       serve.closeAllConnections(); serve.close();
       await stage.factory.close();

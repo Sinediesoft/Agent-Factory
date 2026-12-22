@@ -2,7 +2,7 @@
   "contract": "hermes-factory-events",
   "schema_version": 1,
   "files": {
-    "CONTRACT.md": "648768c50843a9081a2bfbd15eec24109312c12044877a3e81bc05ef754fbbe1",
+    "CONTRACT.md": "b2a13c53765fb0b9764007f5919e01ad9b3e09f6e84abc02d244cba587d4dbc6",
     "expected/so001_normal.json": "20e5c19efcf437d67b81ac73eae57d91f36072006667192bdb1fd094c7f105ae",
     "expected/so002_isolate.json": "279050c4d1e64b66d7ab52e4aae109c6487587f637c17f70280c73984b3fdf5d",
     "expected/so002_mes_exhausted.json": "24f84e139052091b0a1919352e49151a1709c7fbe9bf0a44e8276f1294c42637",
@@ -19,8 +19,8 @@
     "requests/so002_swap.json": "ae9c7f6615b51212a457f8403b019354d4ccc5e1e698f0b5ce6465cd2ec3fe85",
     "requests/so002_swap_live_source.json": "45e6c8878419f819ef2604eb4c5839757aeaa194e47407cb0eb32f720d62c04a",
     "requests/so002_three_isolations.json": "ac32f38c47d58cbf131ad5f107f1985a383f1885190dec5a342fd3f1a6b26a36",
-    "settings.v1.json": "06755ff636e6fc7a1706d798052873bb8c2b3502e384e4da1405138e36cbb0de",
+    "settings.v1.json": "f80d2132856277ec5f0b2a84aff5e9ad6080ac4acf1e89c41b7d673e5440b86a",
     "vectors.v1.json": "46f504c734c726b2b9ae9ca0cbc30875e2772cdb7fe6400273830a8562fcdcde"
   },
-  "digest": "690f3114fa7c1b37845d38e1f00651d9070f65328a9f6a6260374aa7659b8c4c"
+  "digest": "390013dda0c52a9c75fcdac2dca309eb09b0b3be0a7eb967fceda56b43e5042d"
 }

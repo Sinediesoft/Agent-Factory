@@ -55,7 +55,10 @@ services:
       FACTORY_CAPTURE_CDP: http://127.0.0.1:9222
       HERMES_FACTORY_URL: ${HERMES_FACTORY_URL:?Mail-Agent 的 https 網址}
       HERMES_FACTORY_SECRET_FILE: /run/secrets/factory_hmac
-      HERMES_FACTORY_SYNC_ENABLED: "false"
+      # 履歷同步（P7-5）：預設關，取得授權才開，來源要用自己的（不能 mac 開頭）。只納入開啟後新建的批次
+      HERMES_FACTORY_SYNC_ENABLED: ${HERMES_FACTORY_SYNC_ENABLED:-false}
+      HERMES_FACTORY_SOURCE: ${HERMES_FACTORY_SOURCE:-}
+      HERMES_FACTORY_SYNC_HISTORY: "false"
       NODE_USE_ENV_PROXY: "1"
       HTTPS_PROXY: http://127.0.0.1:1055
       NO_PROXY: 127.0.0.1,localhost

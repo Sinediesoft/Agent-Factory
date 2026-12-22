@@ -6,9 +6,11 @@
     "HERMES_FACTORY_SOURCE": { "default": "mac", "pattern": "^[a-z][a-z0-9-]{0,47}$" }
   },
   "sources": {
-    "allowed": ["mac", "vps"],
-    "acceptance_pattern": "^mac-p5-live-[0-9]{1,4}$",
-    "note": "Agent 依驗簽設定核對允許來源，來源名稱不能單獨當授權"
+    "keys": {
+      "mac": { "allowed": ["mac"], "acceptance_pattern": "^mac-p5-live-[0-9]{1,4}$" },
+      "vps": { "allowed": ["vps"], "acceptance_pattern": "^vps-p7-live-[0-9]{1,4}$" }
+    },
+    "note": "每把簽章金鑰只准自己的來源，來源名稱不能單獨當授權；兩端不得共用同一把金鑰"
   },
   "limits": {
     "max_events": 100,

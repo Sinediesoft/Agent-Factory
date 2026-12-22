@@ -18,6 +18,8 @@ export const SYNC = Object.freeze({
   staleAfterS: 45, reconcileIntervalS: 300, statusPageSize: 100, waitMs: 3000, leaseS: 60,
 });
 const TERMINAL = new Set(['production.completed', 'production.terminated']);
+// 本機還原到同一 UID 的較早進度、遠端卻較新（契約第 1 節）。封鎖原因以它開頭，status 另給 remote_ahead
+const REMOTE_AHEAD = 'remote_ahead';
 
 export class TransportError extends Error {}
 
@@ -102,6 +104,10 @@ export function createHermesSync({ store, transport, source, destination, settin
     return Math.round(base * (0.8 + 0.4 * random()));
   };
   const wake = () => { for (const w of waiters) w(); };
+  // remote_ahead 的封鎖要經人工核帳（resume）才解除，之後的錯誤原因不蓋掉它：看板與分析看的是這個標記
+  const block = (key, reason) => {
+    if (!store.runs(destination, source, key.runId)?.blocked?.startsWith(REMOTE_AHEAD)) store.block(key, reason);
+  };
 
   async function call(path, payload) {
     try {
@@ -163,7 +169,7 @@ export function createHermesSync({ store, transport, source, destination, settin
         localSeq: slice.localSeq, limits: { ...limits, maxEvents: max } });
     } catch (error) {
       if (!(error instanceof ProjectionError)) throw error;
-      store.block(key, `${error.code}${error.detail.path ? ` ${error.detail.path}` : ''}${error.detail.size ? ` ${error.detail.size}/${error.detail.limit} bytes` : ''}`);
+      block(key, `${error.code}${error.detail.path ? ` ${error.detail.path}` : ''}${error.detail.size ? ` ${error.detail.size}/${error.detail.limit} bytes` : ''}`);
       return;
     }
     if (!body) return;
@@ -193,14 +199,14 @@ export function createHermesSync({ store, transport, source, destination, settin
       return;
     }
     if (action === 'reconcile') return recheck(detail(reply));
-    if (action === 'block') return store.block(key, detail(reply));
+    if (action === 'block') return block(key, detail(reply));
     if (action === 'pause') {
       paused = { reason: detail(reply), at: new Date(clock.now()).toISOString() };
       log('暫停同步', paused.reason);
       return;
     }
     if (action === 'shrink') {
-      if (sent === 1) return store.block(key, `too_large ${reply.body?.size ?? '?'}/${reply.body?.limit ?? limits.maxBytes} bytes seq ${body.from_seq}`);
+      if (sent === 1) return block(key, `too_large ${reply.body?.size ?? '?'}/${reply.body?.limit ?? limits.maxBytes} bytes seq ${body.from_seq}`);
       shrink.set(row.run_uid, Math.max(1, Math.floor(sent / 2)));
       return;
     }
@@ -214,16 +220,17 @@ export function createHermesSync({ store, transport, source, destination, settin
   // 送各批的本機最大序號，依遠端回覆調整游標。遠端沒這批或較少：下調游標從缺口補送。
   // 遠端比本機最新進度還多（本機被還原到同一 UID 的舊進度）：先核對共同前綴，再封鎖等人確認。
   // 遠端記著衝突、本機沒封鎖也沒有要送的：從頭重新比對，相符遠端就解除
+  // 回 true：每一頁遠端都答了，這些批次對過帳
   async function reconcile(rows) {
     for (let i = 0; i < rows.length; i += s.statusPageSize) {
       const page = rows.slice(i, i + s.statusPageSize);
       const reply = await call('/events/status', { schema_version: SCHEMA_VERSION, source,
         runs: page.map(r => ({ run_uid: r.run_uid, production_run_id: r.id, local_seq: r.local_seq })) });
-      if (!running) return;
+      if (!running) return false;
       if (reply.status !== 200) {
         const action = classify(reply);
         if (action === 'pause') paused = { reason: detail(reply), at: new Date(clock.now()).toISOString() };
-        return;
+        return false;
       }
       if (paused) { log('連線恢復'); paused = null; }
       const remote = new Map((reply.body?.runs ?? []).map(r => [r.run_uid, r]));
@@ -239,6 +246,7 @@ export function createHermesSync({ store, transport, source, destination, settin
       }
     }
     pump();
+    return true;
   }
 
   // 從第 1 筆重送到 upto，讓遠端逐筆比對；不把本機之後的事件接上去。
@@ -256,11 +264,15 @@ export function createHermesSync({ store, transport, source, destination, settin
     }
   }
 
+  // 先封鎖再核對：重送整段前綴要好幾個請求，這段期間按分析也要看得到 remote_ahead
   async function remoteAhead(key, row, remote) {
+    const what = `${REMOTE_AHEAD} 遠端 ${remote.synced_seq}／來源 ${remote.source_local_seq} > 本機 ${row.local_seq}`;
+    store.block(key, `${what}，核對中`);
+    wake();
     const { same, reason } = await recompare(row, Math.min(row.local_seq, remote.synced_seq));
     if (!running) return;
     const verdict = same ? '共同前綴一致' : `${same === false ? '共同前綴不符' : '無法核對'}：${reason}`;
-    store.block(key, `remote_ahead 遠端 ${remote.synced_seq}／來源 ${remote.source_local_seq} > 本機 ${row.local_seq}，${verdict}`.slice(0, 200));
+    store.block(key, `${what}，${verdict}`.slice(0, 200));
   }
 
   async function remoteConflict(key, row, remote) {
@@ -269,7 +281,7 @@ export function createHermesSync({ store, transport, source, destination, settin
     const { same, reason } = await job;
     inFlight.delete(row.run_uid);
     if (!running) return;
-    if (same === false) return store.block(key, reason);
+    if (same === false) return block(key, reason);
     if (same === null) return store.failed(key, `遠端標記衝突，還沒核對完：${reason}`.slice(0, 200), clock.now() + backoff(row.attempts));
     store.advance(key, { synced: row.synced_seq, remoteLocalSeq: remote.source_local_seq, lastProgressAt: remote.last_progress_at,
       lastContactAt: remote.last_contact_at });
@@ -339,14 +351,16 @@ export function createHermesSync({ store, transport, source, destination, settin
       if (!row) return this.status(runId);
       priority.set(row.run_uid, clock.now() + waitMs + s.coalesceMs);
       const target = Math.min(targetSeq ?? row.local_seq, row.local_seq);
-      let checked = !running || !leased || Boolean(row.blocked);
+      // checked：不必再等對帳；verified：這一次真的跟遠端對過（沒租約、斷線或逾時都不算）
+      let checked = !running || !leased || Boolean(row.blocked), verified = Boolean(row.blocked);
       const done = () => {
         const r = store.runs(destination, source, runId);
         return !running || !r || r.blocked || (checked && (paused || localError || r.synced_seq >= target));
       };
       if (!done()) {
         const deadline = clock.now() + waitMs;
-        if (!checked) reconcile([row]).catch(error => log('對帳失敗', row.id, error)).finally(() => { checked = true; wake(); });
+        if (!checked) reconcile([row]).then(ok => { verified = ok; }, error => log('對帳失敗', row.id, error))
+          .finally(() => { checked = true; wake(); });
         pump();
         await new Promise(resolve => {
           const finish = () => { waiters.delete(check); cancel(timer); resolve(); };
@@ -356,14 +370,17 @@ export function createHermesSync({ store, transport, source, destination, settin
           check();
         });
       }
-      return this.status(runId);
+      // 沒對到帳：本機游標說追上，不代表遠端沒被還原或沒有超前（契約第 6 節：無法確認就是 unknown）
+      const result = this.status(runId);
+      return verified || result.state !== 'caught_up' ? result : { ...result, state: 'unknown' };
     },
 
     // 看板用：本機最大序號對副本確認序號。只看本機知道的事，遠端的時效判斷在 Agent 的工具
     status(runId) {
       const row = runId ? store.runs(destination, source, runId) : null;
       const base = { enabled: true, configured: true, source, destination, running, leased, paused: paused?.reason ?? null,
-        connection_error: connectionError };
+        connection_error: connectionError,
+        remote_ahead_runs: store.runs(destination, source).filter(r => r.blocked?.startsWith(REMOTE_AHEAD)).map(r => r.id) };
       if (!runId) return base;
       if (!row) {
         const identity = store.identity(runId);
@@ -375,6 +392,7 @@ export function createHermesSync({ store, transport, source, destination, settin
       const state = row.blocked ? 'conflict' : behind > 0 ? 'behind'
         : row.local_seq > 0 && contactAge > s.staleAfterS * 1000 && !TERMINAL.has(row.last_type) ? 'unknown' : 'caught_up';
       return { ...base, production_run_id: row.id, run_uid: row.run_uid, included: true, state, local_seq: row.local_seq,
+        remote_ahead: Boolean(row.blocked?.startsWith(REMOTE_AHEAD)),
         synced_seq: row.synced_seq, behind_by: behind > 0 ? behind : null, remote_local_seq: row.remote_local_seq,
         last_progress_at: row.last_progress_at, last_contact_at: row.last_contact_at, blocked: row.blocked,
         error: row.blocked ?? localError ?? row.last_error ?? paused?.reason ?? connectionError, attempts: row.attempts,

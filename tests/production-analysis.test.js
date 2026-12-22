@@ -156,6 +156,9 @@ test('an offline chat, a missing sync, an excluded run or a dead dev server neve
     { name: '同步沒開', reply: { ok: true, hermes: { enabled: false, configured: false } }, expect: /同步沒有開.*沒有送出/ },
     { name: '不在範圍', reply: { ok: false, code: 'not_included', hermes: replica(view, { included: false }) }, expect: /不在履歷同步範圍（.*），沒有送出/ },
     { name: 'dev server 不在', reply: { status: 0, ok: false, code: 'offline', message: 'fetch failed' }, expect: /補送失敗（fetch failed），沒有送出/ },
+    // 遠端比還原後的本機新：Agent 不知道這批被封鎖，副本多出的事件不是本機的事實（契約第 1 節）
+    { name: '遠端超前', reply: { ok: true, hermes: replica(view, { state: 'conflict', blocked: 'remote_ahead 遠端 61／來源 61 > 本機 30', remote_ahead: true }) },
+      expect: /副本比本機新.*沒有送出/ },
   ];
   for (const c of cases) {
     const session = fakeSession(), { sync, calls } = fakeSync();
@@ -172,4 +175,13 @@ test('an offline chat, a missing sync, an excluded run or a dead dev server neve
   const analysis = createAnalysis({ session: fakeSession(), sync: fakeSync().sync,
     statusOf: () => replica(view, { included: false }) });
   assert.equal(analysis.block(view), '這一批不在履歷同步範圍');
+  const ahead = createAnalysis({ session: fakeSession(), sync: fakeSync().sync,
+    statusOf: () => replica(view, { state: 'conflict', remote_ahead: true }) });
+  assert.match(ahead.block(view), /副本比本機新/);
+  // 自由履歷查詢沒有目標，問的可能就是那一批：有任何一批遠端超前就停用
+  const free = { remote_ahead_runs: [] }, asking = createAnalysis({ session: fakeSession(), sync: fakeSync().sync, current: () => free });
+  assert.equal(asking.freeBlock(), null);
+  free.remote_ahead_runs = [view.run.id];
+  assert.match(asking.freeBlock(), new RegExp(`^${view.run.id}：副本比本機新`));
+  assert.equal(createAnalysis({ session: fakeSession(), sync: fakeSync().sync }).freeBlock(), null, '還沒讀到狀態');
 });

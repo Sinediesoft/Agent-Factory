@@ -3,6 +3,7 @@
 // 走真的 HTTP 與簽章。每個測試複製一份基準帳，互不影響。
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -102,6 +103,20 @@ function expected(path, id, source, uid) {
   } finally { store.close(); }
 }
 const caughtUp = (r, batch) => () => r.sync.status(batch.id).state === 'caught_up';
+// 還原到較早的備份：A 只剩前 30 筆（內容相同），B 只剩前 60 筆且第 10 筆不同；游標也一起還原成較早的狀態
+function restoreEarlier(path, batches = [A, B]) {
+  const raw = new DatabaseSync(path);
+  for (const batch of batches) {
+    raw.prepare('delete from events where production_run_id = ? and seq > ?').run(batch.id, batch === A ? 30 : 60);
+    raw.prepare('delete from hermes_sync where run_uid = ?').run(batch.uid);
+  }
+  if (batches.includes(B)) {
+    const row = raw.prepare('select body from events where production_run_id = ? and seq = 10').get(B.id);
+    raw.prepare('update events set body = ? where production_run_id = ? and seq = 10')
+      .run(JSON.stringify({ ...JSON.parse(row.body), sim_tick: JSON.parse(row.body).sim_tick + 1 }), B.id);
+  }
+  raw.close();
+}
 const eventPosts = (agent, uid) => agent.requests.filter(q => q.path === '/factory/events' && (!uid || q.run_uid === uid));
 
 test('syncConfig is off by default and needs a URL, a secret and a valid source when on', () => {
@@ -341,14 +356,15 @@ test('T07: sync() reconciles before waiting, so a remote emptied since the last 
   assert.deepEqual(r.agent.events('mac', A.uid), expected(r.path, A.id, 'mac', A.uid));
 
   // 對帳掛住最多等 waitMs；連不上就不必等滿
+  // 對帳沒做完就不能說已追上（遠端可能被還原或超前）
   r.agent.faults.push({ path: '/factory/events/status', hang: true, times: 1 });
   const hung = Date.now();
-  await r.sync.sync(A.id, 5, 200);
+  assert.equal((await r.sync.sync(A.id, 5, 200)).state, 'unknown', '對帳掛住');
   assert.ok(Date.now() - hung >= 190 && Date.now() - hung < 390, `等了 ${Date.now() - hung} ms`);
   r.agent.release();
   r.agent.faults.push({ path: '/factory/events/status', reset: true, times: Infinity });
   const refused = Date.now();
-  await r.sync.sync(A.id, 5, 2000);
+  assert.equal((await r.sync.sync(A.id, 5, 2000)).state, 'unknown', '連不上');
   assert.ok(Date.now() - refused < 1000, `連不上等了 ${Date.now() - refused} ms`);
 });
 
@@ -380,15 +396,7 @@ test('T06: a ledger restored to an earlier point of the same batch is blocked in
   await r.stop();
   const remoteA = r.agent.events('mac', A.uid).length;
 
-  // 還原到較早的備份：A 只剩前 30 筆（內容相同），B 只剩前 60 筆且第 10 筆不同
-  const raw = new DatabaseSync(r.path);
-  raw.prepare('delete from events where production_run_id = ? and seq > 30').run(A.id);
-  raw.prepare('delete from events where production_run_id = ? and seq > 60').run(B.id);
-  const row = raw.prepare('select body from events where production_run_id = ? and seq = 10').get(B.id);
-  raw.prepare('update events set body = ? where production_run_id = ? and seq = 10')
-    .run(JSON.stringify({ ...JSON.parse(row.body), sim_tick: JSON.parse(row.body).sim_tick + 1 }), B.id);
-  raw.prepare('delete from hermes_sync').run(); // 游標也一起還原成較早的狀態
-  raw.close();
+  restoreEarlier(r.path);
 
   const r2 = await rig(t, { path: r.path, agent: r.agent });
   r2.sync.start();
@@ -397,6 +405,7 @@ test('T06: a ledger restored to an earlier point of the same batch is blocked in
   assert.match(a.blocked, new RegExp(`remote_ahead 遠端 ${remoteA}.*本機 30，共同前綴一致`));
   assert.match(b.blocked, /remote_ahead .*本機 60，共同前綴不符：conflict/);
   assert.ok(a.synced_seq <= 30 && b.synced_seq <= 60, '不直接沿用遠端較大的確認值');
+  assert.deepEqual([a.remote_ahead, b.remote_ahead], [true, true], '標記 remote_ahead，前綴一致也一樣');
   assert.equal(r.agent.events('mac', A.uid).length, remoteA, '遠端不被截斷或覆寫');
 
   // 還原後新建的批次拿新的 UID，即使代號跟遠端已有的批次相同也分得開
@@ -404,6 +413,95 @@ test('T06: a ledger restored to an earlier point of the same batch is blocked in
   const fresh = await live();
   assert.ok(![A.uid, B.uid].includes(fresh.uid));
   await until(caughtUp(r2, fresh), { what: '新批追上' });
+  assert.equal(r2.sync.status(fresh.id).remote_ahead, false);
+
+  // 人工解除封鎖不算核帳：遠端仍比本機新，下一次對帳再封鎖
+  r2.store.unblock({ destination: r2.destination, source: 'mac', uid: A.uid });
+  await r2.sync.sync(A.id);
+  await until(() => r2.sync.status(A.id).remote_ahead, { what: '再封鎖' });
+  assert.equal(r.agent.events('mac', A.uid).length, remoteA, '遠端仍不被截斷或覆寫');
+});
+
+// 核對整段前綴要好幾個請求：核對期間這批就要讀得到 remote_ahead，分析按鈕與自由提問才不會在這段空檔送出
+test('T06: while the restored prefix is still being compared, the run already reads remote_ahead', async t => {
+  const r = await rig(t);
+  r.sync.start();
+  await until(() => caughtUp(r, A)() && caughtUp(r, B)(), { what: '追上' });
+  await r.stop();
+  restoreEarlier(r.path);
+  const hold = { path: '/factory/events', hang: true, times: Infinity, when: q => q.run_uid === A.uid };
+  r.agent.faults.push(hold);
+  const r2 = await rig(t, { path: r.path, agent: r.agent, settings: { requestTimeoutMs: 30000 } });
+  const before = eventPosts(r.agent, A.uid).length;
+  r2.sync.start();
+  await until(() => eventPosts(r.agent, A.uid).length > before, { what: '開始核對 A' });
+  const answer = await r2.sync.sync(A.id, undefined, 200);
+  assert.equal(answer.remote_ahead, true, '核對中就標記');
+  assert.equal(answer.state, 'conflict');
+  assert.match(answer.blocked, /^remote_ahead .*本機 30，核對中$/);
+  assert.deepEqual(r2.sync.status().remote_ahead_runs, [A.id], '總狀態列出遠端超前的批次');
+  hold.times = 0;
+  r.agent.release();
+  await until(() => /共同前綴一致/.test(r2.sync.status(A.id).blocked ?? ''), { what: '核對完' });
+  await until(() => r2.sync.status(B.id).remote_ahead, { what: 'B 也封鎖' });
+  assert.deepEqual(r2.sync.status().remote_ahead_runs.toSorted(), [A.id, B.id].toSorted());
+});
+
+// remote_ahead 要人工核帳才解除：之後回來的錯誤（例如在途那一段的 409）不能把它換成別的原因
+test('T06: a reply to a push already in flight does not replace the remote_ahead block with another reason', async t => {
+  const r = await rig(t);
+  r.sync.start();
+  await until(() => caughtUp(r, A)() && caughtUp(r, B)(), { what: '追上' });
+  await r.stop();
+  restoreEarlier(r.path, [B]);
+  // 第一次對帳看不到遠端的 B，推送就先出去並掛住；下一次巡檢才發現遠端超前
+  r.agent.faults.push({ path: '/factory/events/status', reply: { status: 200, body: { runs: [] } }, times: 1 },
+    { path: '/factory/events', hang: true, times: 1, when: q => q.run_uid === B.uid });
+  let answered = 0;
+  const r2 = await rig(t, { path: r.path, agent: r.agent, settings: { requestTimeoutMs: 30000 },
+    wrap: send => async (path, payload) => { try { return await send(path, payload); } finally { answered++; } } });
+  const before = eventPosts(r.agent, B.uid).length;
+  r2.sync.start();
+  await until(() => /^remote_ahead .*共同前綴不符/.test(r2.sync.status(B.id).blocked ?? ''), { what: '封鎖 B' });
+  assert.ok(eventPosts(r.agent, B.uid).length > before + 1, '在途的那一段還掛著，核對另外送');
+  const settled = answered;
+  r.agent.release();
+  await until(() => answered > settled, { what: '在途那一段回來' });
+  await sleep(20);
+  const b = r2.sync.status(B.id);
+  assert.match(b.blocked, /^remote_ahead .*共同前綴不符/, `被換成：${b.blocked}`);
+  assert.equal(b.remote_ahead, true);
+});
+
+// 私有服務的容器沒有 Vite 與 tools/：核帳後在容器裡列出與解除封鎖，且不能納入歷史批次（P7-5）
+test('the private server lists and resumes blocked runs in its own volume and offers no history import', async t => {
+  const data = mkdtempSync(join(tmpdir(), 'sync-admin-'));
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  const path = join(data, 'production.sqlite'), source = 'vps-p7-live-1', url = 'https://mail-agent.example.ts.net';
+  copyFileSync(BASE, path);
+  const store = new SyncStore({ path });
+  store.ensureScope(source);
+  const { live } = await production(t, path);
+  const run = await live();
+  store.block({ destination: destinationId(url), source, uid: run.uid, runId: run.id }, 'remote_ahead 遠端 9／來源 9 > 本機 2，共同前綴一致');
+  const admin = (...args) => spawnSync(process.execPath, ['server/sync-admin.js', ...args], { encoding: 'utf8',
+    env: { PATH: process.env.PATH, FACTORY_DATA: data, HERMES_FACTORY_URL: url, HERMES_FACTORY_SOURCE: source } });
+  const badUrl = spawnSync(process.execPath, ['server/sync-admin.js', 'status'], { encoding: 'utf8',
+    env: { PATH: process.env.PATH, FACTORY_DATA: data, HERMES_FACTORY_URL: 'mail-agent', HERMES_FACTORY_SOURCE: source } });
+  assert.equal(badUrl.status, 1);
+  assert.equal(badUrl.stderr.trim(), 'HERMES_FACTORY_URL 不是有效的網址', '說明原因，不丟出堆疊');
+
+  const listed = admin('status');
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.match(listed.stdout, new RegExp(`${run.id}  ${run.uid}  本機 2  副本 0  封鎖：remote_ahead`));
+  const history = admin('history', run.id, '--confirm');
+  assert.equal(history.status, 1);
+  assert.match(history.stderr, /不納入歷史批次/);
+  const resumed = admin('resume', run.id);
+  assert.equal(resumed.status, 0, resumed.stderr);
+  assert.equal(store.runs(destinationId(url), source, run.id).blocked, null);
+  assert.equal(admin('resume', run.id).status, 1, '沒有封鎖時不假裝解除');
+  store.close();
 });
 
 test('T06: a 200 reply only confirms what was sent and compared, so a later mismatch is still caught', async t => {

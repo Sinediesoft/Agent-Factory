@@ -55,6 +55,9 @@ export function bindTarget(focus, hermes) {
   return { ok: true, target: { source: hermes.source, run_uid: hermes.run_uid, ...focus } };
 }
 
+// 副本有本機沒有的事件：Agent 不知道這批在本機被封鎖，送出去會把副本多的部分當成事實（契約第 1 節）
+const REMOTE_AHEAD = '副本比本機新（本機可能還原過），這批停止同步與分析，核帳後再恢復';
+
 const syncProblem = hermes => !hermes ? '還沒讀到履歷同步狀態'
   : !hermes.enabled ? '履歷同步沒有開（HERMES_FACTORY_SYNC_ENABLED）'
   : `履歷同步設定不齊：${hermes.problem ?? '原因不明'}`;
@@ -95,7 +98,8 @@ export function replicaLine(hermes) {
 
 // session：hermes-session.js。sync(body) → POST /production/sync 的回覆（{ ok, code?, hermes? }，連不上是 status 0）。
 // statusOf(runId) → 看板最近讀到的 hermes 狀態（沒讀過是 undefined）。onChange：目前的分析工作變了
-export function createAnalysis({ session, sync, statusOf = () => undefined, onChange = () => {} }) {
+// current()：看板最近讀到的同步狀態（任一批），自由提問用它的 remote_ahead_runs
+export function createAnalysis({ session, sync, statusOf = () => undefined, current = () => undefined, onChange = () => {} }) {
   // { focus, label, target?, phase: 'syncing' | 'sent' | 'unsent', reason?, replica?, request? }
   // focus 在點擊時固定；target 是補送回覆帶回來源與 UID 後綁好的，重試沿用
   let job = null;
@@ -110,6 +114,7 @@ export function createAnalysis({ session, sync, statusOf = () => undefined, onCh
     const hermes = view && statusOf(view.run.id);
     if (hermes && !hermes.configured) return syncProblem(hermes);
     if (hermes && hermes.production_run_id === view.run.id && hermes.included === false) return '這一批不在履歷同步範圍';
+    if (hermes && hermes.production_run_id === view.run.id && hermes.remote_ahead) return REMOTE_AHEAD;
     return null;
   }
 
@@ -123,6 +128,7 @@ export function createAnalysis({ session, sync, statusOf = () => undefined, onCh
     if (job !== current) return;
     if (!reply.hermes) return unsent(current, `補送失敗（${reply.message ?? reply.code}），沒有送出`);
     current.replica = reply.hermes;
+    if (reply.hermes.remote_ahead) return unsent(current, `${REMOTE_AHEAD}，沒有送出`);
     if (!current.target) {
       const bound = bindTarget(focus, reply.hermes);
       if (!bound.ok) return unsent(current, `${bound.reason}，沒有送出`);
@@ -144,6 +150,11 @@ export function createAnalysis({ session, sync, statusOf = () => undefined, onCh
   return {
     get job() { return job; },
     block,
+    // 面板的自由履歷查詢沒有目標，問的可能就是那一批：有批次遠端超前時整個停用
+    freeBlock() {
+      const ahead = current()?.remote_ahead_runs;
+      return ahead?.length ? `${ahead.join('、')}：${REMOTE_AHEAD}` : null;
+    },
     // 點擊：固定焦點、補送、送出。按鈕不能按時回 { phase: 'unsent', reason }，不送任何東西
     ask(view, seq) {
       const why = block(view);

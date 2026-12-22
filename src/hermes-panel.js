@@ -19,7 +19,7 @@ const PLACEHOLDER = { planning: '場上有幾台模組？', [ANALYSIS]: 'prod-20
 // 靜態版沒有連線，回 null。queueControl：能不能切展示模式（私有服務不行）。sync(body)：POST /production/sync；statusOf(runId)：看板讀到的履歷同步狀態；
 // onChange()：連線、忙碌或分析進度變了（分析按鈕要重畫）
 export function mountHermesPanel({ enabled, queueControl = true, draft, commit, compared, onSettled, storage = sessionStorage,
-  fetch: fetchFn, sync = async () => ({ ok: false, code: 'offline' }), statusOf, onChange = () => {} }) {
+  fetch: fetchFn, sync = async () => ({ ok: false, code: 'offline' }), statusOf, current, onChange = () => {} }) {
   const $ = id => document.getElementById(id);
   const root = $('hermes-panel'), log = $('hermes-log'), input = $('hermes-input'), form = $('hermes-form');
   const sendBtn = $('hermes-send'), stopBtn = $('hermes-stop'), demo = $('hermes-demo'), conn = $('hermes-conn');
@@ -31,7 +31,7 @@ export function mountHermesPanel({ enabled, queueControl = true, draft, commit, 
   const changed = () => { render(); onChange(); };
   const session = createHermesSession({ draft, commit, compared, onSettled, storage, onChange: changed,
     ...(fetchFn && { fetch: fetchFn }) });
-  const analysis = enabled ? createAnalysis({ session, sync, statusOf, onChange: changed }) : null;
+  const analysis = enabled ? createAnalysis({ session, sync, statusOf, current, onChange: changed }) : null;
 
   function render() {
     const { state } = session, link = enabled ? session.link : { status: 'disabled', text: '靜態版停用' };
@@ -40,13 +40,15 @@ export function mountHermesPanel({ enabled, queueControl = true, draft, commit, 
     demo.checked = session.demo;
     const run = state.run, active = session.active(), busy = active || Boolean(state.outbox && !state.outbox.failed);
     const usable = link.status === 'online' || link.status === 'reconnecting';
-    sendBtn.disabled = !usable || busy;
+    const ahead = modeSelect.value === ANALYSIS ? analysis?.freeBlock() : null;
+    sendBtn.disabled = !usable || busy || Boolean(ahead);
+    sendBtn.title = ahead ?? '';
     input.disabled = !enabled;
     demo.disabled = link.status !== 'online';
     stopBtn.hidden = !active;
     stopBtn.disabled = run?.phase === 'stopping';
     retryBtn.hidden = !(link.status === 'offline' && enabled) && !state.outbox?.failed;
-    queueLine.textContent = run?.phase === 'queued' ? `排隊中，前面還有 ${run.ahead} 個` : ACTIVE_TEXT[run?.phase] ?? '';
+    queueLine.textContent = run?.phase === 'queued' ? `排隊中，前面還有 ${run.ahead} 個` : ACTIVE_TEXT[run?.phase] ?? ahead ?? '';
     queueLine.hidden = !queueLine.textContent;
     modeSelect.disabled = !enabled;
     input.placeholder = PLACEHOLDER[modeSelect.value];
@@ -127,7 +129,7 @@ export function mountHermesPanel({ enabled, queueControl = true, draft, commit, 
   form.addEventListener('submit', event => {
     event.preventDefault();
     const text = input.value.trim();
-    if (!text || sendBtn.disabled) return;
+    if (!text || sendBtn.disabled || (modeSelect.value === ANALYSIS && analysis?.freeBlock())) return;
     if (session.send(text, modeSelect.value === ANALYSIS ? {} : null)) input.value = '';
   });
   modeSelect.addEventListener('change', render);
@@ -142,5 +144,5 @@ export function mountHermesPanel({ enabled, queueControl = true, draft, commit, 
 
   render();
   session.start();
-  return { session, analysis };
+  return { session, analysis, render };
 }

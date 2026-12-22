@@ -127,7 +127,7 @@ export class SyncStore {
       .run(error, nextRetryAt, this.#iso(), ...pk(key));
   }
 
-  // 封鎖：停送這一批並留原因。只有 unblock（tools/hermes-sync.mjs resume）能解除，清游標解不開
+  // 封鎖：停送這一批並留原因。只有 unblock（tools/hermes-sync.mjs 或 server/sync-admin.js 的 resume）能解除，清游標解不開
   block(key, reason) {
     this.#ensure(key);
     this.#db.prepare(`update hermes_sync set blocked = ?, last_error = ?, next_retry_at = null, updated_at = ? ${WHERE}`)
