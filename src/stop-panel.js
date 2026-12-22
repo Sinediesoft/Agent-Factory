@@ -117,8 +117,8 @@ export function mountStopPanel({ production, analysis = null, storage = localSto
     guide.hidden = !next;
     for (const [action, button] of Object.entries(buttons)) {
       const blocked = can[action];
-      button.disabled = Boolean(blocked) || production.busy;
-      button.title = blocked ? BLOCK_TEXT[blocked] ?? blocked : '';
+      button.disabled = Boolean(blocked) || production.busy || Boolean(production.readOnly);
+      button.title = blocked ? BLOCK_TEXT[blocked] ?? blocked : production.readOnly ?? '';
       // 用不到的處置收起來；人工放行在重讀耗盡時才有意義，錯件與 MES 停線留著灰的按鈕，說明為什麼不能放行
       button.hidden = (blocked === 'not_allowed' && action !== 'release') || (blocked === 'no_piece' && action === 'isolate');
     }
@@ -142,7 +142,7 @@ export function mountStopPanel({ production, analysis = null, storage = localSto
     }
     renderButtons();
     if (analysis) {
-      const why = analysis.block(batch);
+      const why = production.readOnly ?? analysis.block(batch);
       analyze.disabled = Boolean(why);
       analyze.title = why ?? `以第 ${stopFocus(batch)} 筆停線為焦點，請 Hermes 用唯讀工具查履歷`;
     }

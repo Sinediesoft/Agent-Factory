@@ -671,6 +671,8 @@ textarea { width: 100%; min-height: 58px; resize: vertical; padding: 8px; color:
 .production-text { flex: 1; min-width: 220px; margin: 0; color: #cfd3d6; }
 .production-text[data-tone="error"] { color: var(--red); }
 .production-bar button.primary { min-height: 28px; }
+.production-control { color: #a9aeb2; white-space: nowrap; }
+.production-control[data-held="false"] { color: var(--gold); white-space: normal; }
 .production-bar select { max-width: 260px; font-size: 11px; }
 .scenario-buttons { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .scenario-buttons::before { content: "情境"; margin-right: 4px; color: #a9aeb2; }

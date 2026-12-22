@@ -4,7 +4,8 @@
 //   get_genealogy(production_run_id, piece) 是讀取；publish_schedule、track_in、track_out、report_exception
 //   是寫入，收一個事件物件，必帶 event_id。
 // 結果：成功回 { ok: true, ... }；寫入成功回 { ok: true, event_id, transaction_id }。
-//   業務上拒絕回 { ok: false, code }（REJECTIONS）。結果未知（逾時、連不上）丟 MesError，呼叫端要用原 event_id 核對。
+//   業務上拒絕回 { ok: false, code }（REJECTIONS）。結果未知（逾時、連不上、只回已受理）丟 MesError，呼叫端要用原 event_id 核對。
+//   寫入的最終回執一定有相同的 event_id 與 transaction_id。缺一個就不算確認（finalReceipt），用原 event_id 再送一次核對。
 // 寫入順序：
 //   1. 先查 event_id。已存在且業務欄位相同，回原結果並加 replayed: true；業務欄位不同回 conflict。
 //      業務欄位見 BUSINESS_FIELDS，不含 occurred_at 這類每次重試都會變的傳輸欄位。
@@ -28,7 +29,8 @@ export const REJECTIONS = Object.freeze({
   schedule_rejected: 'MES 不接受這一版派工',
 });
 
-// 結果未知：timeout 單次逾時、unavailable 連不上或 MES 內部錯誤、unauthorized 憑證被拒
+// 結果未知：timeout 單次逾時、unavailable 連不上或 MES 內部錯誤、unauthorized 憑證被拒、
+//   not_final 已受理但還沒有最終回執，或回執對不上這一筆
 export class MesError extends Error {
   constructor(code, message) {
     super(message);
@@ -51,6 +53,14 @@ export const WRITES = Object.keys(BUSINESS_FIELDS);
 export function requireFields(method, event) {
   const missing = ['event_id', ...BUSINESS_FIELDS[method]].filter(f => !OPTIONAL.has(f) && event?.[f] == null);
   if (missing.length) throw new TypeError(`${method} 缺少欄位：${missing.join('、')}`);
+}
+
+// 寫入成功的回覆要是這一筆的最終回執，不是就當成結果未知。批次帳在結清交易前呼叫，所有 Adapter 都過這一關
+export function finalReceipt(event, result) {
+  if (!result.ok) return result;
+  if (typeof result.transaction_id !== 'string' || !result.transaction_id) throw new MesError('not_final', 'MES 回執沒有交易 ID');
+  if (result.event_id !== event.event_id) throw new MesError('not_final', 'MES 回執的 event_id 不是這一筆');
+  return result;
 }
 
 // 業務內容的指紋：方法加上業務欄位，鍵排序後序列化

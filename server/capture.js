@@ -1,6 +1,7 @@
 // 取像程序的連線端（P7-2，計畫 D5）：用 CDP 接到另一個容器的無畫面瀏覽器，開取像頁（/?capture，src/capture-page.js），
 // 給批次快照與哪一道關卡，拿回那台機台的辨識截圖。瀏覽器不碰 API 與資料卷，批次內容由這裡送進頁面。
 //
+//   open(view) → Promise   換到這一批：套布局、綁相機、每台試拍
 //   shoot({ view, operationId, attempt, tick }) → Promise<{ png: Buffer, timing }>   view 是批次帳的 getRun
 //   status() → { state: 'connecting' | 'ready' | 'down', error, shots }
 // 一次只拍一張，後到的排隊。瀏覽器斷線、當掉或逾時就丟例外並重新連線，不換成別的讀值來源；要不要再拍由呼叫端決定。
@@ -48,7 +49,8 @@ export function createCapture({ cdp, page, log, shotTimeoutMs = SHOT_TIMEOUT_MS 
   let current = null, state = 'connecting', error = null, shots = 0, queue = Promise.resolve();
 
   async function connect() {
-    const res = await fetch(new URL('/json/version', cdp), { signal: AbortSignal.timeout(5000) });
+    const res = await fetch(new URL('/json/version', cdp), { signal: AbortSignal.timeout(5000) })
+      .catch(() => { throw new Error('連不上取像瀏覽器'); });
     const { webSocketDebuggerUrl } = await res.json();
     const link = await openCdp(webSocketDebuggerUrl);
     try {
@@ -96,31 +98,36 @@ export function createCapture({ cdp, page, log, shotTimeoutMs = SHOT_TIMEOUT_MS 
     }
   })();
 
-  async function take(request) {
+  // use(link) 在這一批已經開好的頁面上做；換批次要重套布局、每台試拍一張，比單張久，時限分開算
+  async function on(view, use) {
     if (!current) throw new Error(`取像程序沒有就緒：${error ?? '連線中'}`);
     const link = current;
     try {
-      // 換批次要重套布局、每台試拍一張，比單張久，時限分開算
-      if (link.runId !== request.view.run.id) {
-        await within(link.evaluate(`window.factoryCapture.open(${JSON.stringify(request.view)})`), LOAD_TIMEOUT_MS, '取像準備');
-        link.runId = request.view.run.id;
+      if (link.runId !== view.run.id) {
+        await within(link.evaluate(`window.factoryCapture.open(${JSON.stringify(view)})`), LOAD_TIMEOUT_MS, '取像準備');
+        link.runId = view.run.id;
       }
-      const out = await within(link.evaluate(`window.factoryCapture.shoot(${JSON.stringify(request)})`), shotTimeoutMs, '取像');
-      shots++;
-      return { png: Buffer.from(out.png, 'base64'), timing: out.timing };
+      return await use(link);
     } catch (failure) {
       if (/^取像(準備)?逾時/.test(failure.message)) link.close(); // 頁面卡住：斷線重開，不讓下一張接著等
       throw failure;
     }
   }
+  const take = request => on(request.view, async link => {
+    const out = await within(link.evaluate(`window.factoryCapture.shoot(${JSON.stringify(request)})`), shotTimeoutMs, '取像');
+    shots++;
+    return { png: Buffer.from(out.png, 'base64'), timing: out.timing };
+  });
+  const enqueue = work => {
+    const job = queue.then(work);
+    queue = job.catch(() => {});
+    return job;
+  };
 
   return {
     status: () => ({ state, error, shots }),
-    shoot(request) {
-      const job = queue.then(() => take(request));
-      queue = job.catch(() => {});
-      return job;
-    },
+    open: view => enqueue(() => on(view, () => {})),
+    shoot: request => enqueue(() => take(request)),
     async stop() {
       stopped.abort();
       current?.close();

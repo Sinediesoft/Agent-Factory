@@ -1,7 +1,7 @@
 // HttpMes（P3-1 骨架，主企劃 8.2）：真實 MES 的 REST 實作。規則與結果形狀照 contract.js，
 // 網址、憑證與欄位對照來自 mes.config.json（見 adapter.js）。欄位對照把我們的欄位名換成 MES 的，回應再換回來；
 // 沒列的欄位原樣送。路徑是骨架固定的，接真實 MES 時照它的 API 改 ROUTES。
-//   2xx 成功；其他 4xx 帶 { code } 是業務拒絕；401、403 丟 unauthorized；5xx 與連不上丟 unavailable；超過 timeoutMs 丟 timeout
+//   2xx 成功，但寫入回 202 只算已受理，丟 not_final；其他 4xx 帶 { code } 是業務拒絕；401、403 丟 unauthorized；5xx 與連不上丟 unavailable；超過 timeoutMs 丟 timeout
 import { MesError, WRITES, requireFields } from './contract.js';
 
 const path = (...parts) => `/${parts.map(encodeURIComponent).join('/')}`;
@@ -54,6 +54,7 @@ export class HttpMes {
     }
     if (response.status === 401 || response.status === 403) throw new MesError('unauthorized', `MES 拒絕憑證（${response.status}）`);
     if (response.status >= 500) throw new MesError('unavailable', `MES 回 ${response.status}`);
+    if (response.status === 202 && WRITES.includes(method)) throw new MesError('not_final', 'MES 已受理，還沒有最終回執');
     let payload;
     try {
       payload = renameKeys(await response.json(), this.#inbound);

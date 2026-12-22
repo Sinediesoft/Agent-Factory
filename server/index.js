@@ -6,13 +6,16 @@
 import { accessSync, constants } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
+import { controlGate } from '../services/production/control.js';
 import { hermesProxy } from '../src/hermes-server.js';
 import { openProduction, productionRoutes } from '../src/production-server.js';
 import { openVision, visionRoutes } from '../src/vision-server.js';
 import { admit } from './access.js';
 import { createCapture } from './capture.js';
 import { readConfig } from './config.js';
+import { createRunner } from './runner.js';
 import { staticFiles } from './static.js';
+import { recordVersion } from './versions.js';
 
 const HEADERS = { 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer' };
 const STREAM = /^\/hermes\/runs\/[\w-]+\/events(\?|$)/;
@@ -24,11 +27,13 @@ function json(res, status, payload) {
 }
 
 // 回 { url, capture, production, vision, close }。測試用 port 0
-export async function startFactory(config, { log = console } = {}) {
+// connectCapture：取像程序的連線，測試換成假相機
+export async function startFactory(config, { log = console, connectCapture = createCapture } = {}) {
   const files = staticFiles(config.dist);
   const production = openProduction({ dir: config.data, root: config.data, env: config.services, log });
+  recordVersion(config.data, config);
   const vision = openVision({ dir: join(config.data, 'captures'), ledger: () => production.ledger, log });
-  let decoder = 'loading', capture = null;
+  let decoder = 'loading', capture = null, runner = null;
   vision.vision.then(() => { decoder = 'ready'; }, () => { decoder = 'failed'; });
 
   function ready() {
@@ -45,8 +50,11 @@ export async function startFactory(config, { log = console } = {}) {
     const report = ready();
     json(res, report.ok ? 200 : 503, report);
   };
-  const routes = [health, hermesProxy({ ...config.hermes, queueControl: false, single: true }),
-    productionRoutes(production.ledger, production.sync, { injection: false }), visionRoutes(vision), files];
+  // runner 要等埠號（取像頁的網址）才建得起來，所以路由到開始接請求前才組
+  let routes = [];
+  const mount = () => [health, controlGate(production.control), hermesProxy({ ...config.hermes, queueControl: false, single: true }),
+    productionRoutes(production.ledger, production.sync, { injection: false, control: production.control, runner }),
+    visionRoutes(vision, { readable: false }), files];
 
   let closing = null;
   const streams = new Set(); // 開著的 SSE：不會自己結束，關閉時直接切，用戶端會從游標續傳
@@ -65,15 +73,17 @@ export async function startFactory(config, { log = console } = {}) {
   });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(config.port, '127.0.0.1', resolve); });
   const url = `http://127.0.0.1:${server.address().port}`;
-  if (config.cdp) capture = createCapture({ cdp: config.cdp, page: `${url}/?capture`, log });
+  if (config.cdp) capture = connectCapture({ cdp: config.cdp, page: `${url}/?capture`, log });
+  runner = createRunner({ ledger: production.ledger, capture, vision: vision.vision, log });
+  routes = mount();
 
-  return { url, capture, production, vision,
+  return { url, capture, production, vision, runner,
     // 停止接單、切斷 SSE，等其他在途請求做完（到時限就切），再關同步與兩個資料庫
     close: () => (closing ??= (async () => {
       const drained = new Promise(resolve => server.close(resolve));
       for (const res of streams) res.destroy();
       const timer = setTimeout(() => server.closeAllConnections(), DRAIN_MS);
-      await Promise.all([drained, capture?.stop()]);
+      await Promise.all([drained, runner.stop(), capture?.stop()]);
       clearTimeout(timer);
       await production.close();
     })()) };

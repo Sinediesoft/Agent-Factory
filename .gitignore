@@ -21,3 +21,6 @@ dist-private/
 .local/
 mes.config.json
 deploy/factory.env
+
+# 私有服務的備份（server/backup.js）
+deploy/backups/

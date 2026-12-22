@@ -12,7 +12,8 @@ const BODY_LIMIT = 4 * 1024 * 1024; // 640×480 的截圖約 100～300 KB
 const STATUS = { bad_request: 400, not_found: 404 };
 
 // vision：service.js 的服務，或還沒就緒時的 Promise（wasm 載入中）；store：截圖保存
-export function visionRoutes({ vision, store }) {
+// readable：瀏覽器能不能送圖來讀。私有服務由伺服器自己取像，不收（P7-3）
+export function visionRoutes({ vision, store }, { readable = true } = {}) {
   return async (req, res, next) => {
     const url = new URL(req.url, 'http://local'), path = url.pathname;
     if (path !== PREFIX && !path.startsWith(`${PREFIX}/`)) return next();
@@ -28,7 +29,7 @@ export function visionRoutes({ vision, store }) {
         res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' });
         return res.end(png);
       }
-      if (req.method === 'POST' && path === `${PREFIX}/read`) {
+      if (readable && req.method === 'POST' && path === `${PREFIX}/read`) {
         const png = await readBody(req);
         if (!png) return json(res, 413, { ok: false, code: 'too_large' });
         const q = url.searchParams;

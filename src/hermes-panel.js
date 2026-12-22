@@ -19,7 +19,7 @@ const PLACEHOLDER = { planning: '場上有幾台模組？', [ANALYSIS]: 'prod-20
 // 靜態版沒有連線，回 null。queueControl：能不能切展示模式（私有服務不行）。sync(body)：POST /production/sync；statusOf(runId)：看板讀到的履歷同步狀態；
 // onChange()：連線、忙碌或分析進度變了（分析按鈕要重畫）
 export function mountHermesPanel({ enabled, queueControl = true, draft, commit, compared, onSettled, storage = sessionStorage,
-  sync = async () => ({ ok: false, code: 'offline' }), statusOf, onChange = () => {} }) {
+  fetch: fetchFn, sync = async () => ({ ok: false, code: 'offline' }), statusOf, onChange = () => {} }) {
   const $ = id => document.getElementById(id);
   const root = $('hermes-panel'), log = $('hermes-log'), input = $('hermes-input'), form = $('hermes-form');
   const sendBtn = $('hermes-send'), stopBtn = $('hermes-stop'), demo = $('hermes-demo'), conn = $('hermes-conn');
@@ -29,7 +29,8 @@ export function mountHermesPanel({ enabled, queueControl = true, draft, commit, 
   let painted = false;
   demo.closest('label').hidden = !queueControl;
   const changed = () => { render(); onChange(); };
-  const session = createHermesSession({ draft, commit, compared, onSettled, storage, onChange: changed });
+  const session = createHermesSession({ draft, commit, compared, onSettled, storage, onChange: changed,
+    ...(fetchFn && { fetch: fetchFn }) });
   const analysis = enabled ? createAnalysis({ session, sync, statusOf, onChange: changed }) : null;
 
   function render() {

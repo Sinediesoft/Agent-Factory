@@ -3,6 +3,7 @@
 //   FACTORY_OPERATORS            准許的 Tailscale 登入帳號，逗號分隔
 //   FACTORY_DATA                 專用卷：兩個 SQLite 與截圖
 //   FACTORY_DIST                 前端建置檔（npm run build:private），預設 dist-private/
+//   FACTORY_VERSION              這個映像的版本（commit），記進資料卷的 versions.json
 //   PORT                         預設 8080，只聽 loopback
 //   HERMES_FACTORY_URL、HERMES_FACTORY_SECRET_FILE   兩個都沒設就停用 Hermes，其他功能照常
 //   FACTORY_CAPTURE_CDP          取像瀏覽器的位址（http://127.0.0.1:9222），沒設就不開取像程序
@@ -56,5 +57,5 @@ export function readConfig(env) {
 
   if (problems.length) throw new Error(`設定不合格：${problems.join('；')}`);
   return { host, operators, port, data: resolve(env.FACTORY_DATA), dist: resolve(env.FACTORY_DIST ?? resolve(import.meta.dirname, '../dist-private')),
-    hermes, cdp, services };
+    hermes, cdp, services, version: env.FACTORY_VERSION || 'dev' };
 }

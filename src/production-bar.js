@@ -2,20 +2,23 @@
 // 靜態版（沒有 dev server）沒有生產服務：整列停用並寫原因，3D 保留預排回放（D1）。
 const STATUS_TEXT = { ready: '就緒', running: '生產中', stopped: '停線', completed: '完成', terminated: '已終止' };
 export const STOP_TEXT = { mismatch: '確認錯件', unconfirmed: '重讀仍無法確認', mes_failed: 'MES 重試耗盡',
-  mes_rejected: 'MES 拒收', page_reload: '頁面重新載入' };
+  mes_rejected: 'MES 拒收', page_reload: '頁面重新載入',
+  capture_lost: '取像程序失聯', service_restart: '生產服務重新啟動' };
 const REASON_TEXT = { cause_unresolved: '停線原因還沒排除', mes_pending: '還有 MES 交易沒確認' };
 
 // production：驅動端，null 是靜態版。canCreate()：正式布局能不能建批次（回原因字串或 null）。
 // create()：用正式布局建一批（「再生產一批」）。reviewing()：3D 現在是不是在播這一批（草稿有改動或在編輯時播草稿）。
 // onPick(id)：歷史選單選了一批（'' 是清掉），看板與甘特圖切過去。
+// control：控制權（control.js），null 是靜態版；onTake()：按了「接手控制」。唯讀時會改批次的按鈕都停用（P7-3）
 // scenarios()：情境 [{ name, label, missing }]（missing 是找不到注入目標的原因）；scenario()：下一批要用的情境；
 // onScenario(name)：按了情境按鈕（P3-5 選單，P4-4 改成一鍵按鈕，主企劃 7.7）。停線的恢復與終止在停線面板（stop-panel.js）
 export function mountProductionBar({ production, canCreate, create, reviewing, onPick = () => {},
-  scenarios = () => [], scenario = () => 'baseline', onScenario = () => {} }) {
+  scenarios = () => [], scenario = () => 'baseline', onScenario = () => {}, control = null, onTake = () => {} }) {
   const $ = id => document.getElementById(id);
   const root = $('production-bar'), idEl = $('production-id'), statusEl = $('production-status'), text = $('production-text');
   const startBtn = $('production-start'), newBtn = $('production-new'), historySelect = $('production-history');
-  const scenarioRow = $('production-scenario');
+  const scenarioRow = $('production-scenario'), controlEl = $('production-control'), takeBtn = $('control-take');
+  takeBtn.addEventListener('click', () => onTake());
   scenarioRow.hidden = !scenarios().length; // 私有服務不收測試注入，整列不顯示
   let historyKey = '', scenarioKey = '';
 
@@ -31,7 +34,7 @@ export function mountProductionBar({ production, canCreate, create, reviewing, o
   // 找不到注入目標的停用，滑鼠移上去看原因
   function renderScenario(batch) {
     const list = scenarios(), live = ['running', 'stopped'].includes(batch?.state.status);
-    const pressed = live ? batch.run.scenario.name : scenario(), locked = !production || live || production.busy;
+    const pressed = live ? batch.run.scenario.name : scenario(), locked = !production || live || production.busy || Boolean(production.readOnly);
     const key = JSON.stringify([list, pressed, locked, live && batch.run.id]);
     if (key === scenarioKey) return;
     scenarioKey = key;
@@ -78,7 +81,18 @@ export function mountProductionBar({ production, canCreate, create, reviewing, o
     if (list.some(h => h.id === picked)) historySelect.value = picked;
   }
 
+  function renderControl() {
+    controlEl.hidden = !control;
+    takeBtn.hidden = !control || control.held;
+    if (!control) return;
+    const { held, current } = control, at = current && new Date(current.acquired_at).toLocaleTimeString('zh-TW', { hour12: false });
+    controlEl.dataset.held = String(held);
+    controlEl.textContent = held ? `控制中 #${current.epoch}`
+      : current ? `唯讀 · ${current.who ?? '另一個分頁'} 於 ${at} 取得控制權 #${current.epoch}` : '唯讀 · 目前沒有人控制';
+  }
+
   function render() {
+    renderControl();
     if (!production) {
       root.dataset.status = 'static';
       idEl.textContent = '—';

@@ -247,3 +247,30 @@ test('MockMes tracks in within 5 ms on an in-memory database', async t => {
   t.diagnostic(`track_in median ${median.toFixed(3)} ms, max ${worst.toFixed(3)} ms`);
   assert.ok(median < 5, `median ${median} ms`);
 });
+
+// 最終回執（P7-3）：已受理、缺欄位、對不上的回覆都不能確認；用原 event_id 再送，拿到最終回執才生效一次
+test('HttpMes: accepted, incomplete and mismatched receipts stay pending until a final one arrives for the same event', async t => {
+  const { ProductionLedger } = await import('../services/production/store.js'), { input } = await import('./production-harness.js');
+  const event = 'EVENT', replies = [
+    [202, { event_id: event, transaction_id: 'T1' }], [200, { event_id: event }], [200, { event_id: event, transaction_id: '' }],
+    [200, { transaction_id: 'T1' }], [200, { event_id: 'other', transaction_id: 'T1' }], [201, { event_id: event, transaction_id: 'T1' }]];
+  const sent = [];
+  const mes = new HttpMes({ baseUrl: 'https://mes.invalid', token: TOKEN, fetch: async (url, init) => {
+    const { event_id } = JSON.parse(init.body), [status, body] = replies[sent.push(event_id) - 1];
+    return Response.json({ ...body, ...(body.event_id === event && { event_id }) }, { status });
+  } });
+  const ledger = new ProductionLedger({ mes, adapter: 'http' });
+  t.after(() => ledger.close());
+  const { run } = ledger.createRun(input('SO-002'));
+  for (let i = 1; i < replies.length; i++) {
+    const reply = await ledger.callMes(run.id, 'publish_schedule', { manual: true });
+    assert.deepEqual([reply.ok, reply.code], [false, 'not_final'], `第 ${i} 種`);
+    const { state } = ledger.getRun(run.id);
+    assert.deepEqual([state.published, state.pending.length, state.seq], [0, 1, 0]);
+  }
+  assert.equal((await ledger.callMes(run.id, 'publish_schedule', { manual: true })).applied, true);
+  assert.equal((await ledger.callMes(run.id, 'publish_schedule', { manual: true })).replayed, true);
+  assert.equal(new Set(sent).size, 1);
+  assert.equal(sent.length, replies.length);
+  assert.deepEqual([ledger.getRun(run.id).state.published, ledger.getRun(run.id).events.length], [1, 1]);
+});

@@ -21,7 +21,7 @@ export const LIVE = new Set(['running', 'stopped']);
 export const FINAL = new Set(['completed', 'terminated']);
 const CALL_TEXT = { get_dispatch: '派工查詢', track_in: '進站確認', track_out: '出站確認', publish_schedule: '派工發布' };
 // 結果未知、晚點用同一個 ID 再送就好的回覆；其他拒絕代表這一步現在做不了
-const UNKNOWN = new Set(['timeout', 'unavailable', 'unauthorized', 'offline', 'in_flight', 'retry_later', 'bad_response']);
+const UNKNOWN = new Set(['timeout', 'unavailable', 'unauthorized', 'not_final', 'offline', 'in_flight', 'retry_later', 'bad_response']);
 // 一次讀值最多等多久：Vision 服務自己 3 秒逾時，再加截圖與上傳。逾時算讀不到，照讀不到重讀，不是 MES 失敗
 export const READ_TIMEOUT_MS = 5000;
 const UNREAD = Object.freeze({ text: null, confidence: 0 });
@@ -32,6 +32,7 @@ export const scenarioReader = ({ run, operation, attempt, replaced }) =>
   readingFor({ scenario: run.scenario, operation, attempt, code: run.recipeCode, date: run.date, replaced });
 
 // 中介 /production/* 的用戶端。網路斷了回 { ok: false, code: 'offline' }，不丟例外
+// 寫入要帶控制權編號，所以瀏覽器給的 fetch 是 src/control.js 包過的
 export function productionClient({ base = '/production', fetch: fetchFn = (...args) => fetch(...args) } = {}) {
   const call = async (method, path, body) => {
     try {
@@ -43,6 +44,8 @@ export function productionClient({ base = '/production', fetch: fetchFn = (...ar
     }
   };
   return {
+    live: () => call('GET', '/live'),
+    command: (action, body) => call('POST', `/commands/${action}`, body),
     status: run => call('GET', `/status${run ? `?run=${encodeURIComponent(run)}` : ''}`),
     sync: body => call('POST', '/sync', body),
     list: () => call('GET', '/runs'),
@@ -79,8 +82,11 @@ const configOf = run => factoryConfig(run.layout, ORDERS[run.orderId], { routing
 // api：productionClient 的形狀。now：毫秒時鐘，跟批次帳比下次可重試時間用。onChange：狀態變了（畫面重畫）
 // reader({ run, operation, attempt, tick, replaced }) → Promise<Reading>：一次讀值，丟例外或逾時算讀不到
 // prepare(run) → Promise<{ ok, error? }>：綁這一批的辨識相機並試拍
+// captureHoldMs：伺服器推進時用（server/runner.js）。相機沒就緒或 reader 丟 { hold: true } 代表沒拍到圖：不記辨識，停在關卡再試，
+//   超過這個時間記一次停線。null（瀏覽器自己拍）照讀不到處理
+// restartReason：接回還在生產的批次時記的停線原因
 export function createProductionDriver({ api, now = Date.now, onChange = () => {}, reader = scenarioReader,
-  prepare = async () => ({ ok: true }), readTimeoutMs = READ_TIMEOUT_MS }) {
+  prepare = async () => ({ ok: true }), readTimeoutMs = READ_TIMEOUT_MS, captureHoldMs = null, restartReason = 'page_reload' }) {
   let batch = null;         // { run, events, transactions, state }：批次帳 GET /runs/{id} 的結果
   let clock = new PlaybackClock(0);
   let busy = null;          // 正在做的一步（Promise）；同時只做一步，避免同一道關卡送兩次
@@ -93,7 +99,11 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
   let isolation = null;     // 最近一次隔離重排：{ piece, revision, computeMs, totalMs, published }（停線面板顯示）
   let cameras = null;       // 這一批的辨識相機：{ runId, ready, error, ms }；ready 是 null 時還在綁
   let preparing = null;     // 綁相機的 Promise（讀值前要等它）
+  let rate = null;          // 使用者選的倍率；換批、改版重開時鐘時沿用
+  let holdingSince = null;  // 從什麼時候開始因為拍不到圖停在關卡
+  let halted = false;       // 服務要關了：做完手上這一步就不再往下
   const changed = () => onChange();
+  const newClock = ticks => Object.assign(new PlaybackClock(ticks), rate !== null && { rate });
 
   const id = () => batch?.run.id;
   const status = () => batch?.state.status ?? null;
@@ -106,7 +116,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
     const { run, events, transactions, state } = reply;
     if (batch?.state.revision !== state.revision || clock.durationTicks !== durationOf(run, state)) {
       const tick = clock.tick;
-      clock = new PlaybackClock(durationOf(run, state));
+      clock = newClock(durationOf(run, state));
       clock.seek(Math.max(tick, state.tick));
     }
     const moved = batch?.state.status !== state.status;
@@ -156,11 +166,17 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
     let timer;
     try {
       if (cameras?.runId !== id()) bindCameras();
-      if (!await preparing) return unreadable({ error: `辨識相機沒有就緒：${cameras?.error ?? '沒有綁定'}` });
+      if (!await preparing) {
+        const why = `辨識相機沒有就緒：${cameras?.error ?? '沒有綁定'}`;
+        if (captureHoldMs === null) return unreadable({ error: why });
+        cameras = null; // 下一次再綁
+        return { held: why };
+      }
       const late = new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('讀值逾時'), { timeout: true })), readTimeoutMs); });
       return await Promise.race([reader({ run: batch.run, operation: op, attempt, tick,
         replaced: batch.state.operations[op.id].replaced }), late]);
     } catch (error) {
+      if (error.hold && captureHoldMs !== null) return { held: error.message };
       return unreadable(error.timeout ? { timeout: true } : { error: error.message });
     } finally {
       clearTimeout(timer);
@@ -226,11 +242,23 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
     }
     const runId = id(), reading = await look(op, attempt, tick);
     if (id() !== runId) return null; // 讀值期間換到別批：這一筆不記
+    if (reading.held) return reading;
+    holdingSince = null;
     const { result, reason } = judge(reading, expected, batch.run.settings.thresholds);
     const reply = await recognition({ sim_tick: tick, operation_id: op.id, attempt, station: op.station, step: op.step,
       expected_piece: expected.piece, reading, result, ...(reason && { reason }), ...fields });
-    if (!reply.ok) error = `辨識紀錄被拒絕：${reply.code}`;
+    error = reply.ok ? null : `辨識紀錄被拒絕：${reply.message ?? reply.code}`;
     return reply;
+  }
+
+  // 拍不到圖：時鐘停在關卡，隔一秒再試；超過 captureHoldMs 記一次停線，相機接回後由人恢復
+  function hold(op, tick, why) {
+    holdingSince ??= now();
+    if (now() - holdingSince >= captureHoldMs) {
+      holdingSince = null;
+      return post('interlock.raised', { sim_tick: tick, reason: 'capture_lost', detail: why });
+    }
+    wait = { text: `停在關卡 ${op.id}，等取像程序：${why}`, until: now() + 1000 };
   }
 
   // 做 nextAction 的一步。做完一定重讀批次帳
@@ -238,6 +266,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
     const { kind, tick, operation: op } = action;
     if (kind === 'read') {
       const got = await read(op, action.attempt, tick);
+      if (got?.held) return hold(op, tick, got.held);
       if (got?.failed) return interlock(tick, op.id, got.failed, { call: 'get_dispatch', code: got.reply.code });
       return;
     }
@@ -262,14 +291,16 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
 
   // 一步接一步做，直到下一道關卡在時鐘前面、要等重試，或批次不在生產中
   function pump() {
-    if (busy || status() !== 'running' || (wait && now() < wait.until)) return;
+    if (halted || busy || status() !== 'running' || (wait && now() < wait.until)) return;
     const runId = id();
     busy = (async () => {
-      for (let guard = 0; guard < 50 && id() === runId && status() === 'running'; guard++) {
+      for (let guard = 0; guard < 50 && !halted && id() === runId && status() === 'running'; guard++) {
         const action = nextAction(batch.run, batch.state);
         if (!action || action.tick > clock.tick) break;
+        const { seq } = batch.state;
         await perform(action);
         await refresh(runId);
+        if (batch?.state.seq === seq) break; // 這一步沒有入帳：留給下一幀再試，不在這裡空轉
         if (wait && now() < wait.until) break;
       }
     })().catch(e => { error = e.message; }).finally(() => { busy = null; changed(); });
@@ -289,7 +320,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
     { sim_tick: batch.state.tick, operation_id: batch.state.interlock.operation_id ?? null, action, operator, ...fields });
 
   async function publish() {
-    for (let guard = 0; guard < 20; guard++) {
+    for (let guard = 0; guard < 20 && !halted; guard++) {
       const out = await mesWrite('publish_schedule', { revision: batch.state.revision }, null);
       await refresh();
       if (out.outcome === 'ok') { wait = null; return true; }
@@ -301,10 +332,12 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
   }
 
   async function start() {
+    error = null;
     if (!camerasReady()) { error = `辨識相機沒有就緒：${cameras?.error ?? '還在試拍'}`; return changed(); }
     const reply = await post('production.started', { sim_tick: 0 });
     if (!reply.ok) return changed();
     dispatchTries.clear();
+    holdingSince = null;
     clock.seek(0);
     clock.play();
     await refresh();
@@ -335,17 +368,22 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
       if (!history.length) return changed();
       await this.open(history[0].id);
       if (status() === 'running') {
-        await post('interlock.raised', { sim_tick: batch.state.tick, reason: 'page_reload' });
+        await post('interlock.raised', { sim_tick: batch.state.tick, reason: restartReason });
         await refresh();
-      }
+      } else if (status() === 'ready' && !batch.state.published) await publish(); // 建批後、派工確認前就中斷了：用同一個 ID 再發布
     },
+    // 倍率。瀏覽器回看、正式批次共用一個
+    setRate(value) { rate = value; clock.rate = value; },
+    // 相機沒綁好時再綁一次
+    rebind: () => batch && !FINAL.has(status()) ? bindCameras() : null,
+    halt() { halted = true; },
     // 取像頁（capture-page.js）用：等相機綁好；讀回同一批的最新狀態，不重綁
     prepared: async () => Boolean(await preparing),
     reload: () => refresh(),
     async open(runId) {
       batch = null; wait = null; error = null; busy = null; dispatchTries.clear(); deliveries = []; isolation = null;
-      cameras = null; preparing = null;
-      clock = new PlaybackClock(0);
+      cameras = null; preparing = null; holdingSince = null;
+      clock = newClock(0);
       await refresh(runId);
       if (batch) clock.seek(FINAL.has(status()) ? clock.durationTicks : batch.state.tick);
       if (batch && !FINAL.has(status())) bindCameras();
@@ -375,7 +413,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
         onOpen(reply.run);
         await loadHistory();
         const [published, ready] = await Promise.all([publish(), preparing]);
-        if (!ready) error = `辨識相機沒有就緒：${cameras?.error}`;
+        if (!ready && captureHoldMs === null) error = `辨識相機沒有就緒：${cameras?.error}`; // 伺服器會自己再綁
         if (published && ready && autoStart) await start();
         return reply.run;
       })().finally(() => { if (creating === job) { creating = null; changed(); } });
@@ -411,6 +449,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
       const op = revisionOf().operations.find(o => o.id === batch.state.interlock.operation_id);
       const got = await read(op, batch.state.operations[op.id].recognitions.length + 1, op.start, { operator }, { manual: true });
       if (got?.failed) error = `MES 派工查詢失敗：${got.reply.code}`;
+      if (got?.held) error = got.held;
     }),
     replace: operator => intervene('replace', { operator }, () => record('replace', operator)),
     release: (operator, note) => intervene('release', { operator, note }, () => record('release', operator, { note: note.trim() })),
@@ -433,7 +472,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
       const open = lock.call && op && !batch.transactions.some(t => t.event_id === `${id()}:${op.id}:${lock.call}`);
       if (lock.call === 'get_dispatch' && op && !batch.state.operations[op.id].recognitions.length) {
         const got = await read(op, 1, op.start, { operator }, { manual: true });
-        results.push(got?.failed ? got.reply.code : 'ok');
+        results.push(got?.failed ? got.reply.code : got?.held ? 'capture_lost' : 'ok');
       } else if (open && lock.call !== 'get_dispatch') {
         const reply = await api.mes(id(), lock.call, { operation_id: op.id, manual: true });
         results.push(reply.ok ? 'ok' : reply.code);
@@ -463,10 +502,11 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
     // 恢復：停線原因排除、待確認交易清零、改排的新版 MES 已確認才記恢復（主企劃 7.1.1）。這裡不替使用者重試 MES
     resume: operator => intervene('resume', { operator }, async () => {
       const reply = await post('production.resumed', { sim_tick: batch.state.tick, operator });
-      if (reply.ok) { wait = null; dispatchTries.clear(); clock.seek(batch.state.tick); clock.play(); }
+      if (reply.ok) { wait = null; holdingSince = null; dispatchTries.clear(); clock.seek(batch.state.tick); clock.play(); }
     }),
     async terminate(reason = 'operator', { operator, note } = {}) {
       if (FINAL.has(status()) || !batch || busy) return;
+      error = null;
       const reply = await post('production.terminated', { sim_tick: batch.state.tick, reason,
         ...(operator && { operator }), ...(note?.trim() && { note: note.trim() }) });
       if (reply.ok) { wait = null; clock.pause(); }

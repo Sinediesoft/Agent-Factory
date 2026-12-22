@@ -1,8 +1,4 @@
-// P7-0：接真實資料前要修的八個案例。1～4、7、8 已在 P7-1 修好（fixed），5、6 留到 P7-3（gap）。
-// 還沒修的每案跑兩個測試：
-//   現況：鎖住目前的缺陷，證明案例真的重現
-//   要求（todo）：修好後應有的結果。todo 失敗不擋測試，但會列在報告裡
-// 修好一案時「現況」會失敗。把那一案的 gap() 改成 fixed()，拿掉現況，只留要求。
+// P7-0：接真實資料前要修的八個案例，全部修好了：1～4、7、8 在 P7-1，5、6 在 P7-3。
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { HttpMes } from '../services/mes/http-mes.js';
@@ -23,10 +19,6 @@ import { input as runInput } from './production-harness.js';
 const { input: { layout, resources }, output: baseline } = readBaseline();
 const draft = (over = {}) => ({ id: 'p7', revision: 0, orderId: 'SO-001', layout, resources, base: layout, ...over });
 
-function gap(name, observe, current, required) {
-  test(`${name}｜現況`, async t => assert.deepEqual(await observe(t), current));
-  test(`${name}｜要求`, { todo: 'P7-3 修正' }, async t => assert.deepEqual(await observe(t), required));
-}
 const fixed = (name, observe, required) => test(name, async t => assert.deepEqual(await observe(t), required));
 // 沒有明確拒絕而是程式錯誤（TypeError）時記成 crashed
 const outcome = fn => {
@@ -97,7 +89,7 @@ fixed('4 重複工序的自訂路線要拒絕，不能建出工序 ID 相同的�
 // ── 5. 同日同配方跨批 ──
 // 兩批的 P01 刻同一個碼，光看讀值分不出來（現場試接前要有唯一件號）。
 // 模擬端能做的是核對截圖歸屬：第一批拍的讀值不能記進第二批。
-gap('5 第一批的截圖讀值不能算成第二批的辨識',
+fixed('5 第一批的截圖讀值不能算成第二批的辨識',
   async t => {
     const ledger = openLedger(t);
     const [first, second] = [1, 2].map(() => ledger.createRun(runInput('SO-001')).run);
@@ -118,10 +110,10 @@ gap('5 第一批的截圖讀值不能算成第二批的辨識',
     if (!foreign) assert.equal(recognize(read(second.id)).ok, true);
     return { foreign };
   },
-  { foreign: true }, { foreign: false });
+  { foreign: false });
 
 // ── 6. MES 只回已受理 ──
-gap('6 MES 回 202 queued 且沒有交易 ID 時要留在待對帳',
+fixed('6 MES 回 202 queued 且沒有交易 ID 時要留在待對帳',
   async t => {
     const mes = new HttpMes({ baseUrl: 'https://mes.invalid', token: 'test',
       fetch: async () => Response.json({ status: 'queued' }, { status: 202 }) });
@@ -130,7 +122,6 @@ gap('6 MES 回 202 queued 且沒有交易 ID 時要留在待對帳',
     const { state, transactions } = ledger.getRun(run.id);
     return { ok: reply.ok, transactions: transactions.map(x => x.state), published: state.published };
   },
-  { ok: true, transactions: ['confirmed'], published: 1 },
   { ok: false, transactions: ['pending'], published: 0 });
 
 // ── 7. 比較工具在候選內清空 ──

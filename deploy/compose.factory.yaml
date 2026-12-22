@@ -37,6 +37,7 @@ services:
     network_mode: service:tailscale
     depends_on: [tailscale]
     environment:
+      FACTORY_VERSION: ${FACTORY_VERSION}
       FACTORY_HOST: ${FACTORY_HOST:?新節點的 tailnet 網域}
       FACTORY_OPERATORS: ${FACTORY_OPERATORS:?准許的 Tailscale 帳號}
       FACTORY_DATA: /data
@@ -59,6 +60,22 @@ services:
       interval: 30s
       timeout: 5s
       start_period: 20s
+
+  # 備份與還原（server/backup.js），平常不跑。備份前先停 factory，還原只寫新的卷：
+  #   docker compose … stop factory && docker compose … run --rm backup backup --data /data --to /backups [--upgrade]
+  backup:
+    <<: *common
+    image: agent-factory:${FACTORY_VERSION}
+    profiles: [backup]
+    restart: "no"
+    network_mode: none
+    entrypoint: [node, server/backup.js]
+    volumes:
+      - factory_data:/data
+      - ${FACTORY_BACKUP_DIR:-./backups}:/backups
+    tmpfs: [/tmp]
+    mem_limit: 512m
+    cpus: 0.5
 
   # 上限是第一輪值：Mac 實測瀏覽器約 1.05 GB（行程相加，偏高）。P7-live 依 VPS 實測調整
   capture:

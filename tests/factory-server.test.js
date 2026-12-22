@@ -83,7 +83,13 @@ async function start(t, dir, extra) {
   const factory = await startFactory(readConfig(envOf(dir, extra)), { log: quiet });
   t.after(() => factory.close());
   await factory.vision.vision;
-  return { factory, send: sender(factory.url) };
+  return { factory, send: await controlled(sender(factory.url)) };
+}
+// 取得控制權，之後沒有另外指定標頭的請求都帶編號
+async function controlled(send) {
+  const { json } = await send('POST', '/production/control', { body: { holder: 'test-tab' } });
+  const headers = { ...OPERATOR, 'x-control-epoch': String(json.control.epoch) };
+  return (method, path, options = {}) => send(method, path, { headers, ...options });
 }
 
 test('refuses to start on an unsafe configuration, naming every problem but no secret', t => {
@@ -160,7 +166,13 @@ test('takes a normal batch and refuses scenarios with injected faults', async t 
   assert.equal(factory.production.ledger.listRuns().length, 0);
   const made = await send('POST', '/production/runs', { body: good });
   assert.equal(made.status, 201);
-  assert.equal((await send('POST', `/production/runs/${made.json.run.id}/mes/publish_schedule`, { body: {} })).status, 200);
+  // 派工由伺服器發布，瀏覽器不能自己送事件、報工或截圖
+  const { id } = made.json.run;
+  while (!factory.production.ledger.getRun(id).state.published) await new Promise(r => setTimeout(r, 5));
+  for (const path of [`/production/runs/${id}/mes/publish_schedule`, `/production/runs/${id}/events`])
+    assert.equal((await send('POST', path, { body: {} })).json.code, 'server_driven');
+  assert.equal((await send('POST', `/vision/read?run=${id}`, { body: 'x' })).status, 404);
+  assert.equal((await send('POST', '/production/commands/start', { body: { run_id: id } })).json.code, 'not_producible'); // 沒有取像程序
 });
 
 test('one Factory AI task at a time, across tabs and restarts, without blocking queries, stop or tool results', async t => {
@@ -220,7 +232,7 @@ test('SIGTERM cuts open streams, closes both databases and keeps the batch', asy
   let out = '';
   child.stdout.on('data', d => { out += d; }); child.stderr.on('data', d => { out += d; });
   while (!/http:\/\/\S+/.test(out)) { await new Promise(r => setTimeout(r, 20)); assert.equal(child.exitCode, null, out); }
-  const send = sender(/http:\/\/\S+/.exec(out)[0]);
+  const send = await controlled(sender(/http:\/\/\S+/.exec(out)[0]));
   const { json } = await send('POST', '/production/runs', { body: input('SO-001') });
   const stream = send('GET', '/hermes/runs/r1/events', { headers: { ...OPERATOR, 'last-event-id': '7' } });
   while (!hermes.seen.includes('GET /runs/r1/events')) await new Promise(r => setTimeout(r, 10));

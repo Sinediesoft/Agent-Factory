@@ -3,6 +3,7 @@
 // 資料放 .local/production/（不進 git）。匯出用的 /evidence/* 只有這裡有（evidence-server.js）。
 import { join } from 'node:path';
 import { loadEnv } from 'vite';
+import { controlGate } from '../services/production/control.js';
 import { hermesProxy } from './hermes-server.js';
 import { openProduction, productionRoutes } from './production-server.js';
 import { openVision, visionRoutes } from './vision-server.js';
@@ -22,7 +23,9 @@ export function productionServerPlugin() {
   return { name: 'agent-factory-production', api: { get ledger() { return production.ledger; } }, configureServer(server) {
     const env = { ...process.env, ...loadEnv(server.config.mode, server.config.envDir, ['MES_', 'HERMES_FACTORY_']) };
     production = openProduction({ dir: dataDir(server), root: server.config.root, env, log: server.config.logger });
-    server.middlewares.use(productionRoutes(production.ledger, production.sync));
+    // 擋 /hermes 與 /vision 的寫入，所以這個外掛要排在它們前面（vite.config.js）
+    server.middlewares.use(controlGate(production.control));
+    server.middlewares.use(productionRoutes(production.ledger, production.sync, { control: production.control }));
     server.httpServer?.once('close', () => production.close());
   } };
 }

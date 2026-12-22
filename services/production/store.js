@@ -15,7 +15,7 @@
 //   事件提交後才通知 subscribe 的監聽者（Hermes 同步服務），回滾或重送不通知。游標與納入範圍在 sync-store.js。
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { MesError, WRITES, businessKey } from '../mes/contract.js';
+import { MesError, WRITES, businessKey, finalReceipt } from '../mes/contract.js';
 import { ORDERS } from '../../src/config.js';
 import { verifyPlan } from '../../src/plan-approval.js';
 import { sameWorkOrder } from '../../src/work-order.js';
@@ -151,6 +151,16 @@ export class ProductionLedger {
     return { ...loaded, transactions, state: this.#fold(loaded) };
   }
 
+  // 最新一批的代號與版本。事件或交易有變動 version 就不同；跟隨畫面每次輪詢都查，所以不摺疊
+  head() {
+    const latest = this.#row('select id from runs order by created_at desc, id desc limit 1');
+    if (!latest) return null;
+    const { seq } = this.#row('select coalesce(max(seq), 0) as seq from events where production_run_id = ?', latest.id);
+    const t = this.#row(`select count(*) as n, coalesce(sum(attempts), 0) as attempts, coalesce(sum(state = 'confirmed'), 0) as confirmed
+      from transactions where production_run_id = ?`, latest.id);
+    return { id: latest.id, version: [latest.id, seq, t.n, t.attempts, t.confirmed].join(':') };
+  }
+
   status() {
     const { n } = this.#row(`select count(*) as n from transactions where state in ('pending', 'running')`);
     return { adapter: this.#adapter, lastSyncAt: this.#lastSyncAt, pending: n };
@@ -166,6 +176,9 @@ export class ProductionLedger {
     if (!LOCAL.has(body?.type)) return fail('not_local', { message: `${body?.type} 不能由瀏覽器寫入` });
     if (typeof body.event_id !== 'string' || !body.event_id.startsWith(`${id}:`) || !Number.isInteger(body.sim_tick))
       return fail('bad_request', { message: 'event_id 要以批次代號開頭，sim_tick 要是整數' });
+    // 同日同配方的兩批刻同一個碼，光看讀值分不出來：截圖編號就是這一次辨識的事件 ID，不同就是別批或別次拍的
+    const capture = body.type === 'recognition.completed' ? body.reading?.capture : null;
+    if (capture && capture.id !== body.event_id) return fail('foreign_capture', { message: `截圖 ${capture.id} 不屬於這一次辨識` });
     return this.#transaction(() => {
       const loaded = this.#load(id);
       if (!loaded) return fail('not_found');
@@ -201,7 +214,7 @@ export class ProductionLedger {
     const { request, attempt } = claim;
     let result;
     try {
-      result = await this.#mes[method]({ ...request, occurred_at: new Date(this.#now()).toISOString() });
+      result = finalReceipt(request, await this.#mes[method]({ ...request, occurred_at: new Date(this.#now()).toISOString() }));
     } catch (error) {
       const reply = this.#release(request.event_id, attempt, error);
       if (!(error instanceof MesError)) throw error;

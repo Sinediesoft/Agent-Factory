@@ -34,7 +34,9 @@ import { mountHermesPanel } from './hermes-panel.js';
 import { runTool } from './agent-tools.js';
 import { mountOptionTable } from './option-table.js';
 import { mountResourcePanel } from './resource-panel.js';
+import { createControl, tabHolder } from './control.js';
 import { FINAL, LIVE, createProductionDriver, productionClient } from './production-driver.js';
+import { createRemoteProduction } from './remote-production.js';
 import { operationsOf, routingOf } from './production-run.js';
 import { batchInput } from './plan-approval.js';
 import { mountWorkOrderPanel } from './work-order-panel.js';
@@ -96,10 +98,18 @@ orderSelect.value=plan.draft.orderId;
 let layout,config,sim,preview,changes,applyProblems=[];
 // 正式批次（P3-3）：驅動端擁有批次的時鐘與關卡，3D 在生產與停線時改播批次快照（CR-08）。靜態版沒有生產服務，是 null。
 // 取像頁（P7-2）只讀伺服器送來的批次，不連 API
-const productionApi=!SERVICES?null:CAPTURE_PAGE?captureSource:productionClient();
+// 控制權（P7-3）：同時只有一個分頁能寫入，其他分頁唯讀。
+// 私有服務由伺服器推進，每個分頁都只跟隨畫面，換人只影響按鈕；開發版由握有控制權的分頁推進，換人時重新載入來換角色
+const control=SERVICES&&!CAPTURE_PAGE?createControl({holder:await tabHolder()}):null;
+if(control)await control.start();
+const LOCAL_DRIVER=CAPTURE_PAGE||(DEV&&control?.held);
+if(DEV)control?.subscribe(({flipped})=>{if(flipped)location.reload();});
+else control?.subscribe(()=>{productionBar?.render();stopPanel?.render();updateDraftBar();});
+const productionApi=!SERVICES?null:CAPTURE_PAGE?captureSource:productionClient({fetch:control.fetch});
 // 讀值從辨識相機截圖讀出來（P4-3）：captureGate 拍、Vision 服務讀；批次開起來時綁相機並試拍（D7）
-const production=productionApi&&createProductionDriver({api:productionApi,onChange:()=>syncProduction(),
-  reader:visionReader({capture:request=>captureGate(request)}),prepare:run=>bindCaptureRig(run)});
+const production=!productionApi?null:!LOCAL_DRIVER?createRemoteProduction({api:productionApi,control,onChange:()=>syncProduction()})
+  :createProductionDriver({api:productionApi,onChange:()=>syncProduction(),
+    reader:visionReader({capture:request=>captureGate(request),fetch:control?.fetch}),prepare:run=>bindCaptureRig(run)});
 let sceneBatch=null; // 3D 正在播的批次代號；null 時播草稿試算或正式布局的預排
 let productionBar=null,visionPip=null,workOrderPanel=null;
 let editMode=false;
@@ -1204,7 +1214,7 @@ $('seek').addEventListener('input',e=>{
   updatePanel(sceneState());
 });
 $('speed-select').addEventListener('change',e=>{if(armTrial){armTrial=null;demoStopTick=null;}trialMachiningWindow=null;
-  playback.rate=Number(e.target.value);if(production)production.clock.rate=playback.rate;});
+  playback.rate=Number(e.target.value);production?.setRate(playback.rate);});
 let lastPanel=-Infinity;
 function frame(now){
   requestAnimationFrame(frame);
@@ -1486,7 +1496,7 @@ optionTable=mountOptionTable({getDraft:()=>plan.draft,onPick(change,purchase){
 // 唯讀分析（P5-4）：停線面板與看板的「請 Hermes 分析」經面板的 analysis 送出；按鈕狀態跟著連線與忙碌重畫
 let repaintAnalysis=()=>{};
 const replicaStatus=new Map(); // /production/status 回的履歷同步狀態，依批次；沒有批次時的總狀態放 ''
-const hermesPanel=mountHermesPanel({enabled:SERVICES&&!CAPTURE_PAGE,queueControl:DEV,draft:toolDraft,commit:editByHermes,compared:optionTable.show,
+const hermesPanel=mountHermesPanel({enabled:SERVICES&&!CAPTURE_PAGE,fetch:control?.fetch,queueControl:DEV,draft:toolDraft,commit:editByHermes,compared:optionTable.show,
   onSettled:outcome=>{showcase?.settled(outcome.request,outcome);updateDraftBar();},
   sync:body=>productionApi.sync(body),statusOf:runId=>replicaStatus.get(runId),onChange:()=>repaintAnalysis()});
 hermes=hermesPanel?.session??null;
@@ -1589,8 +1599,8 @@ showcasePanel=mountShowcasePanel({showcase,planner:plannerName,
 function syncShowcaseControls(){
   const running=showcase.running();
   orderSelect.disabled=running;plannerSelect.disabled=running;
-  $('showcase-start').disabled=running||!DEV;
-  $('showcase-start').title=DEV?'':'靜態版沒有 Hermes 連線';
+  $('showcase-start').disabled=running||!DEV||!LOCAL_DRIVER;
+  $('showcase-start').title=!DEV?'靜態版沒有 Hermes 連線':LOCAL_DRIVER?'':'這個分頁是唯讀';
 }
 $('showcase-start').addEventListener('click',()=>{
   if(changes.length&&!confirm('草稿還有未套用的改動，開始展示會捨棄它們。要開始嗎？'))return;
@@ -1633,7 +1643,7 @@ syncShowcaseControls();
 // 正式批次（P3-3）：驅動端每次狀態變了就來這裡。3D 要不要換成播批次（開始生產、停線、完成後回看）由 sceneSource 決定，
 // 換了才重畫；重畫只換場景，不碰批次的時鐘（CR-08）
 productionBar=mountProductionBar({production,canCreate:batchBlock,create:()=>createBatch(false),reviewing:()=>Boolean(sceneBatch),
-  onPick:pickHistory,scenarios:SERVICES&&!DEV?()=>[]:scenarioOptions,scenario:()=>scenarioName,onScenario:pickScenario});
+  control,onTake:()=>control.take(),onPick:pickHistory,scenarios:SERVICES&&!DEV?()=>[]:scenarioOptions,scenario:()=>scenarioName,onScenario:pickScenario});
 // 監控子畫面（P4-4，D3）：機內監視時，右下角是這台機台在 3D 正在播的批次裡最近一次送去辨識的截圖與框。
 // 換批後新批還沒辨識，子畫面就是空的，不會留舊批的圖
 visionPip=mountVisionPip({model:()=>production&&monitorMode&&monitorView==='inside'&&sceneBatch
@@ -1676,7 +1686,10 @@ function renderBoard(){
   renderProductionDashboard(sceneState());
 }
 function syncProduction(){
-  production.clock.rate=Number($('speed-select').value);
+  // 伺服器推進時倍率以伺服器為準；唯讀分頁不能改生產中的倍率
+  if(production.rate)$('speed-select').value=String(production.rate);
+  else production.clock.rate=Number($('speed-select').value);
+  $('speed-select').disabled=Boolean(production.readOnly)&&production.locked();
   productionBar.render();
   stopPanel?.render();
   if(!modelsReady)return; // 模型還沒載入時不能換場景；載入完會再來一次

@@ -562,7 +562,7 @@ test('the production routes report the copy status per batch and /production/syn
   const routes = productionRoutes(ledger, r.sync);
   const call = async (method, url, body) => {
     let status, payload;
-    const req = Object.assign((async function* () { if (body) yield Buffer.from(JSON.stringify(body)); })(), { method, url });
+    const req = Object.assign((async function* () { if (body) yield Buffer.from(JSON.stringify(body)); })(), { method, url, headers: {} });
     const res = { writeHead: s => { status = s; }, end: text => { payload = JSON.parse(text); } };
     await routes(req, res, () => { status = 418; });
     return { status, body: payload };

@@ -3,14 +3,19 @@
 //   POST /production/plans/verify               套用前用同一份內容重算核對，不寫入（P7-1）
 //   POST /production/runs                       建批次：一定要帶 approval，重算相符才建；重送同一個核准回同一批
 //   GET  /production/runs、/production/runs/{id} 歷史批次；單批的快照、事件、交易與狀態
-//   POST /production/runs/{id}/events            本機事件
-//   POST /production/runs/{id}/mes/{method}      代打 MES
+//   POST /production/runs/{id}/events            本機事件（開發版的瀏覽器推進用）
+//   POST /production/runs/{id}/mes/{method}      代打 MES（同上）
+//   GET  /production/live                        跟隨畫面輪詢：目前批次、版本、時鐘、等待原因與控制權（P7-3）
+//   POST /production/commands/{action}           對伺服器推進的批次下指令：開始、倍率、停線處置、終止（私有服務，server/runner.js）
+//   GET、POST /production/control[/renew]        控制權：查詢、取得或接手、續租（services/production/control.js）
 //   GET  /production/status[?run={id}]           Adapter、最後同步時間、未確認筆數；hermes 是履歷副本的同步狀態（P5-3）
 //   POST /production/sync                        { production_run_id, target_seq? } 這批優先補送，最多等 3 秒，回同步狀態
+// 會改批次的寫入都要帶目前的控制權編號（x-control-epoch），body 讀完後、執行前才核對，中間沒有空檔。
 // 履歷副本同步（src/hermes-sync.js）只在 HERMES_FACTORY_SYNC_ENABLED 開啟且設定齊全時啟動，跟伺服器一起啟停。
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createMes } from '../services/mes/adapter.js';
+import { ControlLease, epochOf } from '../services/production/control.js';
 import { ProductionLedger } from '../services/production/store.js';
 import { SyncStore } from '../services/production/sync-store.js';
 import { createHermesSync, httpTransport, syncConfig } from './hermes-sync.js';
@@ -18,7 +23,7 @@ import { createHermesSync, httpTransport, syncConfig } from './hermes-sync.js';
 const PREFIX = '/production';
 const BODY_LIMIT = 4 * 1024 * 1024; // 快照帶整份布局與時刻表，約幾十 KB
 // 拒絕代碼對 HTTP 狀態；其他業務拒絕（check 的原因、MES 的拒絕、in_flight、retry_later…）都是 409
-const STATUS = { bad_request: 400, injection_disabled: 403, not_found: 404, timeout: 504, unavailable: 502, unauthorized: 502 };
+const STATUS = { bad_request: 400, injection_disabled: 403, not_found: 404, timeout: 504, unavailable: 502, unauthorized: 502, not_final: 502, server_driven: 403, closing: 503 };
 
 // 沒啟動同步時看板看到的狀態：沒開、或開了但設定不齊（problem 是原因）
 export const syncOff = config => ({ status: () => ({ enabled: config.enabled, configured: false, source: config.source,
@@ -28,19 +33,30 @@ export const syncOff = config => ({ status: () => ({ enabled: config.enabled, co
 const injected = ({ scenario }) => scenario !== undefined && !(Array.isArray(scenario?.inject) && !scenario.inject.length);
 const refuseInjection = { ok: false, code: 'injection_disabled', message: '這個服務不收測試注入' };
 
+// 私有服務由伺服器推進批次，瀏覽器不能自己送事件、報工
+const serverDriven = { ok: false, code: 'server_driven', message: '批次由伺服器推進，請用 /production/commands' };
+// 沒有伺服器推進時（開發版）給唯讀分頁看的：批次由握有控制權的分頁推進，時鐘只知道最後一筆入帳的關卡
+const followed = head => ({ run_id: head?.id ?? null, version: head?.version ?? null, driving: false });
+
+const WRITE = { write: true };
 const ROUTES = [
+  ['GET', /^\/control$/, ({ control }) => ({ ok: true, control: control?.current() ?? null })],
+  ['POST', /^\/control$/, ({ control, who }, { holder, take }) => control.acquire({ holder, take: take === true, who })],
+  ['POST', /^\/control\/renew$/, ({ control, epoch }) => control.renew(epoch)],
+  ['GET', /^\/live$/, ({ ledger, runner, control }) => ({ ok: true, ...(runner?.live() ?? followed(ledger.head())), control: control?.current() ?? null })],
+  ['POST', /^\/commands\/(\w+)$/, ({ runner }, body, action) => runner ? runner.command(action, body) : { ok: false, code: 'not_found', message: '這個服務不由伺服器推進' }, WRITE],
   ['POST', /^\/plans\/verify$/, ({ ledger, injection }, body) => {
     if (!injection && injected(body)) return refuseInjection;
     const { ok, code, message, replayed } = ledger.verifyPlan(body);
     return ok ? { ok, replayed: replayed ?? null } : { ok, code, message };
   }],
-  ['POST', /^\/runs$/, ({ ledger, injection }, body) => !injection && injected(body) ? refuseInjection
-    : body.approval ? ledger.createRun(body)
-    : { ok: false, code: 'bad_request', message: '建批次要帶方案核准內容（approval）' }, 201],
+  ['POST', /^\/runs$/, ({ ledger, injection, runner }, body) => !injection && injected(body) ? refuseInjection
+    : body.approval ? (runner ?? { create: input => ledger.createRun(input) }).create(body)
+    : { ok: false, code: 'bad_request', message: '建批次要帶方案核准內容（approval）' }, { write: true, created: 201 }],
   ['GET', /^\/runs$/, ({ ledger }) => ({ ok: true, runs: ledger.listRuns() })],
   ['GET', /^\/runs\/([\w-]+)$/, ({ ledger }, body, id) => ledger.getRun(id) ?? { ok: false, code: 'not_found' }],
-  ['POST', /^\/runs\/([\w-]+)\/events$/, ({ ledger }, body, id) => ledger.appendEvent(id, body)],
-  ['POST', /^\/runs\/([\w-]+)\/mes\/(\w+)$/, ({ ledger }, body, id, method) => ledger.callMes(id, method, body)],
+  ['POST', /^\/runs\/([\w-]+)\/events$/, ({ ledger, runner }, body, id) => runner ? serverDriven : ledger.appendEvent(id, body), WRITE],
+  ['POST', /^\/runs\/([\w-]+)\/mes\/(\w+)$/, ({ ledger, runner }, body, id, method) => runner ? serverDriven : ledger.callMes(id, method, body), WRITE],
   ['GET', /^\/status$/, ({ ledger, sync, query }) => {
     const run = query.get('run');
     if (run && !ledger.identity(run) && !ledger.getRun(run)) return { ok: false, code: 'not_found' };
@@ -58,12 +74,14 @@ const ROUTES = [
   }],
 ];
 
-export function productionRoutes(ledger, sync = syncOff({ enabled: false, source: null, problem: 'disabled' }), { injection = true } = {}) {
+// control：ControlLease，沒給就不核對控制權（只有測試）；runner：伺服器推進，null 是由瀏覽器推進（開發版）
+export function productionRoutes(ledger, sync = syncOff({ enabled: false, source: null, problem: 'disabled' }),
+  { injection = true, control = null, runner = null } = {}) {
   return async (req, res, next) => {
     const [pathname, search = ''] = req.url.split('?', 2);
     if (pathname !== PREFIX && !pathname.startsWith(`${PREFIX}/`)) return next();
     const path = pathname.slice(PREFIX.length), query = new URLSearchParams(search);
-    const route = ROUTES.map(([method, pattern, handle, created]) => method === req.method && { match: pattern.exec(path), handle, created })
+    const route = ROUTES.map(([method, pattern, handle, flags = {}]) => method === req.method && { match: pattern.exec(path), handle, ...flags })
       .find(r => r?.match);
     if (!route) return reply(res, 404, { ok: false, code: 'not_found', message: '沒有這個路由' });
     let body = {};
@@ -78,7 +96,9 @@ export function productionRoutes(ledger, sync = syncOff({ enabled: false, source
       }
     }
     try {
-      const result = await route.handle({ ledger, sync, query, injection }, body, ...route.match.slice(1));
+      const epoch = epochOf(req), who = req.headers['tailscale-user-login'] ?? null;
+      const result = (route.write && control?.check(epoch))
+        || await route.handle({ ledger, sync, query, injection, control, runner, epoch, who }, body, ...route.match.slice(1));
       const ok = result.ok !== false;
       reply(res, ok ? route.created ?? 200 : STATUS[result.code] ?? 409, ok ? { ok: true, ...result } : result);
     } catch (error) {
@@ -111,9 +131,11 @@ export function openProduction({ dir, root, env, log }) {
   const mes = createMes(env, { root, dir }); // MES_ADAPTER=http 沒設定就在這裡丟錯，服務起不來
   const path = join(dir, 'production.sqlite');
   const ledger = new ProductionLedger({ path, mes, adapter: env.MES_ADAPTER || 'mock' });
+  const control = new ControlLease({ path });
   const sync = startSync(ledger, path, syncConfig(env), log);
-  return { ledger, sync, async close() {
+  return { ledger, control, sync, async close() {
     await sync.stop?.();
+    control.close();
     ledger.close();
     mes.close();
   } };

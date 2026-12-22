@@ -6,7 +6,7 @@ import { hermesServerPlugin, productionServerPlugin, visionServerPlugin } from '
 // npm run build:private 給私有服務（server/index.js），放根路徑，輸出到 dist-private/
 export default defineConfig(({ mode }) => ({
   base: mode === 'production' ? '/Agent-Factory/' : '/',
-  plugins: [hermesServerPlugin(), productionServerPlugin(), visionServerPlugin(), evidenceServerPlugin()],
+  plugins: [productionServerPlugin(), hermesServerPlugin(), visionServerPlugin(), evidenceServerPlugin()],
   build: { outDir: mode === 'private' ? 'dist-private' : 'dist', rollupOptions: { input: {
     index: resolve(import.meta.dirname, 'index.html'),
     studio: resolve(import.meta.dirname, 'studio.html'),
