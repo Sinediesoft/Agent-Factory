@@ -5,7 +5,7 @@
 > 八台機台、兩支共軌機械手臂、六件手機外殼模具工件的事件排程與 3D 回放。
 > 在瀏覽器裡拖放機台、手臂和軌道重新配置產線，排程會依新布局重算。
 
-**線上展示：<https://sinediesoft.github.io/Agent-Factory/>**（靜態合成示範與回放，不含後端服務）
+**線上展示：<https://sinediesoft.github.io/Agent-Factory/>**（靜態合成示範與回放，不含後端服務。固定在 P6 版，沒有下列 A～E 控制台）
 
 ## 3D 控制台
 
@@ -134,7 +134,7 @@ npm run build  # 產生 GitHub Pages 子路徑可用的 dist/
 
 ## GitHub Pages
 
-公開倉庫後，在 Settings → Pages 將 Build and deployment → Source 設為 GitHub Actions。推送至 `main` 會由 `.github/workflows/deploy.yml` 執行測試、建置並發布 `dist/`。公開網址為 <https://sinediesoft.github.io/Agent-Factory/>。GitHub Pages 只提供 3D 合成示範與回放，不執行本機 LLM API。
+公開倉庫後，在 Settings → Pages 將 Build and deployment → Source 設為 GitHub Actions。推送至 `main` 會由 `.github/workflows/deploy.yml` 執行測試與建置，不發布。線上展示固定在 P6 版，要更新時才在 Actions 手動執行這個 workflow。公開網址為 <https://sinediesoft.github.io/Agent-Factory/>。GitHub Pages 只提供 3D 合成示範與回放，不執行本機 LLM API。
 
 CNC 工作區的四台機台共用以 FANUC ROBODRILL α-D21MiB5 Plus 為外觀參考的 Onshape 模型，包含單扇滑門、斜紋視窗與右側操作面板。在場景上方選擇 CNC 編號後按「上下料試播」，可觀看該台首件工件從正門上料、加工到完工下料。四台共用進區軌道，並各有對準門口的專用停靠支線。[觀看 CNC-R01、R02、L02 完整試播](docs/visuals/cnc-area-front-cycles.mp4)
 

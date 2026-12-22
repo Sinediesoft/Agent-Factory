@@ -29,7 +29,9 @@ jobs:
         with:
           path: dist
 
+  # 線上展示固定在 P6 版（4ca09ab）。推送只測試與建置，要更新展示時才手動執行這個 workflow
   deploy:
+    if: github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: ubuntu-latest
     permissions:
