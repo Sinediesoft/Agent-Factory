@@ -13,17 +13,17 @@ export function makeFactoryFloor(renderer,{width,depth}=factoryFloor) {
   ctx.translate(sheet.width/2,sheet.height/2);
   ctx.scale(resolution,resolution);
   const surface=ctx.createLinearGradient(-width/2,-depth/2,width/2,depth/2);
-  surface.addColorStop(0,'#3d4a50');
-  surface.addColorStop(1,'#313d44');
+  surface.addColorStop(0,'#1a334b');
+  surface.addColorStop(1,'#122337');
   ctx.fillStyle=surface;
   ctx.fillRect(-width/2,-depth/2,width,depth);
   // Engraved panel joints and recessed fasteners are painted at floor scale.
   const plate=5;
   for(let z=-depth/2;z<depth/2;z+=plate) {
     for(let x=-width/2;x<width/2;x+=plate) {
-      ctx.lineWidth=.065;ctx.strokeStyle='#273238';
+      ctx.lineWidth=.065;ctx.strokeStyle='#0e1c2e';
       ctx.strokeRect(x+.08,z+.08,plate-.16,plate-.16);
-      ctx.lineWidth=.035;ctx.strokeStyle='#63737b';
+      ctx.lineWidth=.035;ctx.strokeStyle='#426887';
       ctx.beginPath();ctx.moveTo(x+.12,z+plate-.12);ctx.lineTo(x+.12,z+.12);ctx.lineTo(x+plate-.12,z+.12);ctx.stroke();
       for(const inset of [.30,plate-.30]) {
         ctx.beginPath();ctx.arc(x+inset,z+inset,.08,0,Math.PI*2);

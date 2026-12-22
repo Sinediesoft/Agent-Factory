@@ -233,6 +233,7 @@ export function createModuleEditor({canvas,camera,modelRoot,getLayout,getFloor,g
   $('wire-view').addEventListener('click',()=>{wide=!wide;following=false;frameEditor(draft,wide,type);$('wire-view').textContent=wide?'看模組':'看全廠';canvas.focus({preventScroll:true});});
   $('wire-trial').addEventListener('click',()=>{const row=rowForPicker();if(row){trial(row);standby();}});
   document.addEventListener('keydown',e=>{
+    if(canvas.closest('[hidden]'))return;
     if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing||e.target.closest('input,select,textarea,[contenteditable="true"]'))return;
     const key=e.key.toUpperCase(),k=Object.keys(catalog).find(k=>catalog[k].key===key);
     if(k&&!e.repeat){if(!start(k))return;cards.get(k).scrollIntoView({block:'nearest'});canvas.focus({preventScroll:true});}

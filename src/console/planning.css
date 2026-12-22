@@ -1,0 +1,77 @@
+.af-planner {
+  min-width:0; display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding:16px; container-type:inline-size;
+  color:var(--muted); background:var(--af-panel); border:1px solid var(--edge); border-radius:10px; font-size:13px;
+}
+.af-planner :is(.plan-tools,.plan-heading,.plan-line,.plan-pieces) {
+  display:flex; align-items:center; flex-wrap:wrap; gap:6px 14px; justify-content:space-between;
+}
+.af-planner .plan-tools>div { margin-right:auto }
+.af-planner h3,.af-planner .plan-heading b { color:var(--ink); font-size:16px }
+.af-planner .plan-tools label { display:flex; align-items:center; gap:8px; min-width:0 }
+.af-planner select { min-width:0; max-width:235px }
+.af-planner .plan-send:enabled { color:#181d24; background:var(--action); border-color:var(--action) }
+.af-planner .plan-send:enabled:hover { filter:brightness(1.12) }
+.af-planner .plan-notice { color:var(--orange) }
+.af-planner :is(.plan-notice,.plan-chart,.plan-cards):empty,.af-planner .plan-cards:empty~.plan-note { display:none }
+.af-planner .plan-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); gap:10px }
+.af-planner .plan-card {
+  display:grid; gap:5px; align-content:start; color:var(--muted); font-weight:500; text-align:left;
+  padding:12px 15px; border-radius:8px; overflow-wrap:anywhere;
+}
+.af-planner .plan-card[aria-pressed="true"] {
+  background:linear-gradient(120deg,#ff995c17,transparent),var(--plate); border-color:var(--action);
+  box-shadow:inset 3px 0 var(--action);
+}
+.af-planner .plan-card .plan-label { color:var(--ink); font-size:14px }
+.af-planner .plan-card strong { color:var(--ink); font:700 32px/1.1 var(--display) }
+.af-planner .plan-card small { color:var(--muted); font:500 12px var(--sans) }
+.af-planner .plan-good { color:var(--green) }
+.af-planner .plan-late { color:var(--orange) }
+.af-planner .plan-gap { max-height:4.1em; overflow:auto; color:var(--body) }
+.af-planner .plan-chart {
+  display:grid; min-width:0; gap:10px; border:1px solid var(--edge); border-radius:8px; padding:14px; background:#0b1522;
+}
+.af-planner .plan-pan { min-width:0; overflow-x:auto; overscroll-behavior-inline:contain; scroll-padding-inline-start:115px }
+.af-planner .plan-grid {
+  display:grid; grid-template-columns:110px minmax(0,1fr); grid-auto-rows:29px; min-width:760px;
+  margin-right:14px; font:12px/1 var(--mono);
+}
+.af-planner .plan-station {
+  position:sticky; left:0; z-index:3; display:flex; align-items:center; background:#0b1522; color:var(--body);
+  padding-right:6px; overflow-wrap:anywhere; border-bottom:1px solid var(--edge);
+}
+.af-planner .plan-axis { display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--edge) }
+.af-planner .plan-axis span { width:0; display:flex; justify-content:center }
+.af-planner .plan-axis span:first-child { justify-content:flex-start }
+.af-planner .plan-lane {
+  position:relative; border-bottom:1px solid #203145;
+  background:linear-gradient(90deg,#2a3d50 1px,transparent 1px) 0 0/var(--interval) 100%;
+}
+.af-planner .plan-lane::after {
+  content:""; position:absolute; inset:-1px auto -1px var(--due); border-left:2px dashed var(--orange); pointer-events:none;
+}
+.af-planner button.plan-bar {
+  position:absolute; inset-block:4px; min-height:0; min-width:2px; padding:0; border:0; border-radius:3px;
+  background:var(--piece); box-shadow:none;
+}
+.af-planner button.plan-bar:is(:hover,:focus-visible,[aria-pressed="true"]) {
+  z-index:1; outline:2px solid white; outline-offset:1px; background:var(--piece);
+}
+.af-planner .plan-pieces { justify-content:flex-start; font:12px/1.5 var(--mono); color:var(--body) }
+.af-planner .plan-pieces span::before {
+  content:""; display:inline-block; width:10px; height:10px; margin-right:6px; border-radius:2px; background:var(--piece);
+}
+.af-planner .plan-detail { border-top:1px solid var(--edge); padding-top:9px; color:var(--ink); overflow-wrap:anywhere }
+.af-planner .plan-note { font-size:12px }
+@container (max-width:660px) {
+  .af-planner .plan-tools>div { flex-basis:100% }
+  .af-planner .plan-tools { justify-content:flex-start }
+  .af-planner .plan-chart { padding:10px }
+}
+@container (max-width:430px) {
+  .af-planner .plan-tools label { width:100%; justify-content:space-between }
+  .af-planner .plan-card { grid-template-columns:1fr auto; gap:2px 8px; align-items:center; padding:9px 12px }
+  .af-planner .plan-card .plan-line:nth-child(3) { grid-area:1/2/3; display:grid; justify-items:end; gap:1px }
+  .af-planner .plan-card>span:last-child { grid-column:1/-1 }
+  .af-planner .plan-card strong { font-size:26px }
+}

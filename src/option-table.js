@@ -66,12 +66,13 @@ export function mountOptionTable({ getDraft, onPick, storage = sessionStorage })
 
   function sync() {
     $('option-panel').dataset.empty = String(!comparison);
-    if (!comparison) { body.replaceChildren(); advice.textContent = ''; status.textContent = '還沒有比較。請 Hermes 比較方案，結果會列在這裡。'; return; }
+    if (!comparison) { body.replaceChildren(); advice.textContent = ''; status.textContent = '從上方試排送入方案，或請 Hermes 比較方案。'; return; }
     const draft = getDraft(), fresh = comparison.planId === planId(draft);
+    if (!fresh) pending = null;
     const rows = comparison.order.map(i => comparison.rows.find(r => r.index === i));
     body.replaceChildren(...rows.map(row => cells(row, fresh)));
     advice.textContent = comparison.recommendation.text;
-    status.textContent = picked ? `已選用「${picked}」，檢查草稿後按 3D 畫面上的套用按鈕。`
+    status.textContent = picked ? `已選用「${picked}」，檢查草稿後按上方的「儲存套用」。`
       : fresh ? `比較的是草稿 r${draft.revision}。★ 是推薦。` : '草稿在比較之後改過了，這份比較已經失效，請重新比較。';
     confirmBox.hidden = !pending;
     if (pending) {

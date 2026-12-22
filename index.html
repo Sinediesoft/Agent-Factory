@@ -3,228 +3,204 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#252b2c">
+  <meta name="theme-color" content="#101c2b">
   <title>Agent Factory · 產線控制台</title>
-  <link rel="stylesheet" href="/src/style.css">
+  <link rel="stylesheet" href="/src/console/console.css">
+  <link rel="stylesheet" href="/src/console/planning.css">
+  <link rel="stylesheet" href="/src/console/floor.css">
+  <link rel="stylesheet" href="/src/console/quality.css">
 </head>
-<body data-run="ready">
+<body data-run="ready" data-view="A">
   <header class="topbar">
     <div class="topbar-inner">
       <a class="mark" href="#command" aria-label="Agent Factory 產線控制台">
-        <span class="mark-icon" aria-hidden="true"></span>
-        <span class="wordmark"><strong>AGENT FACTORY</strong><small>SIMULATION LAB</small></span>
+        <svg width="36" height="36" viewBox="0 0 40 40" aria-hidden="true" fill="currentColor">
+          <path d="M2 30 16 5H24L10 30ZM13 30 26 7 38 30H30L26 21 21 30Z"/>
+          <path d="M2 33H38V36H2Z" opacity=".45"/>
+        </svg>
+        <b>AGENT <span>FACTORY</span></b>
       </a>
-      <nav class="main-nav" aria-label="頁面導覽">
-        <a href="#command" aria-current="location">控制台</a><a href="#telemetry">運行資料</a><a href="#mission">工單配方</a>
+      <nav class="main-nav" aria-label="工作頁面">
+        <a data-view="A" href="#command" aria-current="page"><b>A</b>數位中控</a>
+        <a data-view="B" href="#mission"><b>B</b>排程工坊</a>
+        <a data-view="C" href="#blueprint"><b>C</b>工程藍圖</a>
+        <a data-view="D" href="#vision"><b>D</b>視覺品管</a>
+        <a data-view="E" href="#wall"><b>E</b>現場看板</a>
       </nav>
-      <div class="top-status"><i class="live-dot" aria-hidden="true"></i><span id="run-status">準備回放</span></div>
-      <a class="outline-link" href="./factory-agent-proposal.html" target="_blank" rel="noopener">企劃書 ↗</a>
+      <a class="top-status" href="#telemetry" title="查看運行資料"><i class="live-dot" aria-hidden="true"></i><span id="run-status">準備回放</span></a>
     </div>
   </header>
 
   <main class="shell">
-    <section class="centerpanel" id="command" aria-labelledby="command-title">
-      <header class="scene-header">
-        <div class="command-title">
-          <a class="work-order-link" href="#mission"><span>工單</span> <b id="work-order-id">PHONE-MOLD-6</b> ↘</a>
-          <h1 id="command-title">產線控制台</h1>
-          <div class="plant-meta"><span id="scene-machine-count">8 台設備</span><i></i><span id="arm-count">2 支手臂</span><i></i><span id="rail-count">共軌路網</span></div>
-          <div class="order-controls">
-            <label for="order-select">規劃訂單</label><select id="order-select"></select>
-            <button type="button" id="showcase-start">▶ 三單連續展示</button>
-            <select id="showcase-planner" aria-label="由誰規劃" hidden><option value="hermes">由 Hermes 規劃</option><option value="script">工具腳本代替 Hermes（開發）</option></select>
-          </div>
-        </div>
-        <img class="arm-elevation" src="./arm-elevation.webp" width="1000" height="380" alt="共軌機械手臂側視圖">
-        <div class="scoreboard" aria-label="工單回放儀表">
-          <div class="playback-gauge" id="playback-gauge" role="meter" aria-label="回放進度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0%" title="回放進度">
-            <div class="gauge-face" aria-hidden="true"><i></i><b id="gauge-value">0%</b></div>
-          </div>
-          <div class="score score-clock"><span>模擬時間</span><strong id="clock-big">00:00:00</strong></div>
-          <div class="score"><span>成品入庫</span><strong><b id="metric-done">0</b><small>/ <span id="piece-goal">6</span></small></strong></div>
-          <div class="score"><span>工序完成</span><strong><b id="metric-steps">0</b><small>/ <span id="step-goal">42</span></small></strong></div>
-        </div>
-      </header>
-
-      <div class="console">
-        <div class="scene-workspace">
-          <div class="theatre">
-            <div class="scene-focus" aria-label="3D 場景視角">
-              <div class="view-switch" role="group" aria-label="攝影機視角">
-                <button type="button" id="edit-mode-btn" aria-pressed="false" disabled><span class="edit-icon" aria-hidden="true">✎</span>編輯</button>
-                <button type="button" id="global-view-btn" aria-pressed="false"><i class="view-icon field-icon" aria-hidden="true"></i>全局檢視</button>
-                <button type="button" id="monitor-mode-btn" aria-pressed="false"><i class="view-icon camera-icon" aria-hidden="true"></i>機外監視</button>
-                <button type="button" id="monitor-inside-mode-btn" aria-pressed="false"><i class="view-icon interior-icon" aria-hidden="true"></i>機內監視</button>
-              </div>
-              <div class="trial-controls">
-                <select id="cnc-trial-station" aria-label="試播機台或手臂"></select>
-                <button id="cnc-shell-demo" type="button" aria-pressed="false" disabled>上下料試播</button>
-              </div>
-            </div>
-            <div class="monitor-controls" id="monitor-controls" hidden>
-              <div class="monitor-toolbar-row">
-                <strong>模擬監視</strong>
-                <div class="monitor-view-switch" role="group" aria-label="監視視角">
-                  <button type="button" id="monitor-inside" class="active" aria-pressed="true">機內全景</button>
-                  <button type="button" id="monitor-outside" aria-pressed="false">機外工作區</button>
-                </div>
-                <label for="monitor-zone">工作區</label><select id="monitor-zone"></select>
-                <span class="monitor-target-control" id="monitor-target-control"><label for="monitor-target">機台</label><select id="monitor-target"></select></span>
-                <button class="monitor-demo-btn" id="monitor-demo-btn" type="button">▶ 工序動畫演示</button>
-              </div>
-              <div class="monitor-size-control">
-                <label for="monitor-size">監視畫面</label><input id="monitor-size" type="range" min="65" max="100" step="5" value="85">
-                <output id="monitor-size-value" for="monitor-size">85%</output>
-              </div>
-            </div>
-            <div class="showcase-bar" id="showcase-bar" role="region" aria-label="三單連續展示" hidden>
-              <ol class="showcase-steps" id="showcase-steps"></ol>
-              <p class="showcase-text" role="status"><b id="showcase-phase">規劃中</b><span id="showcase-detail"></span></p>
-              <div class="showcase-timer"><span id="showcase-timer-label">換線計時</span><strong id="showcase-timer">00:00</strong><small id="showcase-timer-note"></small></div>
-              <button type="button" id="showcase-retry" hidden>重新規劃</button>
-              <button type="button" id="showcase-export" hidden title="把這一輪的計時、核帳、布局與延遲寫進 .local/evidence/">匯出這一輪</button>
-              <small class="showcase-export-note" id="showcase-export-note" role="status"></small>
-              <button type="button" id="showcase-stop">結束展示</button>
-            </div>
-            <div class="production-bar" id="production-bar" role="region" aria-label="正式批次" data-status="none">
-              <div class="production-id"><span>正式批次</span><b id="production-id">—</b><em id="production-status">沒有批次</em></div>
-              <p class="production-text" id="production-text" role="status"></p>
-              <button type="button" id="production-start" class="primary" hidden>▶ 開始生產</button>
-              <button type="button" id="production-new" hidden>再生產一批</button>
-              <select id="production-history" aria-label="歷史批次"></select>
-              <div class="scenario-buttons" id="production-scenario" role="group" aria-label="情境"></div>
-            </div>
-            <section class="stop-panel" id="stop-panel" role="alertdialog" aria-label="停線處置" hidden>
-              <dl class="stop-facts" id="stop-facts"></dl>
-              <div class="stop-form">
-                <label>操作人<input id="stop-operator" autocomplete="off" maxlength="40"></label>
-                <label class="stop-note">理由<input id="stop-note" autocomplete="off" maxlength="200" placeholder="人工放行必填；終止時記為終止原因"></label>
-              </div>
-              <div class="stop-actions">
-                <button type="button" id="stop-reread">重新辨識</button>
-                <button type="button" id="stop-replace">換件</button>
-                <button type="button" id="stop-retry">重試 MES</button>
-                <button type="button" id="stop-release">人工放行</button>
-                <button type="button" id="stop-isolate">隔離並重排</button>
-                <button type="button" id="stop-resume" class="primary">恢復生產</button>
-                <button type="button" id="stop-terminate" class="danger">終止批次</button>
-                <button type="button" id="stop-analyze" class="analyze" hidden>請 Hermes 分析</button>
-              </div>
-              <ol class="stop-log" id="stop-log" aria-label="處置紀錄"></ol>
-            </section>
-            <p class="save-warning" id="save-warning" role="alert" hidden><span id="save-warning-text"></span><button type="button" id="save-retry">重試儲存</button></p>
-            <div class="scene-well">
-              <div class="scene-wrap" id="scene-wrap">
-                <canvas id="scene" tabindex="0" aria-label="3D 產線，編輯時可用方向鍵移動機台"></canvas>
-                <div class="monitor-feed-badge" id="monitor-feed-badge" hidden><span>SIM CAM</span><strong id="monitor-feed-name">—</strong><small id="monitor-feed-status">模擬監視</small></div>
-                <figure class="vision-pip" id="vision-pip" hidden aria-label="最近一次辨識截圖">
-                  <div class="vision-pip-frame"><img id="vision-pip-img" alt="送去辨識的截圖" hidden><svg id="vision-pip-marks" hidden aria-hidden="true"></svg><p class="vision-pip-empty" id="vision-pip-empty"></p></div>
-                  <figcaption><i class="vision-light" aria-hidden="true"></i><b id="vision-pip-caption"></b><span class="vision-pip-lines" id="vision-pip-lines"></span></figcaption>
-                </figure>
-                <div class="machining-hud" id="machining-hud" hidden><div><strong id="machining-hud-title">工序動畫</strong><span id="machining-hud-progress">0%</span></div><div class="machining-hud-track"><i id="machining-hud-fill"></i></div></div>
-                <div class="draft-actions" id="draft-actions" role="group" aria-label="草稿" hidden>
-                  <div class="draft-text"><b id="draft-state">草稿</b><small id="draft-note" role="status"></small><small id="draft-diff" class="draft-diff" hidden></small></div>
-                  <button type="button" id="draft-discard">捨棄</button><button type="button" id="draft-apply">儲存套用</button>
-                </div>
-                <div class="scene-overlay"><span>點機台看機內 · 拖曳旋轉 · 滾輪縮放</span><span id="scene-tick">T + 00:00:00</span></div>
-                <div id="labels"></div>
-              </div>
-            </div>
-            <div class="field-strip">
-              <div class="legend" aria-label="軌道圖例"><span><i class="key blue"></i>主環</span><span><i class="key yellow"></i>支軌</span><span><i class="key violet"></i>區內環</span></div>
-              <div class="scene-scale-control" id="scene-scale-control">
-                <label for="model-scale">模型比例</label><input id="model-scale" type="range" min="70" max="200" step="5" value="110">
-                <output id="model-scale-value" for="model-scale">110%</output>
-              </div>
-            </div>
-          </div>
-
-          <aside class="wire-palette" aria-labelledby="catalog-title">
-            <div class="palette-heading"><i class="catalog-icon" aria-hidden="true"></i><h2 id="catalog-title">模組型錄</h2></div>
-            <div class="catalog-groups" role="group" aria-label="模組分類">
-              <button type="button" data-family="machine" aria-pressed="true">機台</button><button type="button" data-family="robot" aria-pressed="false">手臂</button><button type="button" data-family="rail" aria-pressed="false">軌道</button><button type="button" data-family="fixture" aria-pressed="false">設備</button>
-            </div>
-            <details open class="vendor"><summary id="catalog-brand">FANUC</summary><div class="catalog-grid" id="module-cards"></div></details>
-            <p class="catalog-hint">拖入場景或按快捷鍵。要新增模組，請在「配置對象」選「＋ 新增」。</p>
-            <label for="wire-instance">配置對象</label><select id="wire-instance" disabled><option>WIRE-01</option></select>
-            <figure class="tactical-map">
-              <figcaption><span>手臂定位圖</span><span class="map-key" id="map-key"><i class="r1"></i>R1 <i class="r2"></i>R2</span></figcaption>
-              <canvas id="rail-map" width="256" height="124" role="img" aria-label="廠區軌道平面圖，顯示機台與手臂在目前模擬時間的位置"></canvas>
-            </figure>
-            <a class="wire-help" href="./wire-layout-demo.webm" target="_blank" rel="noopener"><span aria-hidden="true">▷</span> 線割操作示範 ↗</a>
-          </aside>
-        </div>
-
-        <div class="command-dock">
-          <section class="wire-editor" aria-label="模組布局編輯">
-            <div class="placement-readout">
-              <div class="orientation-dial" id="wire-dial" aria-hidden="true"><i></i></div>
-              <div class="placement-data"><div class="wire-heading"><h2 id="placement-title">模組定位</h2><output id="wire-position" aria-label="模組位置與朝向"></output><button type="button" id="wire-trial" disabled>▷ 試播上下料</button></div>
-              <p id="wire-status" role="status">載入模組中…</p></div>
-            </div>
-            <div id="wire-tools" hidden>
-              <div class="wire-options">
-                <div class="wire-angles" role="group" aria-label="模組朝向"><span>朝向</span>
-                  <button type="button" data-turn="0">0°</button><button type="button" data-turn="1">90°</button><button type="button" data-turn="2">180°</button><button type="button" data-turn="3">270°</button>
-                </div>
-                <div class="wire-docks" role="group" aria-label="移到接面"><label for="joint-target">接面</label><select id="joint-target"></select><button type="button" id="locate-joint">定位</button><button type="button" data-socket="A">停靠位 A</button><button type="button" data-socket="B">停靠位 B</button></div>
-              </div>
-              <div class="wire-decide"><small>點地板定位 · 方向鍵微調 · R 轉 90°</small><button type="button" id="wire-view">看全廠</button><button type="button" id="wire-cancel">取消 <kbd>Esc</kbd></button><button type="button" id="wire-confirm" disabled>確定部署 <kbd>↵</kbd></button></div>
-            </div>
-          </section>
-          <section class="transport" aria-label="模擬回放">
-            <div class="controls">
-              <button id="play-btn" class="primary">▶ 開始回放</button>
-              <button id="reset-btn" class="icon-btn" title="回到起點" aria-label="回到起點">↺</button>
-              <label class="speed">倍率 <select id="speed-select"><option value="2">2×</option><option value="30">30×</option><option value="60">60×</option><option value="120" selected>120×</option><option value="600">600×</option><option value="1800">1800×</option></select></label>
-            </div>
-            <div class="scrub"><input id="seek" type="range" min="0" max="100" value="0" aria-label="模擬時間"><div class="time-labels"><span id="time-current">00:00:00</span><span id="time-end">—</span></div></div>
-          </section>
-        </div>
+    <header class="work-header">
+      <div>
+        <span id="page-caption">LINE OVERVIEW</span>
+        <h1 id="command-title" tabindex="-1">產線總覽</h1>
       </div>
+      <div class="context">
+        <span id="scene-source"></span>
+        <a class="work-order-link" href="#mission"><span>正式工單</span> <b id="work-order-id">PHONE-MOLD-6</b> ↗</a>
+      </div>
+      <div class="order-controls">
+        <label for="order-select">規劃訂單</label><select id="order-select"></select>
+        <button type="button" id="showcase-start">▶ 三單連續展示</button>
+        <select id="showcase-planner" aria-label="由誰規劃" hidden><option value="hermes">由 Hermes 規劃</option><option value="script">工具腳本代替 Hermes（開發）</option></select>
+      </div>
+    </header>
+    <div class="showcase-bar" id="showcase-bar" role="region" aria-label="三單連續展示" hidden>
+      <ol class="showcase-steps" id="showcase-steps"></ol>
+      <p class="showcase-text" role="status"><b id="showcase-phase">規劃中</b><span id="showcase-detail"></span></p>
+      <div class="showcase-timer"><span id="showcase-timer-label">換線計時</span><strong id="showcase-timer">00:00</strong><small id="showcase-timer-note"></small></div>
+      <button type="button" id="showcase-retry" hidden>重新規劃</button>
+      <button type="button" id="showcase-export" hidden title="把這一輪的計時、核帳、布局與延遲寫進 .local/evidence/">匯出這一輪</button>
+      <small class="showcase-export-note" id="showcase-export-note" role="status"></small>
+      <button type="button" id="showcase-stop">結束展示</button>
+    </div>
+    <div class="production-bar" id="production-bar" role="region" aria-label="正式批次" data-status="none">
+      <div class="production-id"><span>正式批次</span><b id="production-id">—</b><em id="production-status">沒有批次</em></div>
+      <p class="production-text" id="production-text" role="status"></p>
+      <button type="button" id="production-start" class="primary" hidden>▶ 開始生產</button>
+      <button type="button" id="production-new" hidden>再生產一批</button>
+      <select id="production-history" aria-label="歷史批次"></select>
+      <div class="scenario-buttons" id="production-scenario" role="group" aria-label="情境"></div>
+    </div>
+    <section class="stop-panel" id="stop-panel" role="alertdialog" aria-label="停線處置" hidden>
+      <dl class="stop-facts" id="stop-facts"></dl>
+      <p id="stop-guide" role="status" hidden></p>
+      <div class="stop-form">
+        <label>操作人<input id="stop-operator" autocomplete="off" maxlength="40"></label>
+        <label class="stop-note">理由<input id="stop-note" autocomplete="off" maxlength="200" placeholder="人工放行必填；終止時記為終止原因"></label>
+      </div>
+      <div class="stop-actions">
+        <button type="button" id="stop-reread">重新辨識</button>
+        <button type="button" id="stop-replace">換件</button>
+        <button type="button" id="stop-retry">重試 MES</button>
+        <button type="button" id="stop-release">人工放行</button>
+        <button type="button" id="stop-isolate">隔離並重排</button>
+        <button type="button" id="stop-resume" class="primary">恢復生產</button>
+        <button type="button" id="stop-terminate" class="danger">終止批次</button>
+        <button type="button" id="stop-analyze" class="analyze" hidden>請 Hermes 分析</button>
+      </div>
+      <ol class="stop-log" id="stop-log" aria-label="處置紀錄"></ol>
     </section>
+    <p class="save-warning" id="save-warning" role="alert" hidden><span id="save-warning-text"></span><button type="button" id="save-retry">重試儲存</button></p>
+    <div class="draft-actions" id="draft-actions" role="group" aria-label="草稿" hidden>
+      <div class="draft-text"><b id="draft-state">草稿</b><small id="draft-note" role="status"></small><small id="draft-diff" class="draft-diff" hidden></small></div>
+      <a href="#command">檢視 3D ↗</a>
+      <button type="button" id="draft-discard">捨棄</button><button type="button" id="draft-apply">儲存套用</button>
+    </div>
 
-    <section id="telemetry" class="data-section" aria-labelledby="telemetry-title">
-      <header class="section-heading"><h2 id="telemetry-title">運行資料</h2><span aria-hidden="true"></span></header>
-      <div class="intel-grid">
-        <section class="panel production-orders" aria-labelledby="production-orders-title">
-          <div class="dashboard-heading"><h3 id="production-orders-title">產線訂單</h3><span id="order-count" class="dashboard-count">0 筆</span></div>
-          <div id="order-list" class="order-list"></div><div id="order-machine-map" class="order-machine-map" aria-label="機台訂單分布"></div>
-        </section>
+    <section data-pages="A" class="centerpanel" id="command" aria-labelledby="command-title">
+      <div class="metrics" aria-label="3D 場景回放儀表">
+        <div><span>工序進度</span><strong><b id="metric-steps">0</b><small>/ <span id="step-goal">42</span></small></strong>
+          <div id="playback-gauge" role="meter" aria-label="回放進度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0%" title="回放進度"><b id="gauge-value">0%</b></div>
+        </div>
+        <div><span>成品入庫</span><strong><b id="metric-done">0</b><small>/ <span id="piece-goal">6</span> 件</small></strong></div>
+        <div><span>運行機台</span><strong><b id="machines-running">0</b><small>/ <span id="machine-total">8</span> 台</small></strong></div>
+        <div><span>模擬時間</span><strong id="clock-big">00:00:00</strong></div>
+        <div><span>預計完工</span><strong><b id="scene-finish">—</b><small>分</small></strong></div>
+        <div><span id="scene-due">交期</span><strong id="scene-margin">—</strong></div>
+      </div>
+      <div class="scene-workspace">
+        <div class="theatre">
+          <div class="scene-focus" aria-label="3D 場景視角">
+            <div class="view-switch" role="group" aria-label="攝影機視角">
+              <button type="button" id="edit-mode-btn" aria-pressed="false" disabled><span class="edit-icon" aria-hidden="true">✎</span>編輯</button>
+              <button type="button" id="global-view-btn" aria-pressed="false"><i class="view-icon field-icon" aria-hidden="true"></i>全局檢視</button>
+              <button type="button" id="monitor-mode-btn" aria-pressed="false"><i class="view-icon camera-icon" aria-hidden="true"></i>機外監視</button>
+              <button type="button" id="monitor-inside-mode-btn" aria-pressed="false"><i class="view-icon interior-icon" aria-hidden="true"></i>機內監視</button>
+            </div>
+            <div class="trial-controls">
+              <select id="cnc-trial-station" aria-label="試播機台或手臂"></select>
+              <button id="cnc-shell-demo" type="button" aria-pressed="false" disabled>上下料試播</button>
+            </div>
+          </div>
+          <div class="monitor-controls" id="monitor-controls" hidden>
+            <div class="monitor-toolbar-row">
+              <strong>模擬監視</strong>
+              <div class="monitor-view-switch" role="group" aria-label="監視視角">
+                <button type="button" id="monitor-inside" class="active" aria-pressed="true">機內全景</button>
+                <button type="button" id="monitor-outside" aria-pressed="false">機外工作區</button>
+              </div>
+              <label for="monitor-zone">工作區</label><select id="monitor-zone"></select>
+              <span class="monitor-target-control" id="monitor-target-control"><label for="monitor-target">機台</label><select id="monitor-target"></select></span>
+              <button class="monitor-demo-btn" id="monitor-demo-btn" type="button">▶ 工序動畫演示</button>
+            </div>
+            <div class="monitor-size-control">
+              <label for="monitor-size">監視畫面</label><input id="monitor-size" type="range" min="65" max="100" step="5" value="85">
+              <output id="monitor-size-value" for="monitor-size">85%</output>
+            </div>
+          </div>
+          <div class="scene-well">
+            <div class="scene-wrap" id="scene-wrap">
+              <canvas id="scene" tabindex="0" aria-label="3D 產線，編輯時可用方向鍵移動機台"></canvas>
+              <div class="monitor-feed-badge" id="monitor-feed-badge" hidden><span>SIM CAM</span><strong id="monitor-feed-name">—</strong><small id="monitor-feed-status">模擬監視</small></div>
+              <figure class="vision-pip" id="vision-pip" hidden aria-label="最近一次辨識截圖">
+                <div class="vision-pip-frame"><img id="vision-pip-img" alt="送去辨識的截圖" hidden><svg id="vision-pip-marks" hidden aria-hidden="true"></svg><p class="vision-pip-empty" id="vision-pip-empty"></p></div>
+                <figcaption><i class="vision-light" aria-hidden="true"></i><b id="vision-pip-caption"></b><span class="vision-pip-lines" id="vision-pip-lines"></span></figcaption>
+              </figure>
+              <div class="machining-hud" id="machining-hud" hidden><div><strong id="machining-hud-title">工序動畫</strong><span id="machining-hud-progress">0%</span></div><div class="machining-hud-track"><i id="machining-hud-fill"></i></div></div>
+              <div class="scene-overlay"><span>點機台看機內 · 拖曳旋轉 · 滾輪縮放</span><span id="scene-tick">T + 00:00:00</span></div>
+              <div id="labels"></div>
+            </div>
+          </div>
+          <div class="field-strip">
+            <div class="legend" aria-label="軌道圖例"><span><i class="key blue"></i>主環</span><span><i class="key yellow"></i>支軌</span><span><i class="key violet"></i>區內環</span></div>
+            <div class="scene-scale-control" id="scene-scale-control">
+              <label for="model-scale">模型比例</label><input id="model-scale" type="range" min="70" max="200" step="5" value="110">
+              <output id="model-scale-value" for="model-scale">110%</output>
+            </div>
+            <a href="#mission">比較排程 →</a>
+          </div>
+        </div>
+
+        <aside class="wire-palette" aria-labelledby="catalog-title">
+          <div class="palette-heading"><i class="catalog-icon" aria-hidden="true"></i><h2 id="catalog-title">模組型錄</h2></div>
+          <div class="catalog-groups" role="group" aria-label="模組分類">
+            <button type="button" data-family="machine" aria-pressed="true">機台</button><button type="button" data-family="robot" aria-pressed="false">手臂</button><button type="button" data-family="rail" aria-pressed="false">軌道</button><button type="button" data-family="fixture" aria-pressed="false">設備</button>
+          </div>
+          <details open class="vendor"><summary id="catalog-brand">FANUC</summary><div class="catalog-grid" id="module-cards"></div></details>
+          <p class="catalog-hint">拖入場景或按快捷鍵。要新增模組，請在「配置對象」選「＋ 新增」。</p>
+          <label for="wire-instance">配置對象</label><select id="wire-instance" disabled><option>WIRE-01</option></select>
+          <a class="wire-help" href="./wire-layout-demo.webm" target="_blank" rel="noopener"><span aria-hidden="true">▷</span> 線割操作示範 ↗</a>
+        </aside>
         <section class="panel station-panel" aria-labelledby="station-title">
-          <div class="dashboard-heading"><h3 id="station-title">機台狀態</h3></div>
-          <div class="machine-light-legend"><span><i class="machine-light green"></i>運行</span><span><i class="machine-light orange"></i>待收料</span><span><i class="machine-light red"></i>異常</span></div>
+          <div class="dashboard-heading">
+            <h2 id="station-title"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2 2h5v5H2z M11 2h5v5h-5z M2 11h5v5H2z M11 11h5v5h-5z"/></svg>機台狀態</h2>
+            <span>狀態　　　　 工件</span>
+          </div>
           <div class="machine-status-list" id="machine-status-list"></div>
+          <div class="machine-light-legend"><span><i class="machine-light green"></i>運行</span><span><i class="machine-light orange"></i>待收料／待確認</span><span><i class="machine-light red"></i>異常</span></div>
         </section>
-        <section class="panel stock-panel" aria-labelledby="stock-title">
-          <div class="dashboard-heading"><h3 id="stock-title">庫存與搬運</h3></div>
-          <div class="stock-list" id="stock-list"></div><div id="arms-list" class="arms-list"></div>
-        </section>
-        <section class="panel gantt-wrap" aria-labelledby="gantt-title">
-          <div class="gantt-title"><h3 id="gantt-title">事件驅動排程</h3><div class="gantt-legend"><span><i class="pill travel"></i>移動</span><span><i class="pill process"></i>加工／品檢</span><span><i class="pill plan"></i>預排（批次）</span><span><i class="pill dwell"></i>交接台停放</span><span><i class="pill rec match"></i>辨識一致</span><span><i class="pill rec mismatch"></i>錯件</span><span><i class="pill rec warn"></i>無法確認</span><span><i class="pill rec pending"></i>等結果</span><span><i class="pill mes"></i>MES 確認</span><span><i class="pill mes pending"></i>待確認</span><span><i class="pill divider"></i>改排生效</span><span><i class="pill cancelled"></i>取消（隔離）</span></div></div><div id="gantt" class="gantt"></div>
-        </section>
-        <section class="panel fault-panel" aria-labelledby="fault-panel-title">
-          <div class="dashboard-heading"><h3 id="fault-panel-title">機台故障碼</h3><span id="fault-count" class="dashboard-count">0 台</span></div>
-          <div id="fault-list" class="fault-list" role="status" aria-live="polite"></div>
-          <h3 class="with-gap">事件追溯</h3><div id="event-list" class="event-list"></div>
-        </section>
-        <section class="panel piece-panel" id="piece-panel" aria-labelledby="piece-title">
-          <div class="dashboard-heading"><h3 id="piece-title">工件履歷</h3><span class="dashboard-count">點甘特圖的加工色條</span></div>
-          <div id="piece-chips" class="piece-chips" aria-label="工件"></div>
-          <div id="piece-history" class="piece-history" aria-live="polite"></div>
-        </section>
-        <section class="panel recognition-panel" aria-labelledby="recognition-title">
-          <div class="dashboard-heading"><h3 id="recognition-title">辨識統計</h3></div>
-          <div id="recognition-stats" class="recognition-stats"></div>
-          <h3 class="with-gap">異常紀錄</h3><ol id="batch-exceptions" class="batch-exceptions" aria-label="這一批的異常與處置"></ol>
-          <h3 class="with-gap">MES 連線</h3><div id="mes-link" class="mes-link" role="status"></div>
-          <div id="replica-link" class="mes-link replica-link" role="status"></div>
-        </section>
+      </div>
+      <section class="wire-editor" aria-label="模組布局編輯">
+        <div class="placement-readout">
+          <div class="orientation-dial" id="wire-dial" aria-hidden="true"><i></i></div>
+          <div class="placement-data"><div class="wire-heading"><h2 id="placement-title">模組定位</h2><output id="wire-position" aria-label="模組位置與朝向"></output><button type="button" id="wire-trial" disabled>▷ 試播上下料</button></div>
+          <p id="wire-status" role="status">載入模組中…</p></div>
+        </div>
+        <div id="wire-tools" hidden>
+          <div class="wire-options">
+            <div class="wire-angles" role="group" aria-label="模組朝向"><span>朝向</span>
+              <button type="button" data-turn="0">0°</button><button type="button" data-turn="1">90°</button><button type="button" data-turn="2">180°</button><button type="button" data-turn="3">270°</button>
+            </div>
+            <div class="wire-docks" role="group" aria-label="移到接面"><label for="joint-target">接面</label><select id="joint-target"></select><button type="button" id="locate-joint">定位</button><button type="button" data-socket="A">停靠位 A</button><button type="button" data-socket="B">停靠位 B</button></div>
+          </div>
+          <div class="wire-decide"><small>點地板定位 · 方向鍵微調 · R 轉 90°</small><button type="button" id="wire-view">看全廠</button><button type="button" id="wire-cancel">取消 <kbd>Esc</kbd></button><button type="button" id="wire-confirm" disabled>確定部署 <kbd>↵</kbd></button></div>
+        </div>
+      </section>
+      <div class="scene-meta">
+        <div class="plant-meta"><span id="scene-machine-count">8 台設備</span><i></i><span id="arm-count">2 支手臂</span><i></i><span id="rail-count">共軌路網</span></div>
+        <a href="#telemetry">運行資料 ↓</a><a href="#vision">辨識與 MES →</a>
       </div>
     </section>
 
-    <section id="mission" class="data-section leftpanel" aria-labelledby="mission-title">
-      <header class="section-heading"><h2 id="mission-title">工單配方</h2><span aria-hidden="true"></span></header>
+    <section data-pages="B" id="mission" hidden class="data-section leftpanel" aria-labelledby="mission-title">
+      <nav class="work-links" aria-label="規劃工具">
+        <a href="#planning">候選排程</a><a href="#hermes-panel">Hermes 助理</a><a href="#option-panel">方案表</a><a href="#resource-title">場地與庫存</a><a href="#gantt-title">查看運行甘特圖 →</a>
+      </nav>
+      <div id="planning"></div>
+      <header class="section-heading"><h2 id="mission-title">正式工單與規劃工具</h2><span aria-hidden="true"></span></header>
       <div class="mission-grid">
         <section class="panel changeover-panel" id="changeover-panel" aria-labelledby="changeover-title" hidden>
           <div class="dashboard-heading"><h3 id="changeover-title">換線紀錄</h3><span class="dashboard-count" id="changeover-summary"></span></div>
@@ -233,6 +209,7 @@
         </section>
         <section class="panel order-card">
           <div class="card-title"><h3 id="order-title">手機外殼模具工件</h3><b id="order-version">v1.74-cmm-synthetic</b></div>
+          <img class="arm-elevation" src="./arm-elevation.webp" width="1000" height="380" alt="共軌機械手臂側視圖">
           <strong id="order-code">PHONE-MOLD-6</strong><p class="intro">手臂沿共用軌道搬運工件，以 0.1 秒為單位排程。正式布局目前跑 <b id="order-id">SO-001</b>。</p>
           <div class="order-row"><span>工單數量</span><b id="order-quantity">6 件</b></div>
           <div class="order-row"><span>交期</span><b id="order-due">240 分鐘</b></div>
@@ -295,8 +272,71 @@
         </section>
       </div>
     </section>
+
+    <section data-pages="C" id="blueprint" aria-label="工程藍圖" hidden></section>
+    <section data-pages="D" id="vision" aria-label="視覺品管" hidden>
+      <div id="quality"></div>
+      <header class="section-heading"><h2>工件與批次履歷</h2><span aria-hidden="true"></span><a href="#gantt-title">查看甘特圖 →</a></header>
+      <div class="quality-data">
+        <section class="panel piece-panel" id="piece-panel" aria-labelledby="piece-title">
+          <div class="dashboard-heading"><h3 id="piece-title">工件履歷</h3><span class="dashboard-count">點甘特圖的加工色條</span></div>
+          <div id="piece-chips" class="piece-chips" aria-label="工件"></div>
+          <div id="piece-history" class="piece-history" aria-live="polite"></div>
+        </section>
+        <section class="panel recognition-panel" aria-labelledby="recognition-title">
+          <div class="dashboard-heading"><h3 id="recognition-title">辨識統計</h3></div>
+          <div id="recognition-stats" class="recognition-stats"></div>
+          <h3 class="with-gap">異常紀錄</h3><ol id="batch-exceptions" class="batch-exceptions" aria-label="這一批的異常與處置"></ol>
+          <h3 class="with-gap">MES 連線</h3><div id="mes-link" class="mes-link" role="status"></div>
+          <div id="replica-link" class="mes-link replica-link" role="status"></div>
+        </section>
+      </div>
+    </section>
+    <section data-pages="E" id="wall" aria-label="現場看板" hidden></section>
+
+    <section data-pages="ACE" class="transport" aria-label="模擬回放">
+      <div class="controls">
+        <button id="play-btn" class="primary">▶ 開始回放</button>
+        <button id="reset-btn" class="icon-btn" title="回到起點" aria-label="回到起點">↺</button>
+        <label class="speed">倍率 <select id="speed-select"><option value="2">2×</option><option value="30">30×</option><option value="60">60×</option><option value="120" selected>120×</option><option value="600">600×</option><option value="1800">1800×</option></select></label>
+      </div>
+      <div class="scrub"><input id="seek" type="range" min="0" max="100" value="0" aria-label="模擬時間"><div class="time-labels"><span id="time-current">00:00:00</span><span id="time-end">—</span></div></div>
+    </section>
+
+    <section data-pages="A" id="telemetry" class="data-section" aria-labelledby="telemetry-title">
+      <header class="section-heading"><h2 id="telemetry-title">運行資料</h2><span aria-hidden="true"></span><a href="#piece-panel">工件履歷與辨識 →</a></header>
+      <div class="intel-grid">
+        <section class="panel production-orders" aria-labelledby="production-orders-title">
+          <div class="dashboard-heading"><h3 id="production-orders-title">產線訂單</h3><span id="order-count" class="dashboard-count">0 筆</span></div>
+          <div id="order-list" class="order-list"></div><div id="order-machine-map" class="order-machine-map" aria-label="機台訂單分布"></div>
+        </section>
+        <section class="panel stock-panel" aria-labelledby="stock-title">
+          <div class="dashboard-heading"><h3 id="stock-title">庫存與搬運</h3></div>
+          <div class="stock-list" id="stock-list"></div><div id="arms-list" class="arms-list"></div>
+        </section>
+        <section class="panel rail-panel" aria-label="手臂定位圖">
+          <figure class="tactical-map">
+            <figcaption><span>手臂定位圖</span><span class="map-key" id="map-key"><i class="r1"></i>R1 <i class="r2"></i>R2</span></figcaption>
+            <canvas id="rail-map" width="256" height="124" role="img" aria-label="廠區軌道平面圖，顯示機台與手臂在目前模擬時間的位置"></canvas>
+          </figure>
+          <a class="wire-help" href="#blueprint">檢視工程藍圖 →</a>
+        </section>
+        <section class="panel gantt-wrap" aria-labelledby="gantt-title">
+          <div class="gantt-title"><h3 id="gantt-title">事件驅動排程</h3><div class="gantt-legend"><span><i class="pill travel"></i>移動</span><span><i class="pill process"></i>加工／品檢</span><span><i class="pill plan"></i>預排（批次）</span><span><i class="pill dwell"></i>交接台停放</span><span><i class="pill rec match"></i>辨識一致</span><span><i class="pill rec mismatch"></i>錯件</span><span><i class="pill rec warn"></i>無法確認</span><span><i class="pill rec pending"></i>等結果</span><span><i class="pill mes"></i>MES 確認</span><span><i class="pill mes pending"></i>待確認</span><span><i class="pill divider"></i>改排生效</span><span><i class="pill cancelled"></i>取消（隔離）</span></div></div><div id="gantt" class="gantt"></div>
+        </section>
+        <section class="panel fault-panel" aria-labelledby="fault-panel-title">
+          <div class="dashboard-heading"><h3 id="fault-panel-title">機台故障碼</h3><span id="fault-count" class="dashboard-count">0 台</span></div>
+          <div id="fault-list" class="fault-list" role="status" aria-live="polite"></div>
+          <h3 class="with-gap">事件追溯</h3><div id="event-list" class="event-list"></div>
+        </section>
+      </div>
+    </section>
   </main>
-  <footer class="footnote">合成示範資料 · 3D 動作與資源預約同步。幾何與時間供流程驗證，實機工藝、掃掠碰撞與控制器介接仍待驗收。</footer>
+  <footer class="footnote">
+    <span>合成示範資料 · 3D 動作與資源預約同步。幾何與時間供流程驗證，實機工藝、掃掠碰撞與控制器介接仍待驗收。</span>
+    <a href="./studio.html" target="_blank" rel="noopener">五款原型 ↗</a>
+    <a href="./factory-agent-proposal.html" target="_blank" rel="noopener">企劃書 ↗</a>
+  </footer>
   <script type="module" src="/src/app.js"></script>
 </body>
 </html>

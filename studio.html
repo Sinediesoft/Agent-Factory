@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent Factory · 產線看板</title>
+  <link rel="stylesheet" href="/src/studio/studio.css">
+</head>
+<body>
+  <header class="mast">
+    <div class="frame">
+      <div class="brand">
+        <svg width="36" height="36" viewBox="0 0 40 40" aria-hidden="true" fill="currentColor">
+          <path d="M2 30 16 5H24L10 30ZM13 30 26 7 38 30H30L26 21 21 30Z"/>
+          <path d="M2 33H38V36H2Z" opacity=".45"/>
+        </svg>
+        <b>AGENT <span>FACTORY</span></b>
+      </div>
+      <nav aria-label="五款看板介面"></nav>
+      <button id="star" type="button" aria-pressed="false"></button>
+    </div>
+  </header>
+  <main class="frame" id="studio"></main>
+  <footer class="frame"><span id="origin"></span><span id="saved" role="status"></span></footer>
+  <noscript>請開啟 JavaScript 以執行本機產線模擬。</noscript>
+  <script type="module" src="/src/studio/studio.js"></script>
+</body>
+</html>

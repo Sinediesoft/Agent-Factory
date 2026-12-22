@@ -1,0 +1,110 @@
+/* D · 原型與批次使用同一組讀值顏色。所有影像框皆相對於對應的截圖定位。 */
+#quality {
+  --qc-good:#93f4b0;
+  --qc-warn:#ffae72;
+  --qc-edge:#304943;
+  --qc-dim:#a2beb6;
+  --qc-screen:repeating-linear-gradient(90deg,#91a88e66 0 1px,transparent 1px 12px) top/100% 7px no-repeat,
+    radial-gradient(#81d8bc21 1px,transparent 1px) 0 0/18px 18px,#070e0e;
+  color:var(--af-ink);
+}
+#quality .panel {
+  padding:0;
+  background:#132320;
+  border-color:var(--qc-edge);
+  box-shadow:none;
+}
+#quality h2 { font-size:16px; color:var(--af-ink) }
+#quality .qc-head, #quality .panel-title, #quality .qc-inspect {
+  display:flex; align-items:center; flex-wrap:wrap; gap:10px;
+  justify-content:space-between;
+  padding:12px 17px; color:var(--qc-dim);
+}
+#quality .panel-title { border-bottom:1px solid var(--qc-edge) }
+#quality .qc-head { justify-content:flex-start; padding:0 0 12px; gap:10px 18px }
+#quality .qc-head h2 { font-size:20px }
+#quality .qc-origin { margin-left:auto; font-size:12px; overflow-wrap:anywhere }
+#quality .qc-source, #quality .segments, #quality .film { display:flex; gap:7px }
+#quality button { background:#192e2a; color:#cae0da; border-color:#37564c; min-height:36px }
+#quality button:enabled:hover, #quality button[aria-pressed=true] { border-color:var(--qc-good); color:var(--qc-good); background:#203e33 }
+#quality button:disabled { opacity:.55 }
+#quality :is(.segments,.qc-source) [aria-pressed=true] { background:var(--qc-good); color:#12241a }
+#quality .inspect, #quality .qc-batch {
+  display:grid; grid-template-columns:minmax(0,1.4fr) minmax(333px,1fr); gap:var(--gap);
+}
+
+/* 批次及歷史截圖。影像與 SVG 維持相同的縮放。 */
+#quality-pip { display:flex; flex-direction:column; justify-content:center; background:var(--qc-screen) }
+#quality-pip .vision-pip-frame { width:min(100%,620px); margin:auto; background:transparent }
+#quality-pip img { object-fit:contain }
+#quality-pip figcaption { padding:12px 16px; background:#132320; overflow-wrap:anywhere }
+#quality-pip .vision-pip-lines { margin-top:4px; font-size:13px; line-height:1.7 }
+#quality .qc-picker { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; padding:14px }
+#quality .qc-picker button {
+  text-align:left; padding:12px; font:700 14px var(--mono); overflow-wrap:anywhere;
+}
+#quality .qc-picker span { display:block; font:500 12px var(--sans); color:var(--qc-dim); margin-top:5px }
+#quality-pip[data-light=match] b, #quality [data-result=match] span, #quality .good { color:var(--qc-good) }
+#quality-pip[data-light=warn] b, #quality [data-result=unreadable] span, #quality [data-result=low_confidence] span { color:var(--qc-warn) }
+#quality-pip[data-light=mismatch] b, #quality [data-result=mismatch] span { color:var(--red) }
+#quality .qc-inspect { border-top:1px solid var(--qc-edge); font:700 14px var(--mono) }
+#quality .qc-inspect button { color:var(--qc-good) }
+#quality .qc-empty { grid-column:1/-1; padding:30px 18px; color:var(--qc-dim) }
+
+/* P6 驗收影像由三張並排樣本裁切，保留原來的示意框位置。 */
+#quality .scope { display:flex; flex-direction:column }
+#quality .code { font:600 12px var(--mono); color:var(--qc-dim) }
+#quality .scanner { position:relative; display:grid; place-items:center; flex:1; padding:22px 14px 32px; background:var(--qc-screen) }
+#quality .scanner>.code { position:absolute; right:12px; bottom:8px; font-size:10px }
+#quality .sample { position:relative; width:min(94%,460px) }
+#quality .crop { display:block; overflow:hidden; aspect-ratio:320/236 }
+#quality .crop img { display:block; width:300%; max-width:none }
+#quality .roi { position:absolute; border:2px solid currentColor; top:19%; left:17%; width:38%; height:23%; color:#ff895e }
+#quality .roi b { position:absolute; bottom:100%; left:-2px; background:#ff895e; color:#26100a; padding:3px 8px; white-space:nowrap; font:700 12px var(--mono) }
+#quality .dm { top:44%; left:15%; width:60%; height:38%; color:var(--qc-good) }
+#quality .dm b { background:var(--qc-good); color:#12241a; top:100%; bottom:auto }
+#quality .film { padding:12px }
+#quality .film button { display:flex; align-items:center; justify-content:center; flex:1; gap:10px; padding:7px; min-width:0 }
+#quality .film button span { text-align:left }
+#quality .film button small { display:block; font-size:11px }
+#quality .film .crop { width:clamp(50px,5vw,66px) }
+#quality .inspection-side { display:grid; gap:var(--gap) }
+#quality .late { color:#ff9476 }
+#quality .flag { padding:3px 8px; font-size:12px; background:#4d291e; border-radius:4px }
+#quality .details { display:grid; grid-template-columns:auto 1fr; align-items:center; gap:13px; margin:0; padding:16px 18px }
+#quality .details dt, #quality .decision p, #quality .benchmarks span, #quality small { color:var(--qc-dim) }
+#quality .details dd { text-align:right; margin:0; font:600 14px var(--mono) }
+#quality .decision p { font-size:13px; padding:0 18px 16px }
+#quality .levels { padding-bottom:12px }
+#quality .segments { margin:14px 16px 9px }
+#quality .segments button { flex:1; padding:7px 3px }
+#quality .level { display:grid; grid-template-columns:24px 1fr 55px; gap:12px; align-items:center; margin:0 18px; height:28px; font:600 13px var(--mono) }
+#quality .level b:last-child { text-align:right }
+#quality .level span { background:var(--qc-edge); height:8px }
+#quality .level i { display:block; background:var(--qc-good); height:100% }
+#quality .benchmarks { grid-column:1/-1; display:grid; grid-template-columns:repeat(6,1fr); padding:16px 0 }
+#quality .benchmarks h2 { align-self:center }
+#quality .benchmarks h2 small { display:block; font-size:12px; margin-top:5px }
+#quality .benchmarks>* { padding:0 clamp(10px,1.3vw,20px) }
+#quality .benchmarks div { border-left:1px solid var(--qc-edge) }
+#quality .benchmarks div b { display:block; font:700 30px var(--display) }
+#quality .benchmarks div small { font:600 14px var(--mono) }
+#quality .benchmarks span { font-size:13px }
+@media (max-width:1000px) {
+  #quality .benchmarks { grid-template-columns:repeat(3,1fr); row-gap:16px }
+  #quality .film button { gap:6px }
+}
+@media (max-width:830px) {
+  #quality .inspect, #quality .qc-batch { grid-template-columns:minmax(0,1fr) }
+  #quality .inspection-side { grid-template-columns:1fr 1fr }
+  #quality .qc-origin { width:100% }
+}
+@media (max-width:660px) {
+  #quality .inspection-side { grid-template-columns:minmax(0,1fr) }
+  #quality .benchmarks { grid-template-columns:1fr 1fr }
+  #quality .benchmarks>* { padding-inline:14px }
+  #quality .film button { flex-direction:column }
+  #quality .film button span { text-align:center }
+  #quality .film .crop { width:min(68px,100%) }
+  #quality .qc-head { gap:8px 10px }
+}

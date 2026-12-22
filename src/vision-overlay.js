@@ -75,10 +75,10 @@ const svgEl = (tag, attrs) => {
 };
 
 // model()：目前要畫的 overlayModel（null 時藏起來）
-export function mountVisionPip({ model }) {
-  const $ = id => document.getElementById(id);
-  const root = $('vision-pip'), img = $('vision-pip-img'), marks = $('vision-pip-marks'), caption = $('vision-pip-caption');
-  const lines = $('vision-pip-lines'), empty = $('vision-pip-empty');
+export function mountVisionPip({ model, prefix = 'vision-pip' }) {
+  const $ = suffix => document.getElementById(prefix + suffix);
+  const root = $(''), img = $('-img'), marks = $('-marks'), caption = $('-caption');
+  const lines = $('-lines'), empty = $('-empty');
   let key = '';
   function render() {
     const m = model(), next = JSON.stringify(m);

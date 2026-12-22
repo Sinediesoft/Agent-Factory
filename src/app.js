@@ -1,3 +1,6 @@
+import {mountWorkspace} from './console/workspace.js';
+import {renderSceneSummary, renderStations} from './console/overview.js';
+import {completedOperations} from './console/progress.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -52,21 +55,10 @@ function paintRange(input) {
 document.addEventListener('input',event=>{
   if(event.target.matches('input[type="range"]')) paintRange(event.target);
 });
-const runText={ready:'排程就緒',running:'模擬回放中',paused:'回放已暫停',blocked:'布局尚未接軌',draft:'草稿未套用 · 套用後才能回放',complete:'六件完成 · 排程通過',
+const runText={ready:'排程就緒',running:'模擬回放中',paused:'回放已暫停',blocked:'布局尚未接軌',draft:'草稿未套用 · 套用後才能回放',complete:'回放完成',
   'batch-running':'正式生產中','batch-stopped':'停線中','batch-completed':'批次完成 · 回看','batch-terminated':'批次已終止 · 回看'};
 const armStatusText={offline:'未接軌',idle:'待機',accepted:'已接單',executing:'執行中',travel:'行進中',branch:'進出支軌',turntable:'轉盤定位',action:'取放料',tool:'換爪',wait:'等候'};
-const navLinks=[...document.querySelectorAll('.main-nav a')];
-const navSections=navLinks.map(link=>document.querySelector(link.hash));
-function updateNavigation() {
-  const atBottom=window.scrollY+window.innerHeight>=document.documentElement.scrollHeight-2;
-  const index=atBottom?navLinks.length-1:Math.max(0,navSections.findLastIndex(section=>section.getBoundingClientRect().top<=48));
-  navLinks.forEach((link,i)=>{
-    if(i===index) link.setAttribute('aria-current','location');else link.removeAttribute('aria-current');
-  });
-}
-window.addEventListener('scroll',updateNavigation,{passive:true});
-window.addEventListener('resize',updateNavigation);
-updateNavigation();
+let workspace=null;
 const modelUrl = name => `${import.meta.env.BASE_URL}models/${name}.glb`;
 function indexRun(run) {
   const processSpans=Object.fromEntries(Object.keys(run.config.stations).map(id=>
@@ -166,8 +158,7 @@ function updateRunSummary() {
   $('work-order-id').textContent=recipe.id;$('order-title').textContent=recipe.title;$('order-version').textContent='v'+recipe.version;
   $('order-code').textContent=recipe.id;$('order-id').textContent=order.id;
   $('order-quantity').textContent=recipe.quantity+' 件';$('order-due').textContent=order.dueMinutes==null?'未訂':order.dueMinutes+' 分鐘';
-  $('piece-goal').textContent=recipe.quantity;
-  $('step-goal').textContent=recipe.quantity*recipe.route.length;
+  renderSceneSummary(config,sim,sceneBatch?'批次 '+sceneBatch:changes.length?'草稿 r'+plan.draft.revision+' · '+config.order.id:'正式布局 · '+config.order.id);
   $('completion-time').textContent=stats ? stats.completedAtMinutes.toFixed(2)+' 分鐘' : '等待接軌';
   $('net-process-time').textContent=stats ? stats.netProcessMinutes+' 分鐘' : '—';
   // 時間軸的終點跟著 3D 播的時刻表（批次改排後是生效中的版本），跟 seek 的上限一致
@@ -186,7 +177,7 @@ renderer.toneMappingExposure = 1.05;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x1e282f);
+scene.background = new THREE.Color(0x0d1927);
 const factoryFog = new THREE.Fog(scene.background, 67, 148);
 scene.fog = factoryFog;
 const modelRoot = new THREE.Group(); scene.add(modelRoot);
@@ -258,6 +249,7 @@ function fillMonitorTargets(){
   if(monitorMode)setMonitorCamera();
 }
 function syncMonitorViewControls(){
+  monitorInsideModeButton.disabled=!Object.keys(config.stations).length;
   monitorInsideButton.disabled=!monitorAreaList.find(area=>area.id===monitorZoneSelect.value)
     .targets.some(id=>config.stations[id]);
   monitorInsideButton.classList.toggle('active',monitorView==='inside');
@@ -349,6 +341,7 @@ globalButton.addEventListener('click',()=>{
   if(globalButton.getAttribute('aria-pressed')==='true')openMonitor(monitorView);else enterGlobalView();
 });
 function openMonitor(view){
+  if(view==='inside'&&!Object.keys(config.stations).length)return;
   moduleEditor?.cancel();
   if(armTrial || shellTrialView || view!==monitorView)demoStopTick=null;
   armTrial=null;
@@ -1049,13 +1042,12 @@ function renderGantt(){
 function pickPiece(piece){
   if(!boardView())return;
   productionBoard.pick(piece);
-  $('piece-panel').scrollIntoView({behavior:'smooth',block:'nearest'});
+  workspace.go('#piece-panel');
 }
 renderGantt();
 const batchStatusText={ready:'就緒',running:'生產中',stopped:'停線',completed:'完成',terminated:'已終止'};
 const recognitionText={match:'辨識一致',mismatch:'確認錯件',unreadable:'讀不到',low_confidence:'低信心'};
 const eventName={accepted:'接單',execution_started:'放行執行',tool_changed:'工具確認',picked:'取件完成',placed:'放件確認',task_completed:'任務完成',process_started:'加工開始',process_completed:'加工完成',machine_faulted:'機台異常',machine_recovered:'異常解除'};
-let machineStatusMarkup='';
 let dashboardSignature='';
 const minutesText=m=>`${m.toFixed(1)} 分`;
 function renderProductionDashboard(state){
@@ -1148,21 +1140,16 @@ function updatePanel(state){
   const gaugeLabel=percent===null?'—':percent+'%';
   if(gaugeValue.textContent!==gaugeLabel){
     gaugeValue.textContent=gaugeLabel;
-    playbackGauge.style.setProperty('--travel',(percent??0)*2.7+'deg');
+    playbackGauge.style.setProperty('--progress',(percent??0)+'%');
     playbackGauge.setAttribute('aria-valuenow',String(percent??0));
     playbackGauge.setAttribute('aria-valuetext',percent===null?'等待接軌':gaugeLabel);
+    playbackGauge.title='回放進度 '+gaugeLabel;
   }
-  $('metric-done').textContent=Object.values(state.pieces).filter(p=>p.done).length;
-  $('metric-steps').textContent=sim.events.filter(e=>e.type==='process_completed'&&e.tick<=state.tick).length;
-  $('stock-list').innerHTML=Object.entries(state.stock).map(([id,n])=>`<div class="stock-row" data-store="${id}"><div class="stock-head"><span>${id}</span><b>${n} / 6</b></div><div class="stock-cells">${Array.from({length:6},(_,i)=>`<i class="${i<n?'filled':''}"></i>`).join('')}</div></div>`).join('');
-  const nextMachineStatusMarkup=Object.entries(state.machines).map(([id,m])=>{
-    const lamp=machineLampState(m.status)||'off';
-    return `<button type="button" class="machine-status-row" data-machine="${id}" title="查看 ${id} 機內監視"><b>${id}</b><span class="machine-status-value"><i class="machine-light ${lamp}"></i>${machineStatusText(m.status,config.stations[id].type)}</span></button>`;
-  }).join('');
-  if(nextMachineStatusMarkup!==machineStatusMarkup){
-    $('machine-status-list').innerHTML=nextMachineStatusMarkup;
-    machineStatusMarkup=nextMachineStatusMarkup;
-  }
+  $('metric-done').textContent=state.stock.FG;
+  $('metric-steps').textContent=sim.stats?completedOperations(sim,state):'—';
+  $('stock-list').innerHTML=Object.entries(state.stock).map(([id,n])=>`<div class="stock-row" data-store="${id}"><div class="stock-head"><span>${id}</span><b>${n} / ${config.stockCapacity[id]}</b></div><div class="stock-cells">${Array.from({length:config.stockCapacity[id]},(_,i)=>`<i class="${i<n?'filled':''}"></i>`).join('')}</div></div>`).join('');
+  renderStations(config,state.machines,monitorMode&&monitorView==='inside'?monitorTargetSelect.value:null);
+  workspace?.render(state);
   if(monitorMode){
     const id=monitorTargetSelect.value;
     const machine=state.machines[id];
@@ -1251,9 +1238,9 @@ function frame(now){
     camera.position.copy(controls.target).addScaledVector(offset,modelScale);
   }
   if(!monitorMode&&!moduleEditor?.editing) controls.update();
-  updateLabels();
+  if(!$('command').hidden)updateLabels();
   if(now-lastPanel>110){updatePanel(state);lastPanel=now;showcase?.tick();showcasePanel?.render();}
-  renderer.render(scene,camera);
+  if(!$('command').hidden)renderer.render(scene,camera);
 }
 // 編輯器確定部署只改草稿；套用通過檢查與模擬才換正式布局；捨棄讓草稿回到正式布局。
 function editModule(row,pose){
@@ -1292,7 +1279,7 @@ function pickScenario(name){
   else productionBar.render();
 }
 async function createBatch(autoStart=false){
-  if(batchBlock())return;
+  if(!production||batchBlock())return;
   const scenario=presetScenario(scenarioName,operationsOf(live.run));
   const {id,date,...input}=newRun({id:'new',orderId:plan.applied.orderId,date:'',sim:live.run,scenario});
   const run=await production.create({...input,recipeVersion:plan.applied.recipeVersion,layout:plan.applied.layout,
@@ -1307,6 +1294,7 @@ function discardPlan(){moduleEditor.cancel();layoutPreview.finish();plan=discard
 const editButton=$('edit-mode-btn');
 function setEditMode(on){
   if(on&&production?.locked())return;
+  document.body.classList.toggle('editing-layout',on);
   editMode=on;editButton.classList.toggle('active',on);editButton.setAttribute('aria-pressed',String(on));
   moduleEditor.setActive(on);
   if(on&&globalButton.getAttribute('aria-pressed')!=='true')enterGlobalView();
@@ -1366,7 +1354,7 @@ function updateDraftBar(){
   $('draft-state').textContent=`草稿 r${plan.draft.revision} · `+(dirty?`和正式布局差 ${changes.length} 處：${listed}`:'和正式布局相同');
   const minutes=run=>run.stats?run.stats.completedAtMinutes.toFixed(2)+' 分鐘':'無法回放';
   $('draft-note').textContent=problems.length?'無法套用：'+problems.join('、'):blocked?'還不能套用：'+blocked
-    :`套用後完工 ${minutes(draftRun.run)}（目前 ${minutes(live.run)}）`;
+    :`套用後完工 ${minutes(draftRun.run)}（目前 ${minutes(live.run)}）`+(production?' · 套用後建立批次並送出 MES 派工':'');
   $('draft-note').dataset.tone=problems.length||blocked?'blocked':dirty?'preview':'';
   // 部署完成（草稿有改動、沒有正在擺放的模組）才在 3D 畫面跳出儲存套用與捨棄
   $('draft-actions').hidden=!modelsReady||!dirty||Boolean(moduleEditor?.editing);
@@ -1452,7 +1440,7 @@ moduleEditor=createModuleEditor({
     trialPicker.value=row.id;syncPlaybackControls();$('cnc-shell-demo').click();
   }
 });
-markDiff();updateDraftBar();updatePanel(sceneState());openMonitor('outside');requestAnimationFrame(frame);
+markDiff();updateDraftBar();updatePanel(sceneState());enterGlobalView();requestAnimationFrame(frame);
 // Hermes 的寫入工具（P2-4）跟資源面板一樣只改草稿，版號加一；套用仍由使用者按。
 // 布局改動排進動畫隊伍：工具結果已經送回，畫面依序播出每個模組的改動（P2-6）
 function editByHermes(change){
@@ -1464,7 +1452,10 @@ function editByHermes(change){
 // 三單連續展示中多帶 showcase：compare_options 先剔掉留著當單用不到機型的方案（展示限定）
 const toolDraft=()=>({...plan.draft,base:plan.applied.layout,...(showcase?.running()&&{showcase:true})});
 // 方案表：選用的方案跟 Hermes 的寫入一樣播動畫、版號加一；有增購的方案在表上先確認庫存變更
-optionTable=mountOptionTable({getDraft:()=>plan.draft,onPick:editByHermes});
+optionTable=mountOptionTable({getDraft:()=>plan.draft,onPick(change){
+  editByHermes(change);
+  if(document.body.dataset.view==='B'&&!showcase?.running())window.scrollTo(0,0);
+}});
 // 唯讀分析（P5-4）：停線面板與看板的「請 Hermes 分析」經面板的 analysis 送出；按鈕狀態跟著連線與忙碌重畫
 let repaintAnalysis=()=>{};
 const replicaStatus=new Map(); // /production/status 回的履歷同步狀態，依批次；沒有批次時的總狀態放 ''
@@ -1676,6 +1667,19 @@ function syncProduction(){
   }
   showcase?.tick();
 }
+workspace=mountWorkspace({
+  resize,
+  getDraft:()=>showcase.running()||moduleEditor.editing||!modelsReady?null:toolDraft(),
+  onCompare:optionTable.show,
+  onInspect(id){if(!moduleEditor.editing)openMachineInterior(id);},
+  onEdit(){if(!editButton.disabled&&!editMode)setEditMode(true);},
+  readScene:(state=sceneState())=>({
+    config,sim,state,view:boardView(),
+    recognizing:sceneBatch&&!viewedRun?production.wait?.recognizing:null,
+    resources:sceneBatch?production.batch.run.resources:plan.draft.resources,
+    canEdit:!editButton.disabled, canInspect:!moduleEditor.editing,
+  }),
+});
 production?.restore();
 pollMes();
 if(productionApi)setInterval(pollMes,2000);

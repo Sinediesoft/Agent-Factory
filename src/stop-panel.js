@@ -109,6 +109,12 @@ export function mountStopPanel({ production, analysis = null, storage = localSto
   function renderButtons() {
     const can = production.dispositions(form());
     if (!can) return;
+    const guide = $('stop-guide');
+    const next = !can.resume ? '停線原因已排除。確認後按「恢復生產」繼續。'
+      : can.resume === 'cause_unresolved' && !can.reread && production.batch.state.interlock.reason === 'mismatch'
+        ? '換件後請按「重新辨識」。讀值一致後，才能恢復生產。' : '';
+    if (guide.textContent !== next) guide.textContent = next;
+    guide.hidden = !next;
     for (const [action, button] of Object.entries(buttons)) {
       const blocked = can[action];
       button.disabled = Boolean(blocked) || production.busy;

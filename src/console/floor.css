@@ -1,0 +1,151 @@
+/* 共用機台、作業與選取狀態 */
+.af-blueprint,.af-wall {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:var(--gap);
+  color:var(--af-ink); --af-idle:var(--af-cyan);
+}
+:is(.af-blueprint,.af-wall) [data-mode] { --lamp:var(--af-idle) }
+:is(.af-blueprint,.af-wall) [data-mode=processing] { --lamp:#66f0ba }
+:is(.af-blueprint,.af-wall) [data-mode=ready] { --lamp:#ffb45c }
+:is(.af-blueprint,.af-wall) [data-mode=gate] { --lamp:#dab3ff }
+:is(.af-blueprint,.af-wall) [data-mode=fault] { --lamp:#ff858a }
+:is(.af-blueprint,.af-wall) [data-mode=offline] { --lamp:#adb3c1 }
+:is(.af-blueprint,.af-wall) .af-job { padding:16px; gap:10px }
+:is(.af-blueprint,.af-wall) .af-job>div {
+  display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;
+}
+:is(.af-blueprint,.af-wall) .af-job strong { font:700 18px var(--mono); color:var(--highlight) }
+:is(.af-blueprint,.af-wall) .af-job p { color:var(--subtle); font-size:13px }
+:is(.af-blueprint,.af-wall) .af-none { margin:auto; padding:24px; text-align:center }
+:is(.af-blueprint,.af-wall) button:is([data-af-inspect],[data-af-edit]) {
+  border:1px solid var(--highlight); border-radius:3px; background:transparent; color:var(--highlight);
+}
+:is(.af-blueprint,.af-wall) button:is([data-af-inspect],[data-af-edit]):hover {
+  background:var(--highlight); color:#0b1927;
+}
+
+/* C · 平面配置圖 */
+.af-blueprint { --highlight:var(--af-cyan); --subtle:#aed1ef; --line:#316092; --sheet:#0a2749 }
+.af-blueprint .af-sheet { display:grid; grid-template-columns:minmax(0,1fr) clamp(290px,27%,395px); gap:var(--gap) }
+.af-blueprint :is(.af-board,.af-spec,.af-route) { background:var(--sheet); border:1px solid var(--line) }
+.af-blueprint :is(.af-board,.af-spec) { display:flex; flex-direction:column; min-width:0 }
+.af-blueprint .af-head {
+  display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:10px 16px;
+  border-bottom:1px solid var(--line); background:#0e335e; font-size:16px; font-weight:700;
+}
+.af-blueprint .af-head :is(select,button) { margin-left:auto }
+.af-blueprint .af-head select { border-radius:3px; border-color:#4877a7; background:var(--sheet) }
+.af-blueprint .af-head small { font:600 11px var(--mono); color:var(--subtle); letter-spacing:.08em }
+.af-blueprint .af-drawing {
+  display:grid; grid-template-columns:minmax(0,1fr) clamp(180px,23%,265px);
+  flex:1; align-items:center; padding-block:12px;
+}
+.af-blueprint .af-pan { max-height:580px; overflow:auto; scrollbar-color:#5694bd var(--sheet); padding-inline:8px }
+.af-blueprint .af-pan-hint { display:none; color:var(--subtle); text-align:center; font-size:12px }
+.af-blueprint .af-plan { width:100%; display:block; max-height:580px }
+.af-blueprint [data-af-pick] { cursor:pointer; color:var(--lamp) }
+.af-blueprint .af-corners { visibility:hidden }
+.af-blueprint [data-af-pick]:is([aria-pressed=true],:hover,:focus-visible) .af-corners { visibility:visible }
+.af-blueprint .af-key {
+  border-left:1px solid var(--line); display:grid; gap:22px; padding:10px clamp(12px,1.3vw,22px);
+  color:var(--subtle); font-size:13px;
+}
+.af-blueprint .af-key h3 {
+  padding-bottom:6px; border-bottom:1px solid var(--line); margin-bottom:9px; color:var(--af-ink); font-size:14px;
+}
+.af-blueprint .af-key section>div { display:flex; gap:8px; justify-content:space-between; margin-top:7px }
+.af-blueprint .af-key b { color:var(--af-ink); font-weight:600 }
+.af-blueprint .af-key .af-swatches { display:grid; grid-template-columns:1fr 1fr; white-space:nowrap }
+.af-blueprint .af-swatches span::before {
+  content:''; display:inline-block; background:var(--lamp); width:9px; height:9px; margin-right:6px;
+}
+.af-blueprint :is(.af-stamp,.af-route) { display:flex; flex-wrap:wrap }
+.af-blueprint .af-stamp { font:600 12px var(--mono); color:var(--subtle); border-top:1px solid var(--line) }
+.af-blueprint .af-stamp span { flex:1 auto; padding:11px 8px; text-align:center }
+.af-blueprint .af-stamp span+span { border-left:1px solid var(--line) }
+.af-blueprint .af-unit {
+  display:grid; justify-items:center; align-content:center; gap:7px;
+  background:radial-gradient(#2867a2aa,transparent 70%); padding:14px; font-size:17px; flex:1;
+}
+.af-blueprint .af-unit img { width:85%; max-width:230px; height:134px; object-fit:contain }
+.af-blueprint dl {
+  display:grid; grid-template-columns:auto 1fr; gap:12px; padding:16px; margin:0; font-size:13px;
+  border-block:1px solid var(--line); color:var(--subtle);
+}
+.af-blueprint dd { margin:0; text-align:right; color:var(--af-ink); font-family:var(--mono); overflow-wrap:anywhere }
+.af-blueprint .af-job { display:grid }
+.af-blueprint .af-route button {
+  flex:1 auto; border:0; border-radius:0; background:none; padding:14px 10px; font-size:14px;
+}
+.af-blueprint .af-route button+button { border-left:1px solid var(--line) }
+.af-blueprint .af-route small { font:600 12px var(--mono); color:var(--highlight); margin-right:5px }
+.af-blueprint .af-route button:is([aria-pressed=true],:enabled:hover) { background:#174570; color:var(--highlight) }
+.af-blueprint .af-route button:disabled { color:#ffb795 }
+
+/* E · 遠距讀值 */
+.af-wall { --highlight:#ffda39; --subtle:#bfc6ce; --af-idle:#97abc1; --tile:#202224 }
+.af-wall .af-tally {
+  display:grid; grid-template-columns:repeat(4,minmax(0,1fr)) 1.25fr;
+  background:var(--highlight); color:#18191a; font-size:15px; font-weight:750;
+}
+.af-wall .af-tally div { padding:14px clamp(12px,2vw,26px); border-left:1px solid #18191a40 }
+.af-wall .af-tally strong { display:block; font-size:clamp(30px,3.35vw,56px); line-height:1.18; margin-top:4px }
+.af-wall .af-tally [data-f=slack] { font-size:clamp(24px,2.5vw,40px); line-height:1.55 }
+.af-wall .af-cells { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:var(--gap) }
+.af-wall .af-cells button {
+  display:grid; grid-template-columns:1fr auto; align-items:center; text-align:left; gap:13px;
+  min-height:160px; padding:clamp(12px,1.35vw,22px); border:1px solid #46494c; border-radius:2px;
+  border-top:5px solid var(--lamp); background:var(--tile); color:var(--af-ink);
+}
+.af-wall .af-cells button:is([aria-pressed=true],:hover) { outline:2px solid var(--highlight); outline-offset:2px }
+.af-wall .af-cells b { display:block; font:700 clamp(17px,1.63vw,27px) var(--mono); margin-bottom:5px }
+.af-wall .af-cells small { color:var(--subtle); font-size:14px }
+.af-wall .af-cells img { width:clamp(72px,8vw,150px); height:clamp(56px,5.25vw,95px); object-fit:contain }
+.af-wall .af-cells :is(strong,em) { font-size:clamp(19px,1.7vw,28px); font-weight:700; font-style:normal }
+.af-wall .af-cells strong { color:var(--lamp) }
+.af-wall .af-cells em { justify-self:end; font-family:var(--mono) }
+.af-wall .af-job {
+  background:var(--tile); display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+  border:1px solid #46494c;
+}
+.af-wall .af-job p { font-size:14px }
+
+@media (max-width:1140px) {
+  .af-blueprint .af-drawing { grid-template-columns:minmax(0,1fr) }
+  .af-blueprint .af-key {
+    grid-template-columns:1.3fr 1fr 1fr; margin-top:12px; border-left:none; border-top:1px solid var(--line);
+  }
+  .af-wall .af-cells button { gap:7px; min-height:142px }
+}
+@media (max-width:960px) {
+  .af-blueprint .af-sheet { grid-template-columns:minmax(0,1fr) }
+  .af-blueprint .af-spec { display:grid; grid-template-columns:1fr 1fr }
+  .af-blueprint .af-spec :is(.af-head,.af-job,.af-none) { grid-column:1/-1 }
+  .af-blueprint dl { border:0 }
+  .af-wall .af-cells { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .af-wall .af-cells img { width:105px }
+  .af-wall .af-tally strong { font-size:26px }
+  .af-wall .af-tally [data-f=slack] { font-size:19px }
+}
+@media (max-width:680px) {
+  .af-blueprint .af-head small { display:none }
+  .af-blueprint .af-spec { display:flex }
+  .af-blueprint .af-key { grid-template-columns:1fr 1fr; gap:12px }
+  .af-blueprint .af-key section:first-child { grid-column:1/-1 }
+  .af-blueprint .af-key .af-swatches { grid-template-columns:repeat(3,1fr) }
+  .af-blueprint .af-stamp span { flex-basis:50% }
+  .af-wall .af-tally { grid-template-columns:1fr 1fr; font-size:13px }
+  .af-wall .af-tally div { padding:10px 14px; border-bottom:1px solid #18191a40 }
+  .af-wall .af-tally div:last-child { grid-column:1/-1; display:flex; align-items:center; justify-content:space-between }
+  .af-wall .af-tally strong { margin:0 }
+  .af-wall .af-cells button { gap:6px; padding:12px }
+  .af-wall .af-cells :is(span,img) { grid-column:1/-1 }
+  .af-wall .af-cells img { justify-self:center; max-width:100% }
+  .af-wall .af-cells :is(strong,em) { font-size:16px }
+}
+@media (max-width:600px) {
+  .af-blueprint .af-pan-hint { display:block }
+}
+@media (max-width:350px) {
+  .af-wall .af-cells { grid-template-columns:1fr }
+  .af-blueprint .af-key .af-swatches { grid-template-columns:repeat(2,1fr) }
+}

@@ -9,6 +9,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [hermesServerPlugin(), productionServerPlugin(), visionServerPlugin(), evidenceServerPlugin()],
   build: { rollupOptions: { input: {
     index: resolve(import.meta.dirname, 'index.html'),
+    studio: resolve(import.meta.dirname, 'studio.html'),
     app: resolve(import.meta.dirname, 'app.html'),
     proposal: resolve(import.meta.dirname, 'factory-agent-proposal.html'),
   } } },
