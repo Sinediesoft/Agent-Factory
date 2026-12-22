@@ -72,6 +72,28 @@ test('similar characters are read as printed and never pass as the expected seri
   assert.notEqual(verdictOf(full).result, 'match', `全形 Ｏ 讀成 ${full.ocr.text}`);
 });
 
+// P6-2：fixtures/vision/synthetic/ 前四張裁自 P6 開發集（合成影像，不是驗收集），P01-glare 是 P4-0B 的強反光圖
+const synthetic = name => decoder.read(image(`synthetic/${name}.png`));
+
+test('metal-textured parts read: nearly touching characters and dot-peened DataMatrix', async () => {
+  for (const [file, code, piece, date] of [['P71-solid', 'PM6', 'P71', '20260903'], ['P44-solid', 'PM6', 'P44', '20260925'], ['P00-dot', 'SP3', 'P00', '20260212']]) {
+    const r = await synthetic(file);
+    assert.equal(judge(r, { code, piece, date }).result, 'match', `${file} ${r.datamatrix.text} ${r.ocr.text} ${r.ocr.confidence}`);
+    // 原圖解得出就用原圖；點刻要靠前處理，並記下用了哪一種
+    if (file === 'P71-solid') assert.equal(r.datamatrix.via, 'raw');
+    if (file === 'P00-dot') assert.ok(r.datamatrix.via && r.datamatrix.via !== 'raw', r.datamatrix.via);
+  }
+});
+
+test('a letter O on ground metal and a glare-damaged serial are not released', async () => {
+  const o = await synthetic('PO8-solid');
+  assert.equal(o.datamatrix.text, 'PM6-P08-20260617-5');
+  assert.notEqual(judge(o, { code: 'PM6', piece: 'P08', date: '20260617' }).result, 'match', `讀成 ${o.ocr.text} ${o.ocr.confidence}`);
+  // 反光讓 P01 看起來像 P91，領先第二名的幅度很小，信心值必須低於 0.7
+  const g = await synthetic('P01-glare');
+  assert.ok(g.ocr.text === 'P01' || g.ocr.confidence < 0.7, `讀成 ${g.ocr.text} ${g.ocr.confidence}`);
+});
+
 test('reverse: with the 0 and O templates swapped the PO3 case would pass as P03', async () => {
   const { glyphs } = loadGlyphs(), swapped = createSerialReader({ ...glyphs, 0: glyphs.O, O: glyphs[0] });
   const im = image('C-slash-PO3-CNC-L01.png'), clean = await decoder.read(im);

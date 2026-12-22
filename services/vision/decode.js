@@ -1,15 +1,18 @@
 // 一張截圖 → 讀值（計畫 D1、D2）。微碼用 zxing-wasm，信心值是 zxing 回的「未使用的糾錯餘量」UEC（0～1，壞 k 個碼字＝1 − k/7）；
 // 序號用 serial.js 的字型樣板，位置由微碼四角推出，微碼讀不到才退回整張圖找字。判定交給 src/recognition.js 的 judge。
 //
+// 原圖解不出微碼時，依固定順序試 enhance.js 的前處理（P6-2），用了哪一種記在 via。原圖解得出就用原圖的結果，信心值不會被前處理墊高。
+//
 // type Quad = { topLeft, topRight, bottomRight, bottomLeft }，各是 { x, y } 像素座標；type Rect = { x, y, width, height }
 // read(image) 回：
-//   datamatrix: { text, confidence, box?: Quad, size?: '12x26' }（size 是列×行模組數，劣化用來找模組）
+//   datamatrix: { text, confidence, via?: 'raw' | 前處理名稱, box?: Quad, size?: '12x26' }（size 是列×行模組數，劣化用來找模組）
 //   ocr: { text, confidence, box?: Rect, chars?: Array<{ ch, score, box: Rect }> }
 //   timing: { datamatrix, ocr }（毫秒）
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
+import { PASSES, grayImage } from './enhance.js';
 import { createSerialReader, loadGlyphs, serialCrop } from './serial.js';
 
 const ZXING_DIST = new URL('../../', pathToFileURL(createRequire(import.meta.url).resolve('zxing-wasm'))); // dist/cjs/full/index.js → dist/
@@ -25,14 +28,20 @@ const bounds = points => {
 };
 const corners = ({ x, y, width, height }) => [{ x, y }, { x: x + width, y }, { x, y: y + height }, { x: x + width, y: y + height }];
 
+const OPTIONS = { formats: ['DataMatrix'], tryHarder: true, maxNumberOfSymbols: 1 };
+
 async function readDataMatrix(image) {
-  const [r] = await readBarcodes({ data: image.data, width: image.width, height: image.height },
-    { formats: ['DataMatrix'], tryHarder: true, maxNumberOfSymbols: 1 });
-  if (!r?.isValid) return { text: null, confidence: 0 };
+  const attempt = async im => { const [r] = await readBarcodes(im, OPTIONS); return r?.isValid ? r : null; };
+  let r = await attempt({ data: image.data, width: image.width, height: image.height }), via = 'raw';
+  if (!r) {
+    const gray = grayImage(image);
+    for (const [name, enhance] of PASSES) if ((r = await attempt(enhance(gray)))) { via = name; break; }
+  }
+  if (!r) return { text: null, confidence: 0 };
   const extra = JSON.parse(r.extra || '{}');
   const box = Object.fromEntries(['topLeft', 'topRight', 'bottomRight', 'bottomLeft'].map(k => [k, { x: r.position[k].x, y: r.position[k].y }]));
   // UEC 是 zxing 對 DataMatrix 回的糾錯餘量；拿不到就當 0（低信心），不當成讀得很好
-  return { text: r.text, confidence: typeof extra.UEC === 'number' ? extra.UEC : 0, box, size: extra.Version };
+  return { text: r.text, confidence: typeof extra.UEC === 'number' ? extra.UEC : 0, via, box, size: extra.Version };
 }
 
 export async function createDecoder({ glyphs = loadGlyphs() } = {}) {
