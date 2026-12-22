@@ -95,7 +95,11 @@ test('an expired number is replaced and the refused write is sent once more; a s
 test('a duplicated tab gets its own identity while a reload keeps it', async () => {
   const held = new Set(), storage = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) }; };
   const locks = { request: async (name, { signal }, fn) => {
-    if (held.has(name)) return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    // AbortSignal.timeout 的計時器不會讓 Node 保持執行，等待時另開一個，否則 Node 22 會提早結束測試
+    if (held.has(name)) return new Promise((_, reject) => {
+      const alive = setTimeout(() => {}, 5000);
+      signal.addEventListener('abort', () => { clearTimeout(alive); reject(signal.reason); });
+    });
     held.add(name); fn();
   } };
   let n = 0;
