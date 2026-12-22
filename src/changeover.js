@@ -134,13 +134,18 @@ export function presetRow(comparison) {
 //
 // 展示中只有兩種情況能套用：confirm（確認時的草稿沒再改過），或 paused 後重新驗證通過（使用者手動修正）。
 // 規劃中、批次生產中、規劃者還在改草稿、動畫或編輯中、草稿不是這一單、場上留著用不到的機型都擋下。
+// 規劃時寫入的改動沒存下來的草稿（CR-07，state.lost）也擋，要重新規劃換新草稿。
 // 展示沒在跑（沒開始、結束、按了停止）時不擋，一般換單仍可保留閒置機台。
+const version = draft => ({ id: draft.id, revision: draft.revision });
 const sameDraft = (a, b) => Boolean(a) && a.id === b.id && a.revision === b.revision;
+// 同一份草稿的版號只會加（捨棄會換新 id），比展示用過的版本小，就是之後的寫入沒存下來（存檔失敗後重新整理）
+const behind = (held, draft) => Boolean(held) && held.id === draft.id && draft.revision < held.revision;
 export function applyBlock(state, status) {
   if (!state || ['finished', 'stopped'].includes(state.phase)) return null;
   const order = SHOWCASE_ORDERS[state.index];
   if (state.phase === 'planning') return '三單展示：規劃還沒結束，方案可確認後才能套用';
   if (state.phase === 'producing') return `三單展示：${order} 的批次還沒完成，完成後才換下一單`;
+  if (state.lost && state.lost === status.draft.id) return '三單展示：這份草稿少了規劃時寫入的改動，按「重新規劃」重來這一單';
   if (status.planning) return '三單展示：規劃者還在改草稿';
   if (status.busy) return '改動動畫播完、擺放結束才能套用';
   if (status.draft.orderId !== order) return `三單展示：這一單是 ${order}，草稿是 ${status.draft.orderId}`;
@@ -195,6 +200,8 @@ export function createShowcase({ storage, host, clock = () => performance.timeOr
   const orderId = () => SHOWCASE_ORDERS[state.index];
 
   function pause(reason) { Object.assign(state, { phase: 'paused', reason }); save(); }
+  // 規劃時寫入的改動沒存下來（CR-07）：記下這份草稿，重新規劃換新草稿之前都不能套用
+  function lose(reason) { state.lost = host.status().draft.id; pause(reason); }
   function ask() {
     const out = host.ask(orderId(), state.index);
     if (out.error) return pause(out.error);
@@ -203,6 +210,7 @@ export function createShowcase({ storage, host, clock = () => performance.timeOr
     save();
   }
   function begin(reset = false) {
+    Object.assign(state, { held: null, lost: null });
     host.beginOrder(orderId(), { reset });
     ask();
   }
@@ -220,6 +228,7 @@ export function createShowcase({ storage, host, clock = () => performance.timeOr
         if (row.index !== null) {
           const error = host.pick(row.index);
           if (error) return pause(error);
+          state.held = version(host.status().draft);
           return save(); // 選用的方案在播動畫，播完再看
         }
       }
@@ -233,7 +242,8 @@ export function createShowcase({ storage, host, clock = () => performance.timeOr
     at('plan_ready');
     if (first) host.ready(state.request);
     // 記下確認的是哪一版草稿：之後草稿又改，這次確認就失效（CR-04）
-    Object.assign(state, { phase: 'confirm', confirmed: { id: status.draft.id, revision: status.draft.revision } });
+    const confirmed = version(status.draft);
+    Object.assign(state, { phase: 'confirm', confirmed, held: confirmed });
     save();
   }
 
@@ -291,7 +301,7 @@ export function createShowcase({ storage, host, clock = () => performance.timeOr
     // 規劃者結束：Hermes 的請求答完（或失敗），或工具腳本跑完
     settled(request, { phase, error }) {
       if (!state || state.phase !== 'planning' || state.request !== request || state.settled) return;
-      if (phase !== 'done') return pause(phase === 'failed' ? `Hermes 收不到規劃要求：${error}`
+      if (phase !== 'done') return (phase === 'lost' ? lose : pause)(phase === 'failed' ? `Hermes 收不到規劃要求：${error}`
         : `Hermes 沒有完成規劃（${{ stopped: '已停止', error: `出錯：${error ?? '沒有說明'}`, lost: `無法續傳：${error}` }[phase] ?? phase}）`);
       Object.assign(state, { settled: true, preset: false });
       save();
@@ -300,6 +310,13 @@ export function createShowcase({ storage, host, clock = () => performance.timeOr
     // 每隔一小段時間由畫面呼叫：規劃完的看能不能確認，批次完成的帶下一單
     tick() {
       if (!state) return;
+      // 草稿比展示選用或確認過的版本舊：那次寫入沒存下來，不拿舊草稿重新檢查（CR-07）
+      if (['planning', 'confirm'].includes(state.phase) && state.held) {
+        const draft = host.status().draft;
+        if (behind(state.held, draft)) {
+          return lose(`草稿沒有存下來：展示用的是 r${state.held.revision}，重新整理後草稿是 r${draft.revision}，按「重新規劃」重來這一單`);
+        }
+      }
       if (state.phase === 'planning' && state.settled) return review();
       // 確認後草稿又改了：退回規劃完成的狀態重新檢查（不重新預選），通過就以新版號回到 confirm
       if (state.phase === 'confirm' && !sameDraft(state.confirmed, host.status().draft)) {

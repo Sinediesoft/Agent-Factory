@@ -343,3 +343,68 @@ test('P3-3: a batch in production or stopped blocks applying any layout, showcas
   assert.match(out.problems[0], /停線中/);
   assert.equal(out.plan.applied.orderId, 'SO-001');
 });
+
+// CR-07（T09 沒過的情況）：瀏覽器存檔失敗後重新整理，草稿讀回比展示用過的舊版。展示不能把舊版當成方案再確認，
+// 要暫停請使用者重新規劃；重新規劃換新草稿之前，留下來的舊草稿都不能套用
+const LOST_BLOCK = '三單展示：這份草稿少了規劃時寫入的改動，按「重新規劃」重來這一單';
+const removeFour = w => {
+  const out = runTool('remove_module', { ...w.plan.draft, base: w.plan.applied.layout }, { ids: ['WIRE-01', 'CNC-FEAT-01', 'EDM-01', 'CNC-FIN-01'] });
+  assert.ok(out.ok, out.text);
+  w.plan = editDraft(w.plan, out.change);
+};
+const reload = (w, storage, saved) => {
+  w.plan = saved; // localStorage 停在存檔失敗前的那一版
+  w.showcase = createShowcase({ storage, host: w.host, clock: () => 5000 });
+};
+
+test('CR-07: a reload that loses the confirmed draft pauses for a new plan instead of confirming the older draft', () => {
+  const storage = new MemoryStorage(), w = world({ storage }); firstOrderDone(w);
+  const { request } = w.asked.at(-1);
+  // Hermes 退回四台專用機（r1）再改單價（r2），r2 那次存檔失敗；Hermes 答完，展示確認 r2
+  removeFour(w);
+  const saved = w.plan;
+  w.plan = editDraft(w.plan, { resources: { ...w.plan.draft.resources, prices: { ...w.plan.draft.resources.prices, rough: 1 } } });
+  w.showcase.settled(request, { phase: 'done' });
+  assert.deepEqual([w.showcase.state.phase, w.showcase.state.confirmed.revision], ['confirm', 2]);
+
+  reload(w, storage, saved);
+  w.showcase.tick();
+  assert.deepEqual([w.showcase.state.phase, w.showcase.state.reason],
+    ['paused', '草稿沒有存下來：展示用的是 r2，重新整理後草稿是 r1，按「重新規劃」重來這一單']);
+  const before = frozen(w);
+  assert.deepEqual(w.tryApply().problems, [LOST_BLOCK]);
+  w.showcase.tick();
+  assert.equal(frozen(w), before);
+
+  // 重新規劃：換新草稿、重新請規劃者，之後照常確認與套用
+  w.showcase.retry();
+  assert.notEqual(w.plan.draft.id, saved.draft.id);
+  w.plan_(); w.showcase.tick();
+  assert.equal(w.showcase.state.phase, 'confirm');
+  w.apply();
+  assert.deepEqual([w.showcase.state.phase, w.plan.applied.orderId, w.showcase.state.records[1].confirms], ['producing', 'SO-002', 1]);
+});
+
+test('CR-07: a lost Hermes run or a lost preset pick leaves a draft the showcase will not apply', () => {
+  // Hermes 還在跑時重新整理，收據比草稿新：判 lost，草稿 r1 本身能跑也不能套用
+  const storage = new MemoryStorage(), w = world({ storage }); firstOrderDone(w);
+  const { request } = w.asked.at(-1);
+  removeFour(w);
+  reload(w, storage, w.plan);
+  w.showcase.resume({ request, phase: 'lost', error: '草稿沒有存下來：Hermes 改到 r2，重新整理後草稿是 r1，請重新規劃' });
+  assert.deepEqual([w.showcase.state.phase, w.showcase.state.reason],
+    ['paused', 'Hermes 沒有完成規劃（無法續傳：草稿沒有存下來：Hermes 改到 r2，重新整理後草稿是 r1，請重新規劃）']);
+  assert.deepEqual(w.tryApply().problems, [LOST_BLOCK]);
+  assert.equal(w.plan.applied.orderId, 'SO-001');
+
+  // 展示預選推薦方案（r1）後、動畫還沒播完就重新整理，選用那次沒存下來
+  const storage2 = new MemoryStorage(), v = world({ storage: storage2 }); firstOrderDone(v);
+  const start = v.plan;
+  v.plan_();
+  assert.deepEqual([v.showcase.state.phase, v.showcase.state.settled, v.plan.draft.revision], ['planning', true, 1]);
+  reload(v, storage2, start);
+  v.showcase.tick();
+  assert.deepEqual([v.showcase.state.phase, v.showcase.state.reason],
+    ['paused', '草稿沒有存下來：展示用的是 r1，重新整理後草稿是 r0，按「重新規劃」重來這一單']);
+  assert.deepEqual(v.tryApply().problems, [LOST_BLOCK]);
+});
