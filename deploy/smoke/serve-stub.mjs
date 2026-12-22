@@ -44,4 +44,5 @@ createTls({ key: read('hermes.key'), cert: read('hermes.pem') }, async (req, res
   res.end(JSON.stringify(ok ? { mode: 'fifo', conversations: [], tunnels } : { error: 'bad signature' }));
 }).listen(9443, '127.0.0.1');
 
-for (const name of ['SIGTERM', 'SIGINT']) process.once(name, () => process.exit(0));
+process.once('SIGTERM', () => process.exit(0));
+process.once('SIGUSR2', () => process.exit(1)); // 試跑用：當成異常結束，Docker 要把它重開

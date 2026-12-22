@@ -175,7 +175,8 @@ async function faults() {
   await resume(id);
 
   await until('再做幾道', reached(id, 28));
-  await must('docker', 'exec', await dc('ps', '-q', 'tailscale'), 'node', '-e', "process.kill(1, 'SIGTERM')");
+  await tryDc('exec', '-T', 'tailscale', 'node', '-e', "process.kill(1, 'SIGUSR2')"); // 入口自己當掉
+  await until('Docker 重開入口容器', async () => await restarts('tailscale') >= 1);
   const back = await until('入口重開後還連得到', async () => (await call('/production/live').catch(() => null))?.status === 200, 45).catch(() => false);
   check('入口容器重開後，網站仍連得到', back);
   if (!back) await dc('up', '-d', '--force-recreate'); // 讓後面的檢查能繼續
