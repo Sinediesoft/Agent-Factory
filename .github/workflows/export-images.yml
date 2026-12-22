@@ -1,0 +1,55 @@
+name: Export the private service images for the VPS
+
+# P7-live：在跟 VPS 同架構（x86_64）的主機上，建出指定 commit 的兩個私有映像，用 images.yml 同一套試跑驗過，
+# 再存成 artifact，由 Mac 下載後傳到 VPS 用 docker load 載入。不推到任何映像倉庫，也不碰 VPS 與 Tailscale 帳號。
+on:
+  push:
+    branches: [p7-live-images]
+    paths: ['.github/workflows/export-images.yml']
+
+permissions:
+  contents: read
+
+env:
+  SOURCE: c4bf1e429cc6658854d0fc5c0d8c9cb79ca1369d
+  TAG: c4bf1e4
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SOURCE }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Build both images and fetch the pinned ones
+        run: |
+          pids=()
+          docker build -q -f deploy/factory.Dockerfile -t "agent-factory:$TAG" . & pids+=($!)
+          docker build -q -f deploy/capture.Dockerfile -t "agent-factory-capture:$TAG" . & pids+=($!)
+          docker pull -q tailscale/tailscale:v1.106.4 & pids+=($!)
+          npm ci --ignore-scripts & pids+=($!)
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          docker images
+      - name: Run the smoke test on these exact images
+        run: node tools/p7-image-smoke.mjs --version "$TAG" --out "$RUNNER_TEMP/smoke"
+      - name: Save the images
+        run: |
+          mkdir -p "$RUNNER_TEMP/export"
+          cd "$RUNNER_TEMP/export"
+          docker save "agent-factory:$TAG" "agent-factory-capture:$TAG" | gzip -1 > "agent-factory-images-$TAG.tar.gz"
+          docker image inspect -f '{{index .RepoTags 0}} {{.Id}} {{.Size}}' "agent-factory:$TAG" "agent-factory-capture:$TAG" | tee images.txt
+          sha256sum "agent-factory-images-$TAG.tar.gz" | tee SHA256SUMS
+          ls -l
+      - uses: actions/upload-artifact@v7
+        with:
+          name: agent-factory-images-${{ env.TAG }}
+          path: |
+            ${{ runner.temp }}/export/
+            ${{ runner.temp }}/smoke/report.json
+          retention-days: 3
+          compression-level: 0
