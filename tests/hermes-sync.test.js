@@ -490,7 +490,8 @@ test('at most two segments in flight and one per batch; the analysis target goes
   const { live } = await production(t, path);
   const extra = [];
   for (let i = 0; i < 4; i++) extra.push(await live());
-  const r = await rig(t, { path });
+  // 請求逾時要比整個測試長：掛住的兩段若先逾時，會讓出名額給分析目標
+  const r = await rig(t, { path, settings: { requestTimeoutMs: 30000 } });
   r.agent.faults.push({ path: '/factory/events', hang: true, times: 2 });
   r.sync.start();
   await until(() => eventPosts(r.agent).length === 2, { what: '兩段在途' });
