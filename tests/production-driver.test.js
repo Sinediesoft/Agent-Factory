@@ -255,7 +255,7 @@ test('a batch can start only after MES confirms version 1 and the capture camera
   const slow = env.driver(undefined, { prepare: () => new Promise(resolve => { finish = resolve; }) });
   let opened = null;
   const created = slow.create(input('SO-002'), { autoStart: true, onOpen: run => { opened = [run.id, slow.batch.state.published]; } });
-  await new Promise(resolve => setTimeout(resolve, 50));
+  for (const end = Date.now() + 5000; !slow.batch?.state.published && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 5));
   assert.equal(slow.status(), 'ready');
   assert.equal(slow.batch.state.published, 1, 'MES 先確認了');
   assert.equal(slow.cameras.ready, null, '相機還在試拍');

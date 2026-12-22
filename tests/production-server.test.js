@@ -24,13 +24,13 @@ const timeoutAt = (op, call = 'track_in', times = 1) =>
   ({ name: 'mes_timeout', seed: 1, inject: [{ kind: 'mes_timeout', at: { piece: op.piece, step: op.step }, call, times }] });
 
 // 一套「dev server」：批次帳與 MES 各一個 SQLite 檔。restart() 關掉中介再用同一個檔開回來，MES 不動（它是外部系統）
-async function setup(t) {
+async function setup(t, { timeoutMs = TIMEOUT } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'production-'));
   const clock = { now: START };
-  const mes = new MockMes({ path: join(dir, 'mes.sqlite'), timeoutMs: TIMEOUT });
+  const mes = new MockMes({ path: join(dir, 'mes.sqlite'), timeoutMs });
   let server, ledger;
   const open = async () => {
-    ledger = new ProductionLedger({ path: join(dir, 'production.sqlite'), mes, timeoutMs: TIMEOUT, leaseMarginMs: 40, now: () => clock.now });
+    ledger = new ProductionLedger({ path: join(dir, 'production.sqlite'), mes, timeoutMs, leaseMarginMs: 40, now: () => clock.now });
     const routes = productionRoutes(ledger);
     server = createServer((req, res) => routes(req, res, () => { res.statusCode = 418; res.end(); }));
     server.listen(0, '127.0.0.1');
@@ -224,14 +224,14 @@ test('MES committed, the answer was lost, the middleware restarted and two tabs 
 });
 
 test('an executor that never answers loses its lease; whoever answers last cannot undo the confirmation', async t => {
-  const api = await setup(t), op = firstOp('SO-002');
+  const timeoutMs = 1000, api = await setup(t, { timeoutMs }), op = firstOp('SO-002'); // 真的會等這麼久；太短的話，電腦忙時還沒接手它就先逾時
   const id = await started(api, 'SO-002');
   await driveUntil(api, id, a => a.kind === 'track_in');
   api.mes.inject(id, [{ kind: 'mes_timeout', at: { piece: op.piece, step: op.step }, call: 'track_in', times: 1 }]);
   const stuck = api.mesCall(id, 'track_in', { operation_id: op.id }); // 這一個會逾時
-  await new Promise(resolve => setTimeout(resolve, 10));
+  for (const end = Date.now() + 5000; !(await api.batch(id)).transactions.some(x => x.method === 'track_in') && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 5));
   assert.equal((await api.mesCall(id, 'track_in', { operation_id: op.id })).body.code, 'in_flight');
-  api.clock.now += TIMEOUT + 40 + 1; // lease 過期：當成執行者當掉
+  api.clock.now += timeoutMs + 40 + 1; // lease 過期：當成執行者當掉
   const taken = await api.mesCall(id, 'track_in', { operation_id: op.id });
   assert.equal(taken.status, 200);
   assert.equal((await stuck).status, 504, '舊執行者照樣收到逾時');
