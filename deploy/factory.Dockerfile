@@ -8,6 +8,8 @@ COPY index.html studio.html app.html factory-agent-proposal.html vite.config.js 
 COPY public ./public
 COPY src ./src
 COPY services ./services
+# D 視覺品管內嵌的報告圖
+COPY docs/visuals/vision-report-failures.png ./docs/visuals/
 RUN npm run build:private
 
 FROM node:24-bookworm-slim

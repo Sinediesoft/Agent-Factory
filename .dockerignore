@@ -11,5 +11,6 @@
 !src
 !services
 !server
+!docs/visuals/vision-report-failures.png
 **/.DS_Store
 services/datagen
