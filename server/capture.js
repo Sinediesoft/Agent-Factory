@@ -66,7 +66,8 @@ export function createCapture({ cdp, page, log, shotTimeoutMs = SHOT_TIMEOUT_MS 
       const loaded = new Promise(resolve => link.on(m => { if (m.method === 'Page.loadEventFired') resolve(); }));
       const { errorText } = await link.send('Page.navigate', { url: page }, sessionId);
       if (errorText) throw new Error(`取像頁打不開：${errorText}`);
-      await within(loaded, LOAD_TIMEOUT_MS, '載入取像頁');
+      // 載入中瀏覽器當掉就不會有 loadEventFired，斷線要馬上知道，不等到逾時
+      await within(Promise.race([loaded, link.closed.then(() => { throw new Error('取像瀏覽器斷線'); })]), LOAD_TIMEOUT_MS, '載入取像頁');
       const evaluate = async expression => {
         const out = await link.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
         if (out.exceptionDetails) throw new Error((out.exceptionDetails.exception?.description ?? out.exceptionDetails.text).split('\n')[0]);
