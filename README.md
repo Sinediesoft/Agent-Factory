@@ -7,7 +7,7 @@
 
 **線上展示：<https://sinediesoft.github.io/Agent-Factory/>**（靜態合成示範與回放，不含後端服務）
 
-## 3D 控制台與架構評估
+## 3D 控制台
 
 首頁預設開啟 **A 數位中控**。五頁在同一個分頁內切換，共用一個 3D 場景。切頁保留目前的回放時間、草稿和停線表單。正式批次執行中請保持分頁開啟，重新載入會觸發原有的停線保護。
 
@@ -24,7 +24,7 @@
 - **控制權**　同時只有一個分頁能寫入，其他分頁唯讀，按「接手控制」才換手。私有服務由伺服器推進批次，分頁全關也會做完。本機開發版由握有控制權的分頁推進，接手或重新載入會停線一次。
 - **備份**　私有服務停止後執行 `node server/backup.js backup --data <資料卷> --to <備份資料夾>`，再用 `verify`、`restore` 核對與還原到新資料夾。
 - 頁尾「五款原型」保留獨立的 [studio.html](http://127.0.0.1:5173/studio.html)。`node tools/studio-export.mjs` 產生的 `.local/studio/Agent-Factory.html` 是原型預覽，使用獨立合成資料，與 3D 控制台的草稿和批次分開。
-- [架構評估與導入順序](docs/ARCHITECTURE_REVIEW.md) 和 [VPS 與廠內部署圖](docs/factory-deployment.html) 說明現況、目標與驗收條件。執行 `node tools/architecture-probes.mjs` 可重跑工單基準、跨批身分與模擬 MES 回執案例。
+- 執行 `node tools/architecture-probes.mjs` 可重跑工單基準、返工路線、跨批身分與模擬 MES 回執案例。
 
 ![Agent Factory 3D 產線：機台、雙臂與共用軌道](docs/visuals/agent-factory-blender-preview.png)
 
@@ -173,7 +173,7 @@ Blender 可編輯場景與 GLB 見 [docs/BLENDER_MODELS.md](docs/BLENDER_MODELS.
 - 已確認布局的復原與重做。
 - 校正過的幾何、完整 3D 掃掠碰撞、轉轍機構與服務區四工具槽的實際可達性驗證。現有軌道模型是合成示範，資源互斥驗證不代表物理機構可建造。
 - 執行時手動補料 / 移走成品、故障注入後的動態重排與完整異常復原 UI。執行帳本目前是獨立核心契約，尚未連接實機 Adapter。
-- Agent Factory 本體的私有部署，現場 FANUC / 其他設備型號、G-code、OT 安全互鎖、真實 MES/ERP 與實機接線。Hermes 既有整合驗收見 [開發企劃](docs/HERMES_FACTORY_PLAN.md)。
+- Agent Factory 本體的私有部署，現場 FANUC / 其他設備型號、G-code、OT 安全互鎖、真實 MES/ERP 與實機接線。
 
 ## 檔案
 

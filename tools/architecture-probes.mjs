@@ -71,8 +71,13 @@ try {
 
 const plate = ORDERS['SO-002'];
 const route = [...plate.recipe.route, ...plate.recipe.route.slice(1)];
-const ops = operationsOf(customRecipe(plate, route, 1));
-console.log(`返工 ${route.map(s => s.id).join(' → ')} · ${ops.length} 道 · ${new Set(ops.map(op => op.id)).size} 個不同工序 ID`);
+const rework = `返工 ${route.map(s => s.id).join(' → ')}`;
+try {
+  const ops = operationsOf(customRecipe(plate, route, 1));
+  console.log(`${rework} · ${ops.length} 道 · ${new Set(ops.map(op => op.id)).size} 個不同工序 ID`);
+} catch (error) {
+  console.log(`${rework} · ${error.message}`);
+}
 
 // 同一天建兩批，將第一批首件的標記拿到第二批核對。
 const mes = new HttpMes({ baseUrl: 'https://mes.invalid', token: 'probe',
