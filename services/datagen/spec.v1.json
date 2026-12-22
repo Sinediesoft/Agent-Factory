@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "image": { "width": 640, "height": 480 },
+  "seeds": { "sample": "p6-sample-1", "dev": "p6-dev-1", "accept": "p6-accept-1" },
+  "materials": ["brushed", "ground", "edm"],
+  "styles": ["solid", "dot"],
+  "recipes": ["PM6", "SP3", "PC6"],
+  "sets": { "per_level_style": 100, "counter_per_level_kind": 100, "counter_levels": ["L0", "L1", "L2"] },
+  "placement": { "scale": [0.64, 0.7], "rotate_deg": [-4, 4], "shift_px": [-14, 14] },
+  "surface": { "base_gray": [165, 195], "texture_sigma": [7, 12], "ink_gray": [48, 72], "ink_sigma": 9, "dot_radius_module": [0.37, 0.43], "dot_jitter_module": 0.04 },
+  "levels": {
+    "L0": {},
+    "L1": { "blur_px": [0.8, 1.2], "noise": [4, 7] },
+    "L2": { "blur_px": [0.8, 1.2], "noise": [4, 7], "tilt": [0.05, 0.1], "contrast": [0.5, 0.7] },
+    "L3": { "blur_px": [0.8, 1.2], "noise": [4, 7], "tilt": [0.05, 0.1], "contrast": [0.5, 0.7],
+      "glare": [0.5, 0.7], "glare_radius_px": [45, 70], "scratches": [8, 16] },
+    "L4": { "blur_px": [2.2, 2.8], "noise": [4, 7], "tilt": [0.05, 0.1], "contrast": [0.5, 0.7],
+      "glare": [0.9, 1.0], "glare_radius_px": [75, 105], "scratches": [8, 16], "occlude_area": [0.03, 0.05] }
+  }
+}

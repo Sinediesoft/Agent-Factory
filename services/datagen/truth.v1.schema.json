@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "P6 合成影像的正解，每張一筆",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["spec_version", "id", "set", "kind", "level", "style", "material", "recipe", "piece", "date", "code", "serial", "seed", "params", "image_sha256"],
+  "properties": {
+    "spec_version": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[a-z]+-[a-z_]+-L[0-4]-(solid|dot)-\\d{3}$" },
+    "set": { "enum": ["sample", "dev", "accept"] },
+    "kind": { "enum": ["normal", "confusable", "wrong_serial"] },
+    "level": { "enum": ["L0", "L1", "L2", "L3", "L4"] },
+    "style": { "enum": ["solid", "dot"] },
+    "material": { "enum": ["brushed", "ground", "edm"] },
+    "recipe": { "enum": ["PM6", "SP3", "PC6"] },
+    "piece": { "type": "string", "pattern": "^P\\d{2}$" },
+    "date": { "type": "string", "pattern": "^\\d{8}$" },
+    "code": { "type": "string", "pattern": "^[0-9A-Z]{3}-P\\d{2}-\\d{8}-[0-9A-Z]$" },
+    "serial": { "type": "string", "minLength": 3, "maxLength": 3 },
+    "seed": { "type": "integer", "minimum": 0 },
+    "params": { "type": "object" },
+    "image_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  }
+}

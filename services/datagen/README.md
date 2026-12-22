@@ -1,0 +1,30 @@
+# 合成影像產生器（P6）
+
+用來驗收 Vision 服務的離線影像。正式生產流程不會用到，GitHub Actions 也不需要 Python。
+
+| 檔案 | 內容 |
+|---|---|
+| `spec.v1.json` | 影像尺寸、種子、數量、擺放與各級劣化的參數範圍 |
+| `truth.v1.schema.json` | 每張影像的正解格式 |
+| `plan.mjs` | 決定每張印什麼，附微碼模組矩陣 |
+| `render.py` | 依清單畫圖，輸出 PNG、同名的正解 JSON 與 `manifest.json` |
+
+## 產生樣圖
+
+在專案根目錄執行，輸出放在不進 Git 的 `.local/`：
+
+```bash
+uv venv -p 3.12 .local/p6/venv
+uv pip install -p .local/p6/venv -r services/datagen/requirements.txt
+node services/datagen/plan.mjs sample > .local/p6/plan-sample.json
+.local/p6/venv/bin/python services/datagen/render.py .local/p6/plan-sample.json .local/p6/sample
+```
+
+## 規則
+
+- **三個集合**：`sample` 只給人看難度，`dev` 用來調整辨識，`accept` 是正式驗收。各用自己的種子。凍結檔提交前，`plan.mjs` 拒絕產生 `accept`。
+- **可重現**：每張的亂數只來自正解裡的 `seed`。套件版本固定在 `requirements.txt`，換版本要重新核對雜湊。
+- **正解獨立**：正解在畫圖前就決定，不引用 `services/vision`。
+- **`serial` 是表面實際印的字**，`piece` 是微碼裡的工件。正常件兩者相同，反例（`confusable`、`wrong_serial`）不同。
+- **`params` 是實際抽到的數值**。`blur_px`、`noise` 是標準差，`tilt` 是上緣兩側各內縮的比例，`contrast` 是對比倍率，`occlude_area` 是占標記面積的比例。`glare_at` 是反光中心的畫面座標，`occlude_at` 是透視變形前的座標。
+- 參數範圍在看過 P6-2 補強後的成績後不得放寬。要改就升 `version`，並保留舊結果。
