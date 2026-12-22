@@ -18,7 +18,8 @@ createServer((req, res) => {
   delete headers['tailscale-user-login'];
   if (as !== 'none') headers['tailscale-user-login'] = as;
   const up = request({ hostname: '127.0.0.1', port: 8080, method: req.method, path: req.url, headers }, reply => {
-    res.writeHead(reply.statusCode, reply.headers); reply.pipe(res);
+    // 上游沒傳完就斷，瀏覽器這端也斷（真的 Serve 也是），pipe 不會替我們做
+    res.writeHead(reply.statusCode, reply.headers); reply.pipe(res); reply.on('close', () => { if (!reply.complete) res.destroy(); });
   });
   up.on('error', () => { if (res.headersSent) res.destroy(); else { res.writeHead(502); res.end('{}'); } });
   res.on('close', () => up.destroy());

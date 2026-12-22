@@ -70,7 +70,8 @@ export async function openStage({ chrome: path, out, gl, port = 0, cdpPort = 933
     const call = request({ hostname: '127.0.0.1', port: up, method: req.method, path: req.url,
       headers: { ...req.headers, host: HOST, 'tailscale-user-login': USER, ...origin } }, reply => {
       requests.push({ method: req.method, path: req.url, status: reply.statusCode, ms: Math.round(performance.now() - started) });
-      res.writeHead(reply.statusCode, reply.headers); reply.pipe(res);
+      // 上游沒傳完就斷（例如 Hermes 串流中斷），瀏覽器這端也要斷，才會續傳；pipe 不會替我們做
+      res.writeHead(reply.statusCode, reply.headers); reply.pipe(res); reply.on('close', () => { if (!reply.complete) res.destroy(); });
     });
     call.on('error', () => res.destroy()); res.on('close', () => call.destroy()); req.pipe(call);
   });
