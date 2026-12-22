@@ -1,6 +1,7 @@
 // P6 合成影像的清單（計畫 4.1）：決定每張圖印什麼，並附微碼模組矩陣。畫圖是 render.py 的事。
 //   node services/datagen/plan.mjs sample > plan.json     五級各 6 張，給人看難度
 //   node services/datagen/plan.mjs dev > plan.json        開發集：正常 1,000 張、反例 600 張
+//   node services/datagen/plan.mjs accept > plan.json     驗收集：格式同開發集，種子不同。凍結檔提交後才能產生
 // 正解在這裡就定了，不引用 services/vision，也不看任何讀值。同一個集合名稱每次輸出相同。
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -45,10 +46,10 @@ function entry(set, level, style, n, kind = 'normal') {
     recipe, piece, date, code: pieceCode(recipe, piece, date), serial: kind === 'normal' ? piece : misprint(kind, piece, h), seed: h.readUInt32BE(0) };
 }
 
-export function entries(set) {
+export function entries(set, { frozen = false } = {}) {
   if (set === 'sample') return LEVELS.flatMap(level => SAMPLE_PIECES.map((n, i) => ({
     ...entry(set, level, SPEC.styles[i % 2], n), material: SPEC.materials[i % 3] })));
-  if (set === 'dev') {
+  if (set === 'dev' || (set === 'accept' && frozen)) {
     const { per_level_style, counter_levels, counter_per_level_kind } = SPEC.sets, range = length => Array.from({ length }, (_, n) => n);
     return [
       ...LEVELS.flatMap(level => SPEC.styles.flatMap(style => range(per_level_style).map(n => entry(set, level, style, n)))),
@@ -70,5 +71,8 @@ export async function withSymbols(list) {
   return out;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url))
-  process.stdout.write(JSON.stringify(await withSymbols(entries(process.argv[2]))));
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const set = process.argv[2];
+  if (set === 'accept') (await import('./freeze.mjs')).assertFrozen();
+  process.stdout.write(JSON.stringify(await withSymbols(entries(set, { frozen: set === 'accept' }))));
+}

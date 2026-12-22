@@ -13,6 +13,11 @@
 | `photos.py` | 照片轉正、縮放，輸出 PNG 與正解清單。只轉檔，不解碼 |
 | `photos.mjs` | 讀照片上的微碼並計分，可從一張圖讀出多個 |
 | `test_photos.py` | `photos.py` 的檢查 |
+| `freeze.mjs` | 寫下並核對正式評分用到的檔案雜湊 |
+| `run.mjs` | 解碼整個集合並存下讀值，每次啟動都留紀錄 |
+| `score.mjs` | 算分，不解碼 |
+| `ocr.py` | PaddleOCR 對照欄，只讀序號，不參與放行 |
+| `report.mjs` | 產生報告 |
 
 ## 產生樣圖
 
@@ -40,10 +45,46 @@ node services/datagen/plan.mjs sample > .local/p6/plan-sample.json
 node services/datagen/photos.mjs .local/p6/photos/iphone-dev
 ```
 
-- `iphone-dev` 是開發組，`iphone-test` 與 `metal` 是驗收組。凍結檔提交前，`photos.mjs` 拒絕讀驗收組。
+- `iphone-dev` 是開發組，`iphone-test` 與 `metal` 是驗收組。驗收組只能由 `run.mjs final` 解碼。
 - 雜湊、張數或碼數不符就停止，不輸出任何檔案。
 - 長邊固定縮到 1280，只縮小不放大。這個尺寸只用開發組決定。
 - 內容完全相同才算讀對，只忽略 GS1 的分隔字元。同一張圖有兩件內容相同時，要讀到兩個位置才算兩個都對。
+
+## 評分
+
+開發集可以一直重跑，結果放在 `.local/p6/report/`：
+
+```bash
+node services/datagen/run.mjs dev
+node services/datagen/report.mjs dev
+```
+
+正式驗收依序執行，凍結檔要先提交：
+
+```bash
+node services/datagen/freeze.mjs write
+git add services/datagen/freeze.json && git commit
+node services/datagen/plan.mjs accept > .local/p6/plan-accept.json
+.local/p6/venv/bin/python services/datagen/render.py .local/p6/plan-accept.json .local/p6/accept
+.local/p6/venv/bin/python services/datagen/check.py .local/p6/plan-accept.json .local/p6/accept
+node services/datagen/run.mjs final
+node services/datagen/report.mjs final
+```
+
+- 凍結後，解碼器、門檻、樣板、產生器、算分程式或驗收照片有任何變動，`run.mjs final` 會列出不符的檔案並停止。
+- `run.mjs final` 成功一次就不再執行。中途當掉可以重跑同一批，每次啟動都記在 `results/runs.jsonl`。
+- 報告的排版可以重跑，讀值檔不能改，`report.mjs` 會核對雜湊。
+
+對照欄可以不跑，報告會寫「沒有跑」。要跑的話另裝環境，放在 `run.mjs` 之後、`report.mjs` 之前，兩個版本各約 2.5 分鐘：
+
+```bash
+uv venv -p 3.12 .local/p6/venv-paddle
+uv pip install -p .local/p6/venv-paddle paddlepaddle==3.3.1 paddleocr==3.8.0
+.local/p6/venv-paddle/bin/python services/datagen/ocr.py .local/p6/report/crops .local/p6/report v5
+.local/p6/venv-paddle/bin/python services/datagen/ocr.py .local/p6/report/crops .local/p6/report v6
+```
+
+正式驗收時，裁切圖在 `.local/p6/accept-crops`，輸出放 `services/datagen/results`。
 
 ## 規則
 

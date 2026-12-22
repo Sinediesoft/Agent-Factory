@@ -42,7 +42,7 @@ test('misses, misreads and surplus reads are scored apart', () => {
   assert.deepEqual(scorePhoto(['1726'], ['(17)26']).misreads, ['(17)26']);
   assert.deepEqual(scorePhoto(['ab'], ['AB']).misreads, ['AB']);
   assert.deepEqual(summarize([{ id: '1', clean: true, ...scorePhoto(['A'], ['A']) }, { id: '2', clean: false, ...scorePhoto(['A'], ['X']) }]),
-    { images: 2, read: '1/2', clean: '1/1', hard: '0/1', misreads: [{ id: '2', text: 'X' }], extra: 0, contentsMissed: '1/1' });
+    { images: 2, all: { k: 1, n: 2 }, clean: { k: 1, n: 1 }, hard: { k: 0, n: 1 }, misreads: [{ id: '2', text: 'X' }], extra: 0, contents: { missed: 1, n: 1 } });
 });
 
 test('acceptance photos cannot be decoded before the freeze, and incomplete or altered sets are refused', async () => {

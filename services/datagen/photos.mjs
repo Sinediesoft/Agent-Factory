@@ -1,9 +1,9 @@
 // 公開實拍的讀碼與計分（P6-3）。生產時的 Vision 服務一張圖只取一個微碼；金屬照片一張有 2～4 個，所以評分端另外讀出全部。
-// node services/datagen/photos.mjs <photos.py 的輸出資料夾>
+// node services/datagen/photos.mjs <photos.py 的輸出資料夾>：只給開發組。驗收組只能由 run.mjs final 讀，每次都會留紀錄
 //
 // iPhone 組一張一個碼，直接用生產時的 decoder.read。金屬組用 readAll：原圖與每一種前處理都讀，合併同一位置、同一內容的結果。
 // type Read = { text, via, box: Quad }；type Score = { codes: Array<{ code, read }>, misreads: string[], extra: number }
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -13,7 +13,6 @@ import { PASSES, grayImage } from '../vision/enhance.js';
 import { decodePng } from '../vision/png.js';
 
 export const PHOTOS = JSON.parse(readFileSync(new URL('./photos.v1.json', import.meta.url), 'utf8'));
-const FREEZE = new URL('./freeze.json', import.meta.url);
 const MAX_SYMBOLS = 16; // 固定上限，不依正解的碼數調整
 
 const center = q => ({ x: (q.topLeft.x + q.topRight.x + q.bottomRight.x + q.bottomLeft.x) / 4, y: (q.topLeft.y + q.topRight.y + q.bottomRight.y + q.bottomLeft.y) / 4 });
@@ -46,16 +45,16 @@ export function scorePhoto(truth, texts) {
   return { codes, misreads, extra: left.length - misreads.length };
 }
 
-export function assertReadable(group, frozen = existsSync(FREEZE)) {
+export function assertReadable(group, frozen = false) {
   const spec = PHOTOS.groups[group];
   if (!spec) throw new Error(`沒有這一組：${group}`);
-  if (spec.use !== 'dev' && !frozen) throw new Error(`${group} 是驗收照片，凍結檔提交前不能解碼（計畫第 6 節）`);
+  if (spec.use !== 'dev' && !frozen) throw new Error(`${group} 是驗收照片，只有凍結後的正式評分能解碼（計畫第 6 節）`);
   return spec;
 }
 
 // 影像逐張核對雜湊；張數與碼數要跟規格相同，不能少算讀不到的
-export async function scoreGroup(dir, { shard = 0, shards = 1 } = {}) {
-  const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')), spec = assertReadable(manifest.group);
+export async function scoreGroup(dir, { shard = 0, shards = 1, frozen = false } = {}) {
+  const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')), spec = assertReadable(manifest.group, frozen);
   const total = manifest.images.reduce((n, m) => n + m.codes.length, 0);
   if (manifest.images.length !== spec.images || total !== spec.codes) throw new Error(`清單不完整：${manifest.images.length} 張、${total} 個碼`);
   const decoder = await createDecoder(), rows = [];
@@ -72,12 +71,13 @@ export async function scoreGroup(dir, { shard = 0, shards = 1 } = {}) {
   return rows;
 }
 
+// type Rate = { k, n }，以「碼」為單位。contents：同一種內容只要有一次沒讀到就算 missed
 export function summarize(rows) {
-  const codes = rows.flatMap(r => r.codes), read = list => `${list.filter(c => c.read).length}/${list.length}`;
-  const by = clean => rows.filter(r => r.clean === clean).flatMap(r => r.codes);
-  return { images: rows.length, read: read(codes), ...(rows.some(r => r.clean !== null) && { clean: read(by(true)), hard: read(by(false)) }),
+  const rate = list => { const codes = list.flatMap(r => r.codes); return { k: codes.filter(c => c.read).length, n: codes.length }; }, codes = rows.flatMap(r => r.codes);
+  const graded = rows.some(r => r.clean !== null);
+  return { images: rows.length, all: rate(rows), clean: graded ? rate(rows.filter(r => r.clean)) : null, hard: graded ? rate(rows.filter(r => !r.clean)) : null,
     misreads: rows.flatMap(r => r.misreads.map(text => ({ id: r.id, text }))), extra: rows.reduce((n, r) => n + r.extra, 0),
-    contentsMissed: `${new Set(codes.filter(c => !c.read).map(c => c.code)).size}/${new Set(codes.map(c => c.code)).size}` };
+    contents: { missed: new Set(codes.filter(c => !c.read).map(c => c.code)).size, n: new Set(codes.map(c => c.code)).size } };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) console.log(JSON.stringify(summarize(await scoreGroup(process.argv[2])), null, 1));
