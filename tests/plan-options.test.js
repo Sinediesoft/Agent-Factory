@@ -6,7 +6,7 @@ import { defaultResources, restoreFactoryLayout } from '../src/factory-layout.js
 import { pickOption, purchaseLines } from '../src/plan-options.js';
 import { editDraft, restorePlan } from '../src/plan-state.js';
 
-// 出廠布局（SO-001 完工 257.4 分鐘，交期 240，晚 17.4）同時是草稿與規劃起點
+// 出廠布局（SO-001 完工 246 分鐘，交期 240，晚 6）同時是草稿與規劃起點
 const plan = (resources = defaultResources()) => {
   const start = restorePlan(null, { newId: () => 'draft-1', now: new Date('2026-12-19T00:00:00Z') });
   return { draft: { ...start.draft, resources }, applied: { ...start.applied, resources } };
@@ -28,7 +28,7 @@ test('of two on-time options the one with fewer changes is recommended even when
   assert.deepEqual(summary(out), [
     ['B 位加特徵加工', 226, 1, 1, true],
     ['第二台粗加工換放電、B 位加品檢', 215.5, 3, 2, false],
-    ['不改動（沿用正式布局）', 257.4, 0, 3, true], // 現有配置都晚交：並列最快的現有方案
+    ['不改動（沿用正式布局）', 246, 0, 3, true], // 現有配置都晚交：並列最快的現有方案
   ]);
   assert.deepEqual([byLabel(out, featureAtB.label).purchaseTotal, byLabel(out, swapRough.label).purchaseTotal], [420, 150]);
   assert.equal(out.data.recommendation.rule, 'existing_late');
@@ -67,9 +67,9 @@ test('when every in-stock option is late the fastest one and the purchase option
   const out = compare(forHermes(p), [moveRough, buy]);
   assert.equal(JSON.stringify(p), before);
   assert.deepEqual(summary(out), [
-    ['第二台粗加工移到 B 位', 256.7, 1, 2, true],
-    ['增購兩台特徵加工與一段停靠支軌', 251.2, 4, 1, true], // 新支軌、兩台機台，加上接了新支軌的 RING-EDM（改接）
-    ['不改動（沿用正式布局）', 257.4, 0, 3, false],
+    ['第二台粗加工移到 B 位', 256.7, 1, 3, false],
+    ['增購兩台特徵加工與一段停靠支軌', 251.2, 4, 2, true], // 新支軌、兩台機台，加上接了新支軌的 RING-EDM（改接）
+    ['不改動（沿用正式布局）', 246, 0, 1, true], // 移機比現況慢，最快的現有方案就是不改動
   ]);
   const row = byLabel(out, buy.label);
   assert.deepEqual(row.purchase.map(x => [x.label, x.quantity, x.price, x.subtotal]), [['CNC 特徵加工', 2, 100, 200], ['停靠支軌', 1, 50, 50]]);

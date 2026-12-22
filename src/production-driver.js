@@ -13,7 +13,7 @@ import { ORDERS } from './config.js';
 import { factoryConfig } from './factory-layout.js';
 import { PlaybackClock } from './playback.js';
 import { reschedule } from './reschedule.js';
-import { dispositions, isolatedIn, nextAction } from './production-run.js';
+import { dispositions, isolatedIn, nextAction, routingOf } from './production-run.js';
 import { judge } from './recognition.js';
 import { injectionsAt, readingFor } from './scenario-readings.js';
 
@@ -47,6 +47,7 @@ export function productionClient({ base = '/production', fetch: fetchFn = (...ar
     sync: body => call('POST', '/sync', body),
     list: () => call('GET', '/runs'),
     get: id => call('GET', `/runs/${id}`),
+    verify: input => call('POST', '/plans/verify', input),
     create: input => call('POST', '/runs', input),
     event: (id, body) => call('POST', `/runs/${id}/events`, body),
     mes: (id, method, body = {}) => call('POST', `/runs/${id}/mes/${method}`, body),
@@ -73,7 +74,7 @@ function retryBody(run, transaction) {
 }
 
 // 批次快照的布局（隔離重排用）
-const configOf = run => factoryConfig(run.layout, ORDERS[run.orderId]);
+const configOf = run => factoryConfig(run.layout, ORDERS[run.orderId], { routing: routingOf(run) });
 
 // api：productionClient 的形狀。now：毫秒時鐘，跟批次帳比下次可重試時間用。onChange：狀態變了（畫面重畫）
 // reader({ run, operation, attempt, tick, replaced }) → Promise<Reading>：一次讀值，丟例外或逾時算讀不到
@@ -346,7 +347,13 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
       if (batch) clock.seek(FINAL.has(status()) ? clock.durationTicks : batch.state.tick);
       if (batch && !FINAL.has(status())) bindCameras();
     },
-    // 套用成功後建新批次（D2）：input 是 newRun 去掉 id、date，另帶 layout、resources、recipeVersion。
+    // 套用前請伺服器重算核對，不建批。回 null 可以套用，或不能的原因
+    async verify(input) {
+      const reply = await api.verify(input);
+      if (reply.ok) return null;
+      return reply.code === 'offline' ? '連不上生產服務，方案還沒核對，請稍後再按一次' : reply.message ?? reply.code;
+    },
+    // 套用成功後建新批次（D2）：input 是 plan-approval.js 的 batchInput。
     // 前一批還就緒沒開始的話先終止，免得留著一批永遠不開始的批次。發布第 1 版派工，MES 確認後就緒
     // autoStart：三單展示確認套用後不用再按「開始生產」。onOpen(run)：批次帳給了代號、還沒發布派工就通知
     // （三單展示從這裡開始跟這一批，相機、派工、開始各自記得到時間）
@@ -356,6 +363,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
       const job = (async () => {
         try { await previous; } catch {} // 前一次失敗也輪到這一次
         if (busy) await busy;
+        if (batch && input.approval && batch.run.approval?.id === input.approval.id) return batch.run; // 同一個核准連按兩次
         if (status() === 'ready') await post('production.terminated', { sim_tick: 0, reason: 'replaced' });
         error = null;
         const reply = await api.create(input);

@@ -323,3 +323,10 @@ input[type=range]::-moz-range-progress,input[type=range]::-moz-range-thumb { bac
 }
 .draft-actions a { color:var(--action); font-size:13px }
 body[data-view=A] .draft-actions a { display:none }
+.work-order-import { display:grid; gap:8px; margin-top:12px; padding-top:12px; border-top:1px solid var(--edge); font-size:13px }
+.work-order-import input { min-width:0; max-width:100% }
+.work-order-import dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px 14px; margin:0 }
+.work-order-import dl[hidden],.work-order-import p:empty { display:none }
+.work-order-import dd { margin:0; color:var(--ink); overflow-wrap:anywhere }
+.work-order-import p { margin:0 }
+.work-order-import p[data-tone=blocked] { color:var(--orange) }

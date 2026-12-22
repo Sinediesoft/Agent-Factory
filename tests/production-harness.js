@@ -8,7 +8,9 @@ import { ProductionLedger } from '../services/production/store.js';
 import { ORDERS } from '../src/config.js';
 import { factoryConfig, restoreFactoryLayout } from '../src/factory-layout.js';
 import { FINAL, createProductionDriver, productionClient } from '../src/production-driver.js';
-import { newRun, nextAction } from '../src/production-run.js';
+import { batchInput } from '../src/plan-approval.js';
+import { restorePlan } from '../src/plan-state.js';
+import { nextAction } from '../src/production-run.js';
 import { productionRoutes } from '../src/production-server.js';
 import { BASELINE } from '../src/scenario-readings.js';
 import { buildSimulation } from '../src/sim.js';
@@ -16,10 +18,14 @@ import { buildSimulation } from '../src/sim.js';
 export const TIMEOUT = 60;
 const sims = new Map();
 export const simOf = orderId => sims.get(orderId) ?? sims.set(orderId, buildSimulation(factoryConfig(restoreFactoryLayout(null), ORDERS[orderId]))).get(orderId);
-// layout：批次快照的布局（隔離重排要用它重跑模擬）。false 是不帶布局
-export function input(orderId, scenario = BASELINE, { layout = restoreFactoryLayout(null) } = {}) {
-  const { id, date, ...rest } = newRun({ id: 'x', orderId, date: 'x', sim: simOf(orderId), scenario });
-  return layout ? { ...rest, layout } : rest;
+// 出廠布局的核准內容，跟畫面套用後送的一樣。layout: false 是 P3-6 以前沒帶布局的舊批次，也沒有核准
+export function input(orderId, scenario = BASELINE, { layout = true } = {}) {
+  const { applied } = restorePlan(null);
+  const out = batchInput({ ...applied, orderId, recipeVersion: ORDERS[orderId].recipe.version }, simOf(orderId),
+    { approvalId: crypto.randomUUID(), scenario });
+  if (layout) return out;
+  const { layout: _, resources, approval, ...old } = out;
+  return old;
 }
 
 // path：批次帳的 SQLite 檔（預設在記憶體裡；同步測試要另開連線讀同一個檔）
@@ -32,7 +38,9 @@ export async function setup(t, { path } = {}) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => { server.closeAllConnections(); server.close(); ledger.close(); mes.close(); });
-  const api = productionClient({ base: `http://127.0.0.1:${server.address().port}/production` });
+  const client = productionClient({ base: `http://127.0.0.1:${server.address().port}/production` });
+  // 沒有核准的是手工拼的時刻表或舊批次，伺服器重算一定不符，直接寫進批次帳
+  const api = { ...client, http: client, create: body => body.approval ? client.create(body) : Promise.resolve(ledger.createRun(body)) };
   // options：驅動端的 reader、prepare、readTimeoutMs（P4-3），沒給用情境假讀值、相機馬上就緒
   const driver = (onChange, options = {}) => {
     const d = createProductionDriver({ api, now: () => fake.now, onChange, ...options });

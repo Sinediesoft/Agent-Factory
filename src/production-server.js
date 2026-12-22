@@ -1,6 +1,7 @@
 // Vite dev 中介（P3-2，主企劃 8.1；計畫 D1）：瀏覽器只打本機 /production/*，批次帳與 MES 都在 dev server 這邊。
 // 靜態版（build）沒有這個中介，正式生產停用。規則在 services/production/store.js，這裡只對路由與狀態碼。
-//   POST /production/runs                       建批次
+//   POST /production/plans/verify               套用前用同一份內容重算核對，不寫入（P7-1）
+//   POST /production/runs                       建批次：一定要帶 approval，重算相符才建；重送同一個核准回同一批
 //   GET  /production/runs、/production/runs/{id} 歷史批次；單批的快照、事件、交易與狀態
 //   POST /production/runs/{id}/events            本機事件
 //   POST /production/runs/{id}/mes/{method}      代打 MES
@@ -25,7 +26,12 @@ export const syncOff = config => ({ status: () => ({ enabled: config.enabled, co
   problem: config.problem, state: config.enabled ? 'unconfigured' : 'disabled' }) });
 
 const ROUTES = [
-  ['POST', /^\/runs$/, ({ ledger }, body) => ledger.createRun(body), 201],
+  ['POST', /^\/plans\/verify$/, ({ ledger }, body) => {
+    const { ok, code, message, replayed } = ledger.verifyPlan(body);
+    return ok ? { ok, replayed: replayed ?? null } : { ok, code, message };
+  }],
+  ['POST', /^\/runs$/, ({ ledger }, body) => body.approval ? ledger.createRun(body)
+    : { ok: false, code: 'bad_request', message: '建批次要帶方案核准內容（approval）' }, 201],
   ['GET', /^\/runs$/, ({ ledger }) => ({ ok: true, runs: ledger.listRuns() })],
   ['GET', /^\/runs\/([\w-]+)$/, ({ ledger }, body, id) => ledger.getRun(id) ?? { ok: false, code: 'not_found' }],
   ['POST', /^\/runs\/([\w-]+)\/events$/, ({ ledger }, body, id) => ledger.appendEvent(id, body)],

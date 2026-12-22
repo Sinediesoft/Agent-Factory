@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {ORDERS} from '../src/config.js';
+import {ORDERS,ROUTING} from '../src/config.js';
 import {catalog,commitModule,factoryConfig,nextModule,placementTargets,restoreFactoryLayout} from '../src/factory-layout.js';
 import {buildSimulation,validateSimulation} from '../src/sim.js';
 
@@ -17,7 +17,9 @@ function run(layout,order){
 const minutes=result=>Number(result.stats.completedAtMinutes.toFixed(1));
 
 test('SO-001 keeps the shipped timetable and the 248.4-minute rebuild from the plan',()=>{
-  assert.equal(minutes(run(base,ORDERS['SO-001'])),257.4);
+  // 出廠時刻表只給沒有記路由版本的舊批次重播；新方案用通用路網
+  assert.equal(minutes(buildSimulation(factoryConfig(base,ORDERS['SO-001'],{routing:ROUTING.shipped}))),257.4);
+  assert.equal(minutes(run(base,ORDERS['SO-001'])),246);
   let layout=keep([]);
   for(const type of ['rough','grind','wire','feature','edm','finish','cmm','rough']){
     const row=nextModule(layout,type);

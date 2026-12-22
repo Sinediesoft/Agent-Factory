@@ -30,7 +30,7 @@ test('五個工作頁共用一個控制台，保留舊網址及跨頁入口',()=
 const {draft} = restorePlan(null,{newId:()=> 'test'});
 test('中控交期與工序分母跟著 3D 的訂單，排不出時不顯示舊工時',()=>{
   const {config,run}=runLayout(draft.layout,'SO-001',draft.resources);
-  assert.deepEqual(sceneSummary(config,run),{finish:'257.4',due:'交期 240 分',late:true,margin:'晚交 17.4 分',quantity:6,steps:42});
+  assert.deepEqual(sceneSummary(config,run),{finish:'246.0',due:'交期 240 分',late:true,margin:'晚交 6.0 分',quantity:6,steps:42});
   const other=runLayout(draft.layout,'SO-003',draft.resources);
   const summary=sceneSummary(other.config,other.run);
   assert.equal(summary.steps,24);

@@ -1,7 +1,8 @@
-// P7-0：接真實資料前要修的八個案例。每案跑兩個測試：
+// P7-0：接真實資料前要修的八個案例。1～4、7、8 已在 P7-1 修好（fixed），5、6 留到 P7-3（gap）。
+// 還沒修的每案跑兩個測試：
 //   現況：鎖住目前的缺陷，證明案例真的重現
 //   要求（todo）：修好後應有的結果。todo 失敗不擋測試，但會列在報告裡
-// 修好一案時「現況」會失敗。把那一案的 gap() 改成一般 test()，只留要求。
+// 修好一案時「現況」會失敗。把那一案的 gap() 改成 fixed()，拿掉現況，只留要求。
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { HttpMes } from '../services/mes/http-mes.js';
@@ -16,7 +17,7 @@ import { DEFAULT_SETTINGS, makeEvent, operationsOf } from '../src/production-run
 import { judge } from '../src/recognition.js';
 import { buildSimulation } from '../src/sim.js';
 import { markOf } from '../src/workpiece-marking.js';
-import { OPTIONS, currentSchedule, networkSchedule, readBaseline } from '../tools/p7-baseline.mjs';
+import { OPTIONS, readBaseline } from '../tools/p7-baseline.mjs';
 import { input as runInput } from './production-harness.js';
 
 const { input: { layout, resources }, output: baseline } = readBaseline();
@@ -24,8 +25,9 @@ const draft = (over = {}) => ({ id: 'p7', revision: 0, orderId: 'SO-001', layout
 
 function gap(name, observe, current, required) {
   test(`${name}｜現況`, async t => assert.deepEqual(await observe(t), current));
-  test(`${name}｜要求`, { todo: 'P7 後續項目修正' }, async t => assert.deepEqual(await observe(t), required));
+  test(`${name}｜要求`, { todo: 'P7-3 修正' }, async t => assert.deepEqual(await observe(t), required));
 }
+const fixed = (name, observe, required) => test(name, async t => assert.deepEqual(await observe(t), required));
 // 沒有明確拒絕而是程式錯誤（TypeError）時記成 crashed
 const outcome = fn => {
   try { return fn() ? 'accepted' : 'rejected'; } catch (error) { return error instanceof TypeError ? 'crashed' : 'rejected'; }
@@ -38,21 +40,23 @@ function openLedger(t, mes = new MockMes(), adapter = 'mock') {
 
 // ── 1. 路由由配方 ID 決定 ──
 const NETWORK = 147606, LEGACY = 154462, MOVED = 135591; // tick：246.010、257.437、225.985 分
-gap('1 同布局同作業，只換配方 ID 不應改變完工時間',
-  () => [currentSchedule(layout, 'SO-001', resources).completedTick, networkSchedule(layout, 'SO-001').completedTick],
-  [LEGACY, NETWORK], [NETWORK, NETWORK]);
+fixed('1 同布局同作業，只換配方 ID 不應改變完工時間',
+  () => {
+    const order = ORDERS['SO-001'], renamed = { ...order, recipe: { ...order.recipe, id: 'RENAMED', title: '別的名字' } };
+    return [order, renamed].map(o => buildSimulation(factoryConfig(layout, o)).stats.completedTick);
+  },
+  [NETWORK, NETWORK]);
 
 // ── 2. 移機效益混進演算法差異 ──
-gap('2 三案要在同一套路由下比較，移機改善約 20 分鐘而不是 31.4',
+fixed('2 三案要在同一套路由下比較，移機改善約 20 分鐘而不是 31.4',
   () => {
     const { rows } = runTool('compare_options', draft(), { options: OPTIONS }).comparison;
     return rows.map(r => [r.completedMinutes, r.purchaseTotal, r.recommended]);
   },
-  [[257.4, 0, false], [226, 0, true], [226, 420, false]],
   [[246, 0, false], [226, 0, true], [226, 420, false]]);
 
 // ── 3. 未知工單 ──
-gap('3 未知工單在試排、工具、套用與建批都要明確拒絕',
+fixed('3 未知工單在試排、工具、套用與建批都要明確拒絕',
   t => {
     const plan = { draft: draft({ orderId: 'MES-X' }), applied: { orderId: 'SO-001', layout, resources } };
     const before = structuredClone(plan), ledger = openLedger(t);
@@ -66,11 +70,10 @@ gap('3 未知工單在試排、工具、套用與建批都要明確拒絕',
     assert.deepEqual(plan, before);
     return result;
   },
-  { simulate: 'accepted', tool: 'crashed', apply: 'crashed', create: 'accepted', batches: 1 },
   { simulate: 'rejected', tool: 'rejected', apply: 'rejected', create: 'rejected', batches: 0 });
 
 // ── 4. 返工路線（暫不支援，要明確拒絕）──
-gap('4 重複工序的自訂路線要拒絕，不能建出工序 ID 相同的批次',
+fixed('4 重複工序的自訂路線要拒絕，不能建出工序 ID 相同的批次',
   t => {
     const plate = ORDERS['SO-002'], { route } = plate.recipe;
     const rework = { ...plate, quantity: 1, recipe: { ...plate.recipe, id: 'REWORK', route: [...route, ...route.slice(1)] } };
@@ -89,7 +92,6 @@ gap('4 重複工序的自訂路線要拒絕，不能建出工序 ID 相同的批
       revisions: [{ ...first, operations: repeated, durationTicks: 50000 }] }).ok);
     return { planned, operations: operations.length, distinct: new Set(operations.map(op => op.id)).size, create };
   },
-  { planned: 'accepted', operations: 5, distinct: 3, create: 'accepted' },
   { planned: 'rejected', operations: 0, distinct: 0, create: 'rejected' });
 
 // ── 5. 同日同配方跨批 ──
@@ -133,35 +135,27 @@ gap('6 MES 回 202 queued 且沒有交易 ID 時要留在待對帳',
 
 // ── 7. 比較工具在候選內清空 ──
 for (const name of ['clear_layout', 'clear_machines']) {
-  gap(`7 候選含 ${name} 時只有那一案不可行，其他方案照樣比較`,
+  fixed(`7 候選含 ${name} 時只有那一案不可行，其他方案照樣比較`,
     () => {
       const plan = draft(), before = structuredClone(plan);
-      let out;
-      try {
-        out = runTool('compare_options', plan, { options: [{ label: '清空', edits: [{ name, arguments: {} }] }, OPTIONS[1]] });
-      } catch (error) {
-        return error.message;
-      } finally {
-        assert.deepEqual(plan, before); // 試算不寫草稿
-      }
+      const out = runTool('compare_options', plan, { options: [{ label: '清空', edits: [{ name, arguments: {} }] }, OPTIONS[1]] });
+      assert.deepEqual(plan, before); // 試算不寫草稿
       const [cleared, moved] = out.comparison.rows;
       return { reason: cleared.problems.length > 0, cleared: cleared.completedMinutes, moved: moved.completedMinutes };
     },
-    'step.data.items is not iterable', { reason: true, cleared: null, moved: 226 });
+    { reason: true, cleared: null, moved: 226 });
 }
 
 // ── 8. 設備匯出 ──
 const [keep, move] = baseline.options;
-gap('8 設備匯出要列出 8 台機台、2 支手臂與解算後的停靠位',
+fixed('8 設備匯出要列出 8 台機台、2 支手臂與解算後的停靠位',
   () => {
     const moved = runTool('move_module', draft(), { id: 'CNC-R02', dock: 'B' }).change.layout;
     const rows = l => equipment(l).map(({ id, dock }) => [id, dock]).sort();
     return { shipped: rows(layout), moved: rows(moved) };
   },
-  { shipped: withoutDocks(keep), moved: withoutDocks(move) },
   { shipped: docksOf(keep), moved: docksOf(move) });
 function docksOf({ devices }) { return devices.map(d => [d.id, d.dock]).sort(); }
-function withoutDocks({ devices }) { return devices.filter(d => d.type !== 'robot').map(d => [d.id, null]).sort(); }
 
 test('移機改善以 tick 計：同一套路由下是 20.025 分鐘', () => {
   assert.deepEqual([keep.completedTick, move.completedTick, baseline.legacy.completedTick], [NETWORK, MOVED, LEGACY]);

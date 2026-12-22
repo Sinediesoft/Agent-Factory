@@ -1,0 +1,10 @@
+{
+  "schema": "agent-factory.work-order.v1",
+  "source": "DEMO-MES",
+  "external_id": "WO-2026-0001",
+  "version": 1,
+  "demo_order": "SO-001",
+  "recipe": { "id": "PHONE-MOLD-6", "version": "1.74-cmm-synthetic" },
+  "quantity": 6,
+  "due_minutes": 240
+}

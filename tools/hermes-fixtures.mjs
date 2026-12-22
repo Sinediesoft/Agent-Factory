@@ -57,7 +57,9 @@ async function syntheticLedgers() {
     const env = await setup({ after: fn => cleanups.push(fn) });
     try {
       const d = env.driver(() => {}, reader ? { reader } : {});
-      await d.create(input('SO-002', { seed: 1, ...scenario }));
+      // 共用測資是 P5 定的，當時的批次沒有核准內容與配方版本；兩邊的摘要要一致
+      const { approval, recipeVersion, ...body } = input('SO-002', { seed: 1, ...scenario });
+      await d.create(body);
       await d.start();
       for (let stops = 0; ; stops++) {
         await frames(d, env.fake, { until: ended(d) });

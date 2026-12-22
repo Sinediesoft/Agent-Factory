@@ -10,6 +10,8 @@
 // 只算當前批次（訂單＋production_run_id）的事件，而且事件帶的排程版本要是它入帳當時生效的那一版；
 // 前批、舊版與重複的只計數，供呼叫端核對原交易。改排前合法入帳的實績在改排後照算（CR-01）。
 
+import { ROUTING } from './config.js';
+
 export const DEFAULT_SETTINGS = Object.freeze({
   recognitionRetries: 2, // 無法確認時重讀幾次（最多讀 3 次）
   thresholds: Object.freeze({ datamatrix: 0.8, ocr: 0.7 }),
@@ -29,14 +31,16 @@ export function operationsOf(sim) {
   });
 }
 
-// type Run = { id, orderId, recipeCode, date, scenario, settings, revisions: Revision[] }
+// type Run = { id, orderId, recipeCode, date, scenario, settings, routingVersion?, revisions: Revision[] }
+//   routingVersion：建批時的路由版本。P7-1 以前的批次沒有這一欄，重播用 routingOf
 // type Revision = { revision, effectiveSeq, effectiveTick, operations, durationTicks, isolate: { piece, tick }[] }
 //   第 1 版從頭生效。之後每一版由一筆 schedule.revised 事件發布：effectiveSeq 是那筆事件的 seq，
 //   effectiveTick 是它的 sim_tick；isolate 是到這一版為止累計隔離的工件。最後一版是最新版本。
 export function newRun({ id, orderId, date, sim, scenario, settings = DEFAULT_SETTINGS }) {
-  return { id, orderId, recipeCode: sim.config.recipe.code, date, scenario, settings,
+  return { id, orderId, recipeCode: sim.config.recipe.code, date, scenario, settings, routingVersion: sim.config.routingVersion,
     revisions: [{ revision: 1, effectiveSeq: 1, effectiveTick: 0, operations: operationsOf(sim), durationTicks: sim.durationTicks, isolate: [] }] };
 }
+export const routingOf = run => run.routingVersion ?? ROUTING.shipped;
 const current = run => run.revisions.at(-1);
 // 第 seq 筆事件入帳時生效的版本
 const effectiveAt = (run, seq) => run.revisions.findLast((r, i) => i === 0 || r.effectiveSeq <= seq);

@@ -95,6 +95,10 @@ export const DEMO = Object.freeze({
   recipe: { ...phoneMold, quantity: 6 },
 });
 
+// 路由版本（P7-1）。新方案一律用通用路網，同一輪比較才有同一個基準。
+// shipped：出廠布局沿用原本的固定時刻表，只給沒有記版本的舊批次重播。
+export const ROUTING = Object.freeze({ network: 'network-v1', shipped: 'shipped-v0' });
+
 export const secondsToTicks = (seconds, config = DEMO) => Math.ceil(seconds / config.quantumSeconds);
 export const ticksToSeconds = (ticks, config = DEMO) => ticks * config.quantumSeconds;
 

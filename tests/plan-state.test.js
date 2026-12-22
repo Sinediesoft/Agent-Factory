@@ -40,7 +40,7 @@ test('applying a valid draft makes it the applied layout and returns the run the
   assert.equal(problems, undefined);
   assert.equal(plan.applied.layout, edited.draft.layout);
   assert.equal(plan.applied.appliedAt, NOW.toISOString());
-  assert.equal(plan.draft, edited.draft); // 套用不是改草稿，版號不動
+  assert.deepEqual(plan.draft, edited.draft); // 套用不是改草稿，版號不動
   assert.deepEqual(draftChanges(plan), []);
   assert.equal(result.run.stats.completedAtMinutes, runLayout(edited.draft.layout, 'SO-001', edited.draft.resources).run.stats.completedAtMinutes);
 });

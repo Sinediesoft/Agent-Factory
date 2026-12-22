@@ -5,7 +5,7 @@
 //   verdicts(round)              各項門檻的通過與否
 //   summary(round)               給人看的 Markdown
 // 匯出的寫檔在 src/evidence-server.js；瀏覽器那半邊（計時、延遲樣本、切單核對）由 app.js 組。
-import { catalog, groupOf, placedCounts, unitLabel } from './factory-layout.js';
+import { catalog, layoutSnapshot, placedCounts, unitLabel } from './factory-layout.js';
 import { isolatedIn } from './production-run.js';
 import { pieceCode } from './recognition.js';
 
@@ -82,9 +82,9 @@ export function inventory(run) {
   return Object.keys(catalog).map(type => ({ type, label: catalog[type].label, unit: unitLabel(type),
     stock: run.resources.stock[type], placed: placed[type], storage: run.resources.stock[type] - placed[type] }));
 }
-// 布局的設備清單（換線前後比對用）：機台與手臂的 ID、種類、停靠點
-export const equipment = layout => layout.modules.filter(r => ['machine', 'arm'].includes(groupOf(r)))
-  .map(r => ({ id: r.id, type: r.type, dock: r.dock ?? r.attach?.dock ?? null }));
+// 布局的設備清單（換線前後比對用）：機台與手臂的 ID、種類、解算後的停靠位
+export const equipment = layout => layoutSnapshot(layout).modules.filter(m => ['machine', 'robot'].includes(m.group))
+  .map(({ id, type, dock }) => ({ id, type, dock }));
 
 // ── 切單核對（11.5.2 兩次切單）──
 

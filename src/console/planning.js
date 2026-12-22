@@ -1,6 +1,6 @@
 // 本機試排沿用 Hermes 的比較、排名與購置確認流程。預覽不寫草稿、不啟動批次。
 import { runTool } from '../agent-tools.js';
-import { ORDERS, ticksToSeconds } from '../config.js';
+import { ORDERS, ROUTING, ticksToSeconds } from '../config.js';
 import { catalog, layoutSnapshot, placedCounts } from '../factory-layout.js';
 import { planId } from '../plan-options.js';
 import { runLayout } from '../plan-state.js';
@@ -81,7 +81,7 @@ function renderChart(chart, row, schedule, horizon) {
   const position = tick => `${ticksToSeconds(tick, config) / 60 / end * 100}%`;
   const heading = node('div', 'plan-heading');
   heading.append(node('b', '', `加工甘特圖　${row.label}`),
-    node('span', '', `${config.railNetwork ? '通用路網' : '出廠路由'}　虛線為交期 ${dueMinutes} 分`));
+    node('span', '', `${config.routingVersion === ROUTING.network ? '通用路網' : '出廠路由'}　虛線為交期 ${dueMinutes} 分`));
   const pan = node('div', 'plan-pan');
   const grid = node('div', 'plan-grid');
   grid.style.setProperty('--interval', `${100 * span / end}%`);
@@ -137,7 +137,7 @@ export function mountPlanning(root, { getDraft, onCompare }) {
     <p class="plan-notice" role="status"></p>
     <div class="plan-cards" role="group" aria-label="選擇方案預覽加工排程"></div>
     <div class="plan-chart"></div>
-    <p class="plan-note">改動數以正式布局為準。工時可能受路由模型影響，未計移機與校正。送至方案表後可選用並確認模擬增購。</p>`;
+    <p class="plan-note">改動數以正式布局為準。三案同用通用路網，未計拆裝、校正、試切與停機。送至方案表後可選用並確認模擬增購。</p>`;
   const part = name => root.querySelector(`.plan-${name}`);
   const machine = part('machine'), dock = part('dock'), send = part('send');
   const notice = part('notice'), cards = part('cards'), chart = part('chart');

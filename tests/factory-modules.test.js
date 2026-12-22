@@ -3,7 +3,7 @@ import {access,readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {Vector3} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {DEMO} from '../src/config.js';
+import {DEMO,ROUTING} from '../src/config.js';
 import {fixturePosition,gripOffset,poseFrontRobot,railSample} from '../src/cnc-front-transfer.js';
 import {catalog,commitModule,factoryConfig,inspectModule,nextModule,placementTargets,restoreFactoryLayout} from '../src/factory-layout.js';
 import {placedRail} from '../src/rail-modules.js';
@@ -40,7 +40,7 @@ test('every installed machine, arm and rail has an editable placement and the or
     await access(new URL('../public/'+path,import.meta.url));
   }
   for(const [id,station] of Object.entries(DEMO.stations))assert.equal(config.stations[id].label,station.label);
-  const original=buildSimulation(DEMO), current=completed(config);
+  const original=buildSimulation(DEMO), current=completed(factoryConfig(layout,undefined,{routing:ROUTING.shipped}));
   assert.deepEqual(current.tasks,original.tasks);
   assert.equal(current.durationTicks,original.durationTicks);
 });

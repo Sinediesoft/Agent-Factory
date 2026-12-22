@@ -463,13 +463,14 @@ export function buildSimulation(config = DEMO, options = {}) {
     const path=layout.docks.find(d=>d.id===park).path, a=path.at(-2),b=path.at(-1);
     return [id,-Math.atan2(b[1]-a[1],b[0]-a[0])];
   }));
-  const completedAtMinutes=ticksToSeconds(events.filter(e=>e.type==='placed' && e.done).at(-1)?.tick ?? lastTick,config)/60;
+  const completedTick=events.filter(e=>e.type==='placed' && e.done).at(-1)?.tick ?? lastTick;
+  const completedAtMinutes=ticksToSeconds(completedTick,config)/60;
   const result = { config, options, parkYaw, pieces, machines, arms, tools, stock, tasks, spans, events, deadlock, isolated,
     reservations: Object.fromEntries(calendar.intervals), durationTicks: lastTick,
     stats: { piecesDone: pieces.filter(p => p.done).length, piecesIsolated: isolated.length, processCompletions: completions.length,
       netProcessMinutes: completions.reduce((sum, e) => sum + config.recipe.route.find(s => s.id === e.step).seconds.reduce((a, b) => a + b, 0) / 60, 0),
       dispatches, waits: spans.filter(s => s.category === 'wait').length,
-      completedAtMinutes,
+      completedTick,completedAtMinutes,
       lateByMinutes: options.dueMinutes == null ? null : Math.max(0, completedAtMinutes - options.dueMinutes) } };
   return result;
 }

@@ -19,7 +19,7 @@ import { wireLayoutKey, moduleBase, sockets, dockPlacement } from './wire-layout
 import { catalog, commitModule, defaultResources, factoryLayoutKey, groupOf, unitLabel } from './factory-layout.js';
 import { KINDS, layoutDiff } from './layout-diff.js';
 import { createLayoutPreview, kindColors, kindLabels } from './layout-preview.js';
-import { discardDraft, draftChanges, editDraft, planKey, restorePlan, runLayout, switchOrder } from './plan-state.js';
+import { applyDraft, discardDraft, draftChanges, editDraft, planKey, restorePlan, runLayout, switchOrder } from './plan-state.js';
 import { SHOWCASE_SCRIPTS, applyPlan, createShowcase, planningMessage } from './changeover.js';
 import { planTimes } from './hermes-timing.js';
 import { planId } from './plan-options.js';
@@ -33,7 +33,9 @@ import { runTool } from './agent-tools.js';
 import { mountOptionTable } from './option-table.js';
 import { mountResourcePanel } from './resource-panel.js';
 import { FINAL, LIVE, createProductionDriver, productionClient } from './production-driver.js';
-import { newRun, operationsOf } from './production-run.js';
+import { operationsOf, routingOf } from './production-run.js';
+import { batchInput } from './plan-approval.js';
+import { mountWorkOrderPanel } from './work-order-panel.js';
 import { PRESETS, missingTargets, presetScenario, textureFor } from './scenario-readings.js';
 import { prepareZXingModule, writeBarcode } from 'zxing-wasm/writer';
 import zxingWriterWasm from 'zxing-wasm/writer/zxing_writer.wasm?url';
@@ -96,7 +98,7 @@ const productionApi=import.meta.env.DEV?productionClient():null;
 const production=productionApi&&createProductionDriver({api:productionApi,onChange:()=>syncProduction(),
   reader:visionReader({capture:request=>captureGate(request)}),prepare:run=>bindCaptureRig(run)});
 let sceneBatch=null; // 3D 正在播的批次代號；null 時播草稿試算或正式布局的預排
-let productionBar=null,visionPip=null;
+let productionBar=null,visionPip=null,workOrderPanel=null;
 let editMode=false;
 // 批次不存時刻表（D4）：用快照的布局重跑，第 2 版起帶那一版累計的隔離（P3-6）。
 // 程式改過、算出的工序跟批次不同時，畫面註明以紀錄為準
@@ -105,7 +107,7 @@ function batchRun(run,revision){
   const key=`${run.id}:${revision}`;
   if(!batchRuns.has(key)){
     const r=run.revisions.find(x=>x.revision===revision);
-    const out=runLayout(run.layout,run.orderId,run.resources,{isolate:r.isolate??[]});
+    const out=runLayout(run.layout,run.orderId,run.resources,{routing:routingOf(run),isolate:r.isolate??[]});
     const same=Boolean(out.run.stats)&&JSON.stringify(operationsOf(out.run))===JSON.stringify(r.operations);
     batchRuns.set(key,{...out,recomputed:!same});
   }
@@ -1249,10 +1251,26 @@ function editModule(row,pose){
 }
 // 套用走 changeover.js 的正式入口：三單展示的檢查（CR-04）在改寫正式布局之前，和按鈕狀態同一套規則
 // 套用成功就用新的正式布局建批次（D2）；三單展示要它在第 1 版派工確認後自動開始
-let produceNext=false;
-function applyDraftNow(){
+// 正式布局在伺服器重算相符之後才換（P7-1）：核對不過就留在草稿，不建批
+// refusal：伺服器這次拒絕的原因。可能只是連線中斷，所以按鈕留著可以再送一次核對
+let produceNext=false,applying=false,refusal=null;
+async function serverRefusal(){
+  const asked=plan,next=applyDraft(asked);
+  if(next.problems)return next.problems.join('、');
+  applying=true;updateDraftBar();
+  try{
+    const reason=await production.verify(batchRequest(next.plan.applied,next.result.run));
+    return reason??(plan===asked?null:'核對期間草稿改過了，請檢查後再套用');
+  }finally{applying=false;}
+}
+async function applyDraftNow(){
+  if(applying)return;
   if(production?.applyBlock()||showcase?.applyBlock()){updateDraftBar();return;}
   moduleEditor.cancel();layoutPreview.finish();
+  if(production){
+    const reason=await serverRefusal();
+    if(reason){applyProblems=refusal=[reason];updateDraftBar();return;}
+  }
   produceNext=false;
   const out=applyPlan(plan,{showcase,production,commit:out=>{plan=out.plan;live=out.result;applyProblems=[];savePlan();redraw();setEditMode(false);}});
   if(out.problems){applyProblems=out.problems;updateDraftBar();return;}
@@ -1278,16 +1296,21 @@ function pickScenario(name){
   if(production?.status()==='ready'&&!showcase?.running())createBatch(false);
   else productionBar.render();
 }
+// 建批次要送的內容。核准編號在批次建好前不換：沒收到回覆再按一次，伺服器回同一批，不會多建
+let approval=null;
+function batchRequest(applied,sim){
+  const key=JSON.stringify([applied.basis.draftId,applied.basis.draftRevision,scenarioName]);
+  if(approval?.key!==key)approval={key,id:crypto.randomUUID()};
+  return batchInput(applied,sim,{approvalId:approval.id,scenario:presetScenario(scenarioName,operationsOf(sim))});
+}
 async function createBatch(autoStart=false){
   if(!production||batchBlock())return;
-  const scenario=presetScenario(scenarioName,operationsOf(live.run));
-  const {id,date,...input}=newRun({id:'new',orderId:plan.applied.orderId,date:'',sim:live.run,scenario});
-  const run=await production.create({...input,recipeVersion:plan.applied.recipeVersion,layout:plan.applied.layout,
-    resources:plan.applied.resources},{autoStart,onOpen:run=>showcase?.bound(run.id,run.orderId)});
+  const run=await production.create(batchRequest(plan.applied,live.run),{autoStart,onOpen:run=>showcase?.bound(run.id,run.orderId)});
+  if(run&&run.approval?.id===approval?.id)approval=null;
   if(!run&&showcase?.state?.phase==='producing')showcase.pause(production.error);
 }
 // 資源面板改的是草稿的場地、庫存與單價，跟拖模組一樣讓版號加一、試算重跑
-function editResources(resources){plan=editDraft(plan,{resources});applyProblems=[];savePlan();redraw();}
+function editResources(resources){plan=editDraft(plan,{resources},{manual:true});applyProblems=[];savePlan();redraw();}
 const resourcePanel=mountResourcePanel({getDraft:()=>plan.draft,onChange:editResources});
 function discardPlan(){moduleEditor.cancel();layoutPreview.finish();plan=discardDraft(plan);applyProblems=[];savePlan();redraw();setEditMode(false);showcase?.discarded();}
 // 「編輯」開關：按下才進入產線佈置，並切到全局檢視。儲存套用或捨棄後自動關掉。
@@ -1313,7 +1336,7 @@ function redraw(focusId=trialPicker.value){
   drawRailMap=createRailMap($('rail-map'),mapGuides(config.layoutRails));
   monitorAreaList=monitorAreas(config);fillMonitorTargets();
   dashboardSignature='';syncStages();fillTrialPicker(focusId);renderGantt();updateRunSummary();updateDraftBar();resourcePanel.sync();optionTable?.sync();
-  orderSelect.value=plan.draft.orderId;productionBar?.render();
+  orderSelect.value=plan.draft.orderId;productionBar?.render();workOrderPanel?.sync();
   updateScene(state);updatePanel(state);updateLabels();syncPlaybackControls();moduleEditor.sync();
 }
 // 場景裡的機台與手臂跟著草稿：草稿沒有的拿掉，新的裝上，搬過的移到新位置
@@ -1359,8 +1382,8 @@ function updateDraftBar(){
   // 部署完成（草稿有改動、沒有正在擺放的模組）才在 3D 畫面跳出儲存套用與捨棄
   $('draft-actions').hidden=!modelsReady||!dirty||Boolean(moduleEditor?.editing);
   // 動畫播完才算方案可確認
-  $('draft-apply').disabled=problems.length>0||layoutPreview.busy||Boolean(blocked);
-  $('draft-apply').textContent=showcase?.state?.phase==='confirm'?'確認套用':'儲存套用';
+  $('draft-apply').disabled=applying||(problems.length>0&&problems!==refusal)||layoutPreview.busy||Boolean(blocked);
+  $('draft-apply').textContent=applying?'核對中…':showcase?.state?.phase==='confirm'?'確認套用':'儲存套用';
   $('draft-apply').title=blocked??(layoutPreview.busy?'改動動畫播完才能套用':'');
 }
 // 草稿和正式布局（規劃起點）的差異：3D 地面標色，草稿列列出各類數量與庫存變動，滑過看起訖位置
@@ -1443,17 +1466,17 @@ moduleEditor=createModuleEditor({
 markDiff();updateDraftBar();updatePanel(sceneState());enterGlobalView();requestAnimationFrame(frame);
 // Hermes 的寫入工具（P2-4）跟資源面板一樣只改草稿，版號加一；套用仍由使用者按。
 // 布局改動排進動畫隊伍：工具結果已經送回，畫面依序播出每個模組的改動（P2-6）
-function editByHermes(change){
+function editByHermes(change,purchase=[]){
   const before=plan.draft.layout;
-  plan=editDraft(plan,change);applyProblems=[];savePlan();
+  plan=editDraft(plan,change,{purchase});applyProblems=[];savePlan();
   if(change.layout&&modelsReady)layoutPreview.play(layoutDiff(before,plan.draft.layout),()=>redraw());else redraw();
 }
 // 工具讀的草稿帶著規劃起點（正式布局），compare_options 的改動數以它為基準（P2-7）
 // 三單連續展示中多帶 showcase：compare_options 先剔掉留著當單用不到機型的方案（展示限定）
 const toolDraft=()=>({...plan.draft,base:plan.applied.layout,...(showcase?.running()&&{showcase:true})});
 // 方案表：選用的方案跟 Hermes 的寫入一樣播動畫、版號加一；有增購的方案在表上先確認庫存變更
-optionTable=mountOptionTable({getDraft:()=>plan.draft,onPick(change){
-  editByHermes(change);
+optionTable=mountOptionTable({getDraft:()=>plan.draft,onPick(change,purchase){
+  editByHermes(change,purchase);
   if(document.body.dataset.view==='B'&&!showcase?.running())window.scrollTo(0,0);
 }});
 // 唯讀分析（P5-4）：停線面板與看板的「請 Hermes 分析」經面板的 analysis 送出；按鈕狀態跟著連線與忙碌重畫
@@ -1580,12 +1603,16 @@ $('showcase-export').addEventListener('click',async()=>{
 });
 $('showcase-stop').addEventListener('click',()=>showcase.stop());
 plannerSelect.addEventListener('change',()=>{try{sessionStorage.setItem(PLANNER_KEY,plannerSelect.value);}catch{}});
-orderSelect.addEventListener('change',()=>{
-  const edited=draftChanges(plan).some(c=>!c.startsWith('訂單 '));
-  if(edited&&!confirm('草稿還有未套用的改動，換單會捨棄它們。要換嗎？')){orderSelect.value=plan.draft.orderId;return;}
+// 使用者換單：選單或匯入的工單。回 false 是使用者取消
+function chooseOrder(orderId,workOrder=null){
+  const edited=draftChanges(plan).some(c=>!/^(訂單|工單) /.test(c));
+  if(edited&&!confirm('草稿還有未套用的改動，換單會捨棄它們。要換嗎？')){orderSelect.value=plan.draft.orderId;return false;}
   moduleEditor.cancel();layoutPreview.finish();
-  plan=switchOrder(plan,orderSelect.value);applyProblems=[];savePlan();redraw();setEditMode(false);
-});
+  plan=switchOrder(plan,orderId,{workOrder});applyProblems=[];savePlan();redraw();setEditMode(false);
+}
+orderSelect.addEventListener('change',()=>chooseOrder(orderSelect.value));
+workOrderPanel=mountWorkOrderPanel({current:()=>plan.draft.workOrder,block:()=>showcase.running()?'三單展示中不能換單':null,
+  onUse:w=>chooseOrder(w.orderId,w)});
 syncShowcaseControls();
 // 重新整理後接回展示：Hermes 的請求在重整前就結束了就補看結果；工具腳本會被重整打斷，暫停讓使用者重來
 {

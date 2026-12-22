@@ -7,12 +7,11 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { runTool } from '../src/agent-tools.js';
-import { DEMO, ORDERS } from '../src/config.js';
-import { defaultResources, factoryConfig, layoutSnapshot, restoreFactoryLayout } from '../src/factory-layout.js';
+import { DEMO, ORDERS, ROUTING } from '../src/config.js';
+import { defaultResources, layoutSnapshot, restoreFactoryLayout } from '../src/factory-layout.js';
 import { layoutDiff } from '../src/layout-diff.js';
 import { runLayout } from '../src/plan-state.js';
 import { operationsOf } from '../src/production-run.js';
-import { buildSimulation, validateSimulation } from '../src/sim.js';
 
 const FILE = new URL('../tests/fixtures/p7/baseline.json', import.meta.url);
 
@@ -29,24 +28,11 @@ export const freshInput = () => ({
     quantity: o.quantity, dueMinutes: o.dueMinutes, route: o.recipe.route.map(s => s.id) })),
 });
 
-const tickOf = run => Math.round(run.stats.completedAtMinutes * 60 / run.config.quantumSeconds);
-const schedule = run => ({ routing: run.config.railNetwork ? 'network' : 'legacy', completedTick: tickOf(run),
-  operations: operationsOf(run).map(o => [o.id, o.station, o.start, o.end]) });
-
-// 現行程式照布局與配方 ID 決定路由
-export function currentSchedule(layout, orderId, resources) {
-  const { problems, run } = runLayout(layout, orderId, resources);
+export function schedule(layout, orderId, resources, routing = ROUTING.network) {
+  const { problems, run } = runLayout(layout, orderId, resources, { routing });
   if (problems.length) throw new Error(problems.join('、'));
-  return schedule(run);
-}
-
-// 通用路網的對照。現在沒有路由選項，只能換配方 ID 避開出廠時刻表；P7-1 有 routing_version 後改用它，基準檔不變。
-export function networkSchedule(layout, orderId) {
-  const order = ORDERS[orderId];
-  const config = factoryConfig(layout, { ...order, recipe: { ...order.recipe, id: `${order.recipe.id}-network` } });
-  const run = buildSimulation(config), errors = [...config.layoutIssues, ...validateSimulation(run)];
-  if (errors.length) throw new Error(errors.join('、'));
-  return schedule(run);
+  return { routing: run.config.railNetwork ? 'network' : 'legacy', completedTick: run.stats.completedTick,
+    operations: operationsOf(run).map(o => [o.id, o.station, o.start, o.end]) };
 }
 
 const devices = layout => layoutSnapshot(layout).modules.filter(m => ['machine', 'robot'].includes(m.group))
@@ -59,11 +45,11 @@ export function buildBaseline({ layout, resources }) {
     const trial = { resources, ...row.trial };
     return { label: row.label, recommended: row.recommended, purchase: row.purchase, purchaseTotal: row.purchaseTotal,
       changes: layoutDiff(layout, trial.layout).entries.filter(e => e.kind !== 'kept').map(({ id, kind }) => ({ id, kind })),
-      stock: trial.resources.stock, devices: devices(trial.layout), ...networkSchedule(trial.layout, 'SO-001') };
+      stock: trial.resources.stock, devices: devices(trial.layout), ...schedule(trial.layout, 'SO-001', trial.resources) };
   });
   return { options, recommendation: comparison.recommendation,
-    legacy: currentSchedule(layout, 'SO-001', resources),
-    otherOrders: Object.fromEntries(['SO-002', 'SO-003'].map(id => [id, networkSchedule(layout, id)])) };
+    legacy: schedule(layout, 'SO-001', resources, ROUTING.shipped),
+    otherOrders: Object.fromEntries(['SO-002', 'SO-003'].map(id => [id, schedule(layout, id, resources)])) };
 }
 
 export const readBaseline = () => JSON.parse(readFileSync(FILE, 'utf8'));

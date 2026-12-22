@@ -215,6 +215,14 @@
           <div class="order-row"><span>交期</span><b id="order-due">240 分鐘</b></div>
           <div class="order-row"><span>加工與品檢工作量</span><b id="net-process-time">—</b></div>
           <div class="order-row"><span>預計完工</span><b id="completion-time">—</b></div>
+          <div class="order-row"><span>草稿的工單</span><b id="work-order-current">未匯入</b></div>
+          <div class="work-order-import">
+            <label for="work-order-file">匯入合成工單（JSON）</label>
+            <input type="file" id="work-order-file" accept=".json,application/json">
+            <dl id="work-order-facts" hidden></dl>
+            <p id="work-order-note" role="status"></p>
+            <button type="button" id="work-order-use" class="primary" hidden>帶入草稿</button>
+          </div>
         </section>
         <section class="panel"><h3>工序路由</h3><ol class="route-list" id="route-list"></ol></section>
         <section class="panel agent-panel" id="hermes-panel" aria-labelledby="hermes-title" data-link="checking">

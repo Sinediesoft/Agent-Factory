@@ -8,7 +8,7 @@ const $ = id => document.getElementById(id);
 const el = (tag, text, cls) => Object.assign(document.createElement(tag), text !== undefined ? { textContent: text } : {}, cls ? { className: cls } : {});
 const minutes = n => n == null ? '—' : n.toFixed(1);
 
-// getDraft()：目前的草稿。onPick(change)：把選用的方案寫進草稿（editDraft，播改動動畫）。
+// getDraft()：目前的草稿。onPick(change, purchase)：把選用的方案寫進草稿（editDraft，播改動動畫）；purchase 是使用者確認過的增購明細。
 export function mountOptionTable({ getDraft, onPick, storage = sessionStorage }) {
   const body = $('option-rows'), status = $('option-status'), advice = $('option-advice'), confirmBox = $('option-confirm');
   let comparison = load(), picked = null, pending = null;
@@ -16,23 +16,26 @@ export function mountOptionTable({ getDraft, onPick, storage = sessionStorage })
   function load() { try { return JSON.parse(storage.getItem(KEY)); } catch { return null; } }
   function show(next) {
     comparison = next; picked = null; pending = null;
-    try { storage.setItem(KEY, JSON.stringify(next)); } catch { /* 太大存不下：這次分頁還看得到 */ }
+    save();
     sync();
   }
+  function save() { try { storage.setItem(KEY, JSON.stringify(comparison)); } catch { /* 太大存不下：這次分頁還看得到 */ } }
 
   // 回錯誤字串；選用成功或等待確認增購時回 null
   function choose(row) {
     const out = pickOption(getDraft(), comparison, row.index);
     if (out.error) { status.textContent = out.error; return out.error; }
     if (out.purchase.length) { pending = { row, ...out }; sync(); return null; }
-    commit(row, out.change);
+    commit(row, out.change, []);
     return null;
   }
-  function commit(row, change) {
+  function commit(row, change, purchase) {
     picked = row.label; pending = null;
-    onPick(change);
+    comparison = { ...comparison, picked: { index: row.index, at: new Date().toISOString() } }; // 選用紀錄跟比較存在一起
+    save();
+    onPick(change, purchase);
   }
-  $('option-confirm-yes').addEventListener('click', () => pending && commit(pending.row, pending.change));
+  $('option-confirm-yes').addEventListener('click', () => pending && commit(pending.row, pending.change, pending.purchase));
   $('option-confirm-no').addEventListener('click', () => { pending = null; sync(); });
 
   function cells(row, fresh) {

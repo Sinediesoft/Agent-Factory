@@ -10,24 +10,15 @@ import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { MockMes } from '../services/mes/mock-mes.js';
 import { ProductionLedger } from '../services/production/store.js';
-import { ORDERS } from '../src/config.js';
-import { factoryConfig, restoreFactoryLayout } from '../src/factory-layout.js';
-import { DEFAULT_SETTINGS, makeEvent, newRun, nextAction } from '../src/production-run.js';
+import { DEFAULT_SETTINGS, makeEvent, nextAction } from '../src/production-run.js';
 import { productionRoutes } from '../src/production-server.js';
 import { judge } from '../src/recognition.js';
 import { BASELINE, readingFor } from '../src/scenario-readings.js';
-import { buildSimulation } from '../src/sim.js';
+import { input, simOf } from './production-harness.js';
 
 const TIMEOUT = 60; // MockMes 單次逾時（毫秒）
 const START = Date.parse('2026-12-19T02:00:00Z');
 
-const sims = new Map();
-const simOf = orderId => sims.get(orderId) ?? sims.set(orderId, buildSimulation(factoryConfig(restoreFactoryLayout(null), ORDERS[orderId]))).get(orderId);
-// 瀏覽器送來建批次的內容：newRun 去掉 id 與 date
-function input(orderId, scenario = BASELINE) {
-  const { id, date, ...rest } = newRun({ id: 'x', orderId, date: 'x', sim: simOf(orderId), scenario });
-  return rest;
-}
 const firstOp = orderId => input(orderId).revisions[0].operations.reduce((a, b) => b.start < a.start ? b : a);
 const timeoutAt = (op, call = 'track_in', times = 1) =>
   ({ name: 'mes_timeout', seed: 1, inject: [{ kind: 'mes_timeout', at: { piece: op.piece, step: op.step }, call, times }] });

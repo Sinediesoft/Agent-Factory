@@ -2,7 +2,7 @@
 //
 // type Purchase = { type, label, quantity, price, subtotal }        subtotal = quantity × price（示範單價，萬元）
 // type Row = { index, label, plan_id, ok, problems: string[], completedMinutes: number|null, lateMinutes: number|null,
-//              changes: number, purchase: Purchase[], purchaseTotal: number, ... }
+//              completedTick: number|null（排序用整數 tick，分鐘只給人看）, changes: number, purchase: Purchase[], purchaseTotal: number, ... }
 //   changes：以規劃起點（正式布局）為基準，新增、退回、移動、改接的模組數，同一模組只算一次（layout-diff.js）
 // rankOptions(rows) 回 { rows：每列加上 rank（並列同名次，不可行為 null）與 recommended, recommendation }
 //
@@ -16,7 +16,7 @@ export const planId = draft => `${draft.id}@${draft.revision}`;
 const feasible = r => r.completedMinutes != null;
 const onTime = r => feasible(r) && !r.lateMinutes;
 const bought = r => r.purchase.length > 0;
-const key = r => !feasible(r) ? [2] : onTime(r) ? [0, bought(r) ? 1 : 0, r.changes] : [1, r.completedMinutes];
+const key = r => !feasible(r) ? [2] : onTime(r) ? [0, bought(r) ? 1 : 0, r.changes] : [1, r.completedTick];
 const compare = (a, b) => {
   const x = key(a), y = key(b);
   for (let i = 0; i < Math.max(x.length, y.length); i += 1) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);

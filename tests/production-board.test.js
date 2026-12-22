@@ -31,7 +31,7 @@ test('after one SO-001 batch every operation has its plan, actual, recognition m
 
   const order = orderSummary(d.batch, ORDERS['SO-001'], simOf('SO-001').stats.completedAtMinutes);
   assert.deepEqual([order.done, order.isolated, order.open, order.total, order.dueMinutes], [6, 0, 0, 6, 240]);
-  assert.deepEqual([order.estimateMinutes.toFixed(1), order.late], ['257.4', true], '出廠 46 模組布局比交期 240 分晚');
+  assert.deepEqual([order.estimateMinutes.toFixed(1), order.late], ['246.0', true], '出廠 46 模組布局比交期 240 分晚');
   assert.deepEqual(recognitionStats(d.batch), { reads: 42, match: 42, mismatch: 0, unreadable: 0, low_confidence: 0, retries: 0, operations: 42 });
   const p03 = pieceHistory(d.batch, 'P03');
   assert.deepEqual(p03.map(h => h.id), d.batch.run.revisions[0].operations.filter(op => op.piece === 'P03')

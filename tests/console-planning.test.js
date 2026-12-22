@@ -12,7 +12,7 @@ test('local planning compares actual drafts and only returns changes through the
   const plan = fresh(), draft = draftOf(plan), before = structuredClone(plan);
   const { comparison } = compareDraft(draft);
   const [current, move, buy] = comparison.rows;
-  assert.deepEqual(comparison.rows.map(r => r.completedMinutes), [257.4, 226, 226]);
+  assert.deepEqual(comparison.rows.map(r => r.completedMinutes), [246, 226, 226]);
   assert.deepEqual(comparison.rows.map(r => r.recommended), [false, true, false]);
   assert.equal(previewSchedule(draft, current).config.stations['CNC-R02'].socket, 'CNC-R02');
   const moved = previewSchedule(draft, move);

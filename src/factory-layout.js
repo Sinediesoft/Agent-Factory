@@ -1,4 +1,4 @@
-import {DEMO,ORDERS,demoPrices,factoryFloor} from './config.js';
+import {DEMO,ORDERS,demoPrices,factoryFloor,ROUTING} from './config.js';
 import {fixedEquipment,loadingLane,moduleBase,nearestSide,overlaps,railCrosses,restoreWireLayout,wireBounds} from './wire-layout.js';
 import {at,dist,initialRails,placedRail,pointKey,quarter,railLegs,railShapes,rotate,yawOf} from './rail-modules.js';
 import {buildRailNetwork} from './rail-network.js';
@@ -430,7 +430,9 @@ function handoffRoutes(links,ids){
 }
 
 // order 決定要檢查與模擬哪些工序；場上用不到的機台不算問題。
-export function factoryConfig(layout,order=ORDERS['SO-001']){
+// routing 是路由版本（config.js 的 ROUTING）。配方名稱與 ID 不影響路由。
+export function factoryConfig(layout,order=ORDERS['SO-001'],{routing=ROUTING.network}={}){
+  if(!Object.values(ROUTING).includes(routing))throw new Error('沒有路由版本 '+routing);
   const recipe=order.recipe;
   const ctx=context(layout,null),net=buildRailNetwork(ctx.rails);
   const stations={},armStart={},armPlacements={},armToolDock={},armNetwork={},railLocations={},service={...DEMO.service};
@@ -517,15 +519,17 @@ export function factoryConfig(layout,order=ORDERS['SO-001']){
     if(!armsOf[id].length)issues.push(id+' 沒有手臂'+(step?'，'+step.title+'無法上下料':'，交接台無人接手'));
     else issues.push((step?step.title:'交接')+' 需要'+gripName[step?.gripper??'PROTECT']+'，'+id+' 沒有換爪架');
   }
+  // 工序 ID 由工序名稱與順序組成，同一道工序出現兩次就分不出是哪一次（返工要先有獨立的工序實例）
+  if(new Set(route.map(s=>s.id)).size!==route.length)issues.push('配方有重複的工序，目前不支援返工路線');
   const activeId=route.find(s=>s.id==='WIRE')?.machines[0]??null;
-  // Keep the validated original timetable for the shipped cell and saved A/B wire layouts.
+  // Batches recorded before P7-1 replay the original timetable for the shipped cell and saved A/B wire layouts.
   const originalEquipment=layout.modules.every(r=>r.type==='wire'||originals.has(r.id)&&same(r.pose,originals.get(r.id).pose));
   const originalWireDocks=ctx.units.filter(r=>r.type==='wire').every(r=>[null,'A','B'].includes(stations[r.id].socket));
   const originalStages=recipe.id===DEMO.recipe.id&&route.every((s,i)=>s.id==='WIRE'||s.machines.join()===DEMO.recipe.route[i].machines.join());
-  const legacy=!issues.length&&originalEquipment&&originalWireDocks&&originalStages;
+  const legacy=routing===ROUTING.shipped&&!issues.length&&originalEquipment&&originalWireDocks&&originalStages;
   const networks=networkIds.map(id=>({id,docks:ctx.stops.filter(s=>group.get(s.rail)===id).map(s=>s.code),
     arms:armsOf[id],toolDocks:toolDocks[id]}));
-  return {...DEMO,order,stations,recipe:{...recipe,quantity:order.quantity,route},service,tools,armStart,armPlacements,armToolDock,
+  return {...DEMO,order,routingVersion:routing,stations,recipe:{...recipe,quantity:order.quantity,route},service,tools,armStart,armPlacements,armToolDock,
     ...(!legacy&&{railNetwork:net,railLocations}),layoutRails:ctx.rails,activeWire:activeId,layoutIssues:issues,
     networks,handoffs,handoffRoute,handoffFaces,locationNetwork,armNetwork,fixtures};
 }

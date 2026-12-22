@@ -13,9 +13,12 @@
 //      下次可重試的時間；次數用完拒絕自動重試，只收手動重試。次數存在帳上，重整與重啟都不歸零（CR-05）。
 // 履歷副本（P5-3）：建批時同一筆交易給一個 UUID（run_identity），還沒啟用同步也給，重啟不重配。
 //   事件提交後才通知 subscribe 的監聽者（Hermes 同步服務），回滾或重送不通知。游標與納入範圍在 sync-store.js。
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { MesError, WRITES, businessKey } from '../mes/contract.js';
+import { ORDERS } from '../../src/config.js';
+import { verifyPlan } from '../../src/plan-approval.js';
+import { sameWorkOrder } from '../../src/work-order.js';
 import { DEFAULT_SETTINGS, belongs, check, foldRun } from '../../src/production-run.js';
 
 const SCHEMA = `
@@ -26,6 +29,10 @@ create table if not exists transactions (event_id text primary key, production_r
   business text not null, request text not null, state text not null, attempts integer not null,
   max_attempts integer not null, backoff_ms text not null, lease_until integer, next_retry_at integer, last_error text, result text, event_seq integer,
   created_at text not null, updated_at text not null);
+create table if not exists approvals (approval_id text primary key, production_run_id text not null, draft_id text not null,
+  draft_revision integer not null, digest text not null, created_at text not null);
+create table if not exists work_orders (source text not null, external_id text not null, version integer not null, body text not null,
+  primary key (source, external_id, version));
 create table if not exists run_identity (production_run_id text primary key, run_uid text not null unique, origin text not null,
   created_at text not null);
 `;
@@ -75,24 +82,56 @@ export class ProductionLedger {
     return this.#row('select run_uid, origin from run_identity where production_run_id = ?', id) ?? null;
   }
 
-  // 建批次：input 是 newRun 的結果去掉 id 與 date（另可帶 layout、resources），批次帳給代號 prod-YYYYMMDD-NNN
+  // 核准的方案能不能建批（P7-1）：伺服器重算，再對帳上的核准紀錄與工單。只檢查，不寫入。
+  // 同一個核准已經建過批時回 { ok: true, replayed: 批次代號 }
+  verifyPlan(input) {
+    const { approval } = input ?? {}, seen = this.#row('select * from approvals where approval_id = ?', String(approval?.id));
+    if (seen) return seen.digest === digestOf(input) ? { ok: true, replayed: seen.production_run_id }
+      : fail('approval_conflict', { message: '同一個核准編號送了不同的內容' });
+    const checked = verifyPlan(input);
+    if (!checked.ok) return checked;
+    const { n } = this.#row('select max(draft_revision) as n from approvals where draft_id = ?', approval.draftId);
+    if (n !== null && n > approval.draftRevision)
+      return fail('stale_plan', { message: `草稿第 ${n} 版已經核准過，不能再用第 ${approval.draftRevision} 版，請重新比較方案` });
+    const w = approval.workOrder;
+    const known = w && this.#row('select body from work_orders where source = ? and external_id = ? and version = ?', w.source, w.externalId, w.version);
+    if (known && !sameWorkOrder(JSON.parse(known.body), w))
+      return fail('work_order_conflict', { message: `工單 ${w.externalId} 第 ${w.version} 版的內容和之前收到的不同` });
+    return checked;
+  }
+
+  // 建批次：input 是 newRun 的結果去掉 id 與 date（另可帶 layout、resources），批次帳給代號 prod-YYYYMMDD-NNN。
+  // 帶 approval 的先重算核對；重送同一個核准回原來那一批。瀏覽器走的路由一定要帶（production-server.js）
   createRun(input) {
     const first = input?.revisions?.[0];
     if (typeof input?.orderId !== 'string' || input.revisions.length !== 1 || !Array.isArray(first?.operations)
       || !Number.isInteger(first.durationTicks)) return fail('bad_request', { message: '要有 orderId 與第 1 版 operations、durationTicks' });
-    const created = new Date(this.#now()), day = ymd(created);
-    const run = this.#transaction(() => {
+    if (!Object.hasOwn(ORDERS, input.orderId)) return fail('unknown_order', { message: `沒有訂單 ${input.orderId}` });
+    if (new Set(first.operations.map(op => op.id)).size !== first.operations.length)
+      return fail('repeated_operation', { message: '工序 ID 重複，目前不支援返工路線' });
+    const created = new Date(this.#now()), day = ymd(created), { approval } = input;
+    const out = this.#transaction(() => {
+      const checked = approval ? this.verifyPlan(input) : { ok: true };
+      if (!checked.ok) return checked;
+      if (checked.replayed) return { ok: true, run: this.#load(checked.replayed).run, replayed: true };
       const { n } = this.#row('select count(*) as n from runs where day = ?', day);
       const id = `prod-${day}-${String(n + 1).padStart(3, '0')}`;
-      const run = { ...input, id, date: day, createdAt: created.toISOString(), settings: input.settings ?? DEFAULT_SETTINGS,
+      const { layout = input.layout, resources = input.resources } = checked;
+      const run = { ...input, ...(layout && { layout }), ...(resources && { resources }), id, date: day, createdAt: created.toISOString(), settings: input.settings ?? DEFAULT_SETTINGS,
         scenario: input.scenario ?? { name: 'normal', seed: 1, inject: [] },
         revisions: [{ ...first, revision: 1, effectiveSeq: 1, effectiveTick: 0, isolate: [] }] };
       this.#db.prepare('insert into runs values (?, ?, ?, ?)').run(id, day, run.createdAt, JSON.stringify(run));
       this.#db.prepare(`insert into run_identity values (?, ?, 'new', ?)`).run(id, randomUUID(), run.createdAt);
-      return run;
+      if (approval) {
+        this.#db.prepare('insert into approvals values (?, ?, ?, ?, ?, ?)')
+          .run(approval.id, id, approval.draftId, approval.draftRevision, digestOf(input), run.createdAt);
+        const w = approval.workOrder;
+        if (w) this.#db.prepare('insert or ignore into work_orders values (?, ?, ?, ?)').run(w.source, w.externalId, w.version, JSON.stringify(w));
+      }
+      return { ok: true, run };
     });
-    this.#mes.inject?.(run.id, run.scenario.inject ?? []); // 情境的 mes_timeout、late 只有 MockMes 收
-    return { ok: true, run };
+    if (out.ok && !out.replayed) this.#mes.inject?.(out.run.id, out.run.scenario.inject ?? []); // 情境的 mes_timeout、late 只有 MockMes 收
+    return out;
   }
 
   listRuns() {
@@ -367,6 +406,7 @@ export class ProductionLedger {
   }
 }
 
+const digestOf = input => createHash('sha256').update(JSON.stringify(input)).digest('hex');
 const iso = ms => new Date(ms).toISOString();
 // 這一版還保有這筆報工的工序：同工件、同站、進站是加工起點、出站是加工終點。隔離件不算
 function keeps(revision, request) {

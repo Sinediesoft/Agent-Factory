@@ -9,7 +9,7 @@
 // 寫入工具在草稿副本上逐項做，全部成功才給 change；任一項失敗就不給，data.items 列出每一項的結果。
 // 參數一律用停靠位代碼、模組 ID 與軌道接面（get_layout 的 openPorts），不收座標。
 import { showcaseProblem } from './changeover.js';
-import { ORDERS } from './config.js';
+import { DEMO, ORDERS, ROUTING, secondsToTicks, ticksToSeconds } from './config.js';
 import {
   catalog, dockPose, factoryConfig, fixedRailIds, groupOf, inspectModule, layoutSnapshot, nextModule,
   placedCounts, railJoint, railPosesAt, resourceIssues, unitLabel,
@@ -214,15 +214,18 @@ function readRecipes(draft) {
 // 一份布局跑目前訂單：問題清單，或完工、晚交與利用率
 function simulate(draftLike) {
   const { problems, run } = runLayout(draftLike.layout, draftLike.orderId, draftLike.resources);
-  if (problems.length) return { problems, completedMinutes: null, lateMinutes: null };
+  if (problems.length) return { problems, completedTick: null, completedMinutes: null, lateMinutes: null };
   const total = run.durationTicks || 1, busy = {};
   for (const s of run.spans) {
     const who = s.category === 'process' ? s.station : s.category !== 'wait' ? s.arm : null;
     if (who) busy[who] = (busy[who] ?? 0) + s.end - s.start;
   }
   const share = ids => Object.fromEntries(ids.map(id => [id, Math.round((busy[id] ?? 0) / total * 1000) / 1000]));
-  const done = run.stats.completedAtMinutes, due = ORDERS[draftLike.orderId].dueMinutes;
-  return { problems: [], completedMinutes: minutes(done), lateMinutes: due == null ? null : minutes(Math.max(0, done - due)),
+  // 準時與先後用整數 tick 判斷，分鐘只給人看。晚不到 0.05 分鐘也要顯示成晚交，不能四捨五入成準時
+  const { completedTick } = run.stats, due = ORDERS[draftLike.orderId].dueMinutes;
+  const lateTicks = due == null ? null : Math.max(0, completedTick - secondsToTicks(due * 60, run.config));
+  const lateMinutes = lateTicks && Math.max(0.1, minutes(ticksToSeconds(lateTicks, run.config) / 60));
+  return { problems: [], completedTick, completedMinutes: minutes(run.stats.completedAtMinutes), lateMinutes,
     piecesDone: run.stats.piecesDone, operations: run.stats.processCompletions,
     machineUtilization: share(Object.keys(run.config.stations).filter(id => run.config.stations[id].socket)),
     armUtilization: share(Object.keys(run.config.armStart)) };
@@ -256,7 +259,7 @@ function trialOf(draft, option) {
     const step = runTool(edit.name, trial, edit.arguments ?? {});
     if (!step.ok) fail(`第 ${i + 1} 個改動 ${edit.name} 失敗：${step.data.items?.filter(x => !x.ok).map(x => x.error).join('、') ?? step.text}`);
     trial = { ...trial, layout: step.change.layout };
-    for (const item of step.data.items) newDocks.push(...(item.docks ?? []));
+    for (const item of step.data.items ?? []) newDocks.push(...(item.docks ?? []));
   }
   return { trial, purchase, newDocks };
 }
@@ -268,7 +271,12 @@ function measure(base, trial) {
 const sameLayout = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 const infeasible = (out, problems) => ({ ...out, ok: false, changes: null, equipment: [], purchase: [], purchaseTotal: 0, problems,
-  completedMinutes: null, lateMinutes: null, trial: null, current: false });
+  completedTick: null, completedMinutes: null, lateMinutes: null, trial: null, current: false });
+
+// 這次比較的輸入快照：同一份輸入、路由與排程器版本才能重算出同一張表。排程器沒有亂數，所以沒有種子
+const inputOf = (draft, base) => ({ orderId: draft.orderId, recipe: { id: order(draft).recipe.id, version: order(draft).recipe.version },
+  draft: { id: draft.id, revision: draft.revision }, routingVersion: ROUTING.network, simulator: DEMO.version,
+  base, layout: draft.layout, resources: draft.resources });
 
 function compareOptions(draft, { options } = {}) {
   list(options, 'options', 10);
@@ -302,7 +310,7 @@ function compareOptions(draft, { options } = {}) {
     ? `完工 ${r.completedMinutes} 分鐘${r.lateMinutes ? `、晚交 ${r.lateMinutes}` : '、準時'}、改動 ${r.changes} 處${r.purchase.length ? `、增購估價 ${r.purchaseTotal} 萬元` : ''}${r.newDocks?.length ? `、新停靠位 ${r.newDocks.join('、')}` : ''}`
     : `不可行（${r.problems.join('、')}）`}`);
   const text = `比較 ${rows.length} 個方案（草稿沒有改動，★ 是推薦；使用者在畫面的方案表選用）：\n${lines.join('\n')}\n${recommendation.text}`;
-  return { ok: true, data, text: withJson(text, data), comparison: { planId: planId(draft), order, recommendation, rows: ranked } };
+  return { ok: true, data, text: withJson(text, data), comparison: { planId: planId(draft), input: inputOf(draft, base), order, recommendation, rows: ranked } };
 }
 
 // ── 工具表 ──
@@ -371,6 +379,7 @@ export const TOOL_NAMES = Object.freeze(Object.keys(TOOLS));
 export function runTool(name, draft, args = {}) {
   if (!Object.hasOwn(TOOLS, name)) return { ok: false, text: `Agent Factory 沒有 ${name} 這個工具。`, data: {} };
   if (!args || typeof args !== 'object' || Array.isArray(args)) return { ok: false, text: `${name} 的參數要是物件。`, data: {} };
+  if (!Object.hasOwn(ORDERS, draft.orderId)) return { ok: false, text: `沒有訂單 ${draft.orderId}，${name} 沒有執行。`, data: { written: false } };
   try {
     return TOOLS[name].run(draft, args);
   } catch (error) {

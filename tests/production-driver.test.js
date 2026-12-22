@@ -158,7 +158,7 @@ test('overlapping creates run one after another: one ready batch, the earlier on
 // 出廠與多臂測試布局都沒有兩道關卡落在同一個 tick（主企劃 7.1 第 3 點）。批次快照只是資料：
 // 把 SO-002 兩件第一道工序（不同站）的進站點對齊，經真的中介跑
 function sameTickInput(scenario = BASELINE) {
-  const data = input('SO-002', scenario), ops = data.revisions[0].operations;
+  const { approval, ...data } = input('SO-002', scenario), ops = data.revisions[0].operations;
   const firsts = ops.filter(op => op.index === 1).sort((a, b) => a.start - b.start);
   const a = firsts[0], b = firsts.find(op => op.station !== a.station);
   b.start = a.start;
