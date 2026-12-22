@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "long_side": 1280,
+  "groups": {
+    "iphone-dev": {
+      "use": "dev",
+      "kind": "iphone",
+      "images": 101,
+      "codes": 101,
+      "contents": 19,
+      "origin": "https://huggingface.co/datasets/shortery/dm-codes (validation)",
+      "files": {
+        "iphone/raw/validation.parquet": "80f71dfc36a07a87603625d8547e761f342c463fa33fb0c4ebde139f5203d0d5"
+      }
+    },
+    "iphone-test": {
+      "use": "accept",
+      "kind": "iphone",
+      "images": 199,
+      "codes": 199,
+      "contents": 36,
+      "origin": "https://huggingface.co/datasets/shortery/dm-codes (test)",
+      "files": {
+        "iphone/raw/test.parquet": "3793627adecfe86b9fd68b0dc0cebf68e35b1ef048e1cd1c3442942563bc95fc"
+      }
+    },
+    "metal": {
+      "use": "accept",
+      "kind": "metal",
+      "images": 16,
+      "codes": 35,
+      "contents": 18,
+      "origin": "https://doi.org/10.3390/jimaging7090163 (附件 DMX2*、DMX3*)",
+      "files": {
+        "metal-laser/DMX2a.jpg": "a58cc63a834852080bb28b0c5148082738db25f24e327682cd2307c7b6b2b6af",
+        "metal-laser/DMX2b.jpg": "746a74681750c5775638061b05ccab99d234bee23f4fc3bbe64a4804df81acb3",
+        "metal-laser/DMX2c_big.jpg": "8b7f10e219e1c80c5363299ad0ceafbc297e97ea3605aed55d7c46fc570640df",
+        "metal-laser/DMX2d_big.jpg": "eff4970bd70b4fa85f76bb7eb96269ff6773463f5c1c2ca516e64cf8204e4b95",
+        "metal-laser/DMX2e_small.jpg": "f87ea82249746cecf7ffb51e7165a7d339c51feb37c5a52b260d36232dfe1cc9",
+        "metal-laser/DMX2f_small.jpg": "9778e1567388c02c42ec7045e776618620c5bf6ddf6ff6916de500cca193c201",
+        "metal-laser/DMX2g.jpg": "175d5b17635d7445b6650a9d245eaf9ae23213ece79f25d042b960906471e1a9",
+        "metal-laser/DMX2h.jpg": "7a46e10137c0f328a743444788d3c167b4b074e14bfcce60250469022d4a35e5",
+        "metal-laser/DMX2i.jpg": "8b60b7b3c3e28a0cbd554536a072ecfbaa30fdb717b940f9e62232bdb407927a",
+        "metal-laser/DMX2j.jpg": "f502c47d7125d4a8026adfde4e782ca26f919adb3fba8fc3b4e7c482da4d5135",
+        "metal-laser/DMX2k.jpg": "f8554cf1978948d34608b994e6c73c8833331643b0f5e84b5fecb1ed39d4cc09",
+        "metal-laser/DMX2l.jpg": "1b0ddf9d534929d993740f30ae9bad11dbaa603cdfcd5475af638eb2c514335c",
+        "metal-laser/DMX2m.jpg": "b14dc061c04f63ceb71e3bbaba54b34856df69a83133c5dc4676f26832b6e765",
+        "metal-laser/DMX3a.jpg": "134876ba74bd7df74aef9db9299fea2ac64ffc915b36e8f83fbaf58a742a6a18",
+        "metal-laser/DMX3b_big.jpg": "58a68ffae06ea8f7351237154ad9dc3bb9ec3f86e16b4d79732fe06e3f2bfd0e",
+        "metal-laser/DMX3c_small.jpg": "db408b240eeca37fd7871f5d9ee09067408db3957219593b40e4a1fb6e89a1af",
+        "metal-laser/annotations.txt": "9714f5f580934c99b7d360e407605fa9ad1ad893677b9cac802481008f9ce754"
+      }
+    }
+  }
+}

@@ -1,4 +1,4 @@
-# 合成影像產生器（P6）
+# 驗收影像：合成與公開實拍（P6）
 
 用來驗收 Vision 服務的離線影像。正式生產流程不會用到，GitHub Actions 也不需要 Python。
 
@@ -9,6 +9,10 @@
 | `plan.mjs` | 決定每張印什麼，附微碼模組矩陣 |
 | `check.py` | 核對影像雜湊可重現、字元與微碼畫得正確 |
 | `render.py` | 依清單畫圖，輸出 PNG、同名的正解 JSON 與 `manifest.json` |
+| `photos.v1.json` | 公開照片的來源、雜湊、張數與縮放尺寸 |
+| `photos.py` | 照片轉正、縮放，輸出 PNG 與正解清單。只轉檔，不解碼 |
+| `photos.mjs` | 讀照片上的微碼並計分，可從一張圖讀出多個 |
+| `test_photos.py` | `photos.py` 的檢查 |
 
 ## 產生樣圖
 
@@ -26,6 +30,20 @@ node services/datagen/plan.mjs sample > .local/p6/plan-sample.json
 ```bash
 .local/p6/venv/bin/python services/datagen/check.py .local/p6/plan-dev.json .local/p6/dev
 ```
+
+## 公開照片
+
+照片沒有放進 Git。來源連結在 `photos.v1.json`，下載後照其中的相對路徑放進 `.local/p6/public-samples/`。
+
+```bash
+.local/p6/venv/bin/python services/datagen/photos.py .local/p6/public-samples .local/p6/photos/iphone-dev iphone-dev
+node services/datagen/photos.mjs .local/p6/photos/iphone-dev
+```
+
+- `iphone-dev` 是開發組，`iphone-test` 與 `metal` 是驗收組。凍結檔提交前，`photos.mjs` 拒絕讀驗收組。
+- 雜湊、張數或碼數不符就停止，不輸出任何檔案。
+- 長邊固定縮到 1280，只縮小不放大。這個尺寸只用開發組決定。
+- 內容完全相同才算讀對，只忽略 GS1 的分隔字元。同一張圖有兩件內容相同時，要讀到兩個位置才算兩個都對。
 
 ## 規則
 

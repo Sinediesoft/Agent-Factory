@@ -28,7 +28,8 @@ const bounds = points => {
 };
 const corners = ({ x, y, width, height }) => [{ x, y }, { x: x + width, y }, { x, y: y + height }, { x: x + width, y: y + height }];
 
-const OPTIONS = { formats: ['DataMatrix'], tryHarder: true, maxNumberOfSymbols: 1 };
+// Plain：回微碼的原始內容。預設的 HRI 會替 GS1 碼加上括號，內容就跟印的不一樣（P6-3）
+export const OPTIONS = { formats: ['DataMatrix'], tryHarder: true, maxNumberOfSymbols: 1, textMode: 'Plain' };
 
 async function readDataMatrix(image) {
   const attempt = async im => { const [r] = await readBarcodes(im, OPTIONS); return r?.isValid ? r : null; };
