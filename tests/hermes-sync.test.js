@@ -400,7 +400,9 @@ test('T06: a ledger restored to an earlier point of the same batch is blocked in
 
   const r2 = await rig(t, { path: r.path, agent: r.agent });
   r2.sync.start();
-  await until(() => r2.sync.status(A.id).state === 'conflict' && r2.sync.status(B.id).state === 'conflict', { what: '兩批都封鎖' });
+  // 封鎖先寫「核對中」，核對完才換成結論：等兩批都有結論再比
+  const decided = run => { const s = r2.sync.status(run.id); return s.state === 'conflict' && !s.blocked.endsWith('核對中'); };
+  await until(() => decided(A) && decided(B), { what: '兩批都核對完並封鎖' });
   const [a, b] = [r2.sync.status(A.id), r2.sync.status(B.id)];
   assert.match(a.blocked, new RegExp(`remote_ahead 遠端 ${remoteA}.*本機 30，共同前綴一致`));
   assert.match(b.blocked, /remote_ahead .*本機 60，共同前綴不符：conflict/);
@@ -489,7 +491,9 @@ test('the private server lists and resumes blocked runs in its own volume and of
   const badUrl = spawnSync(process.execPath, ['server/sync-admin.js', 'status'], { encoding: 'utf8',
     env: { PATH: process.env.PATH, FACTORY_DATA: data, HERMES_FACTORY_URL: 'mail-agent', HERMES_FACTORY_SOURCE: source } });
   assert.equal(badUrl.status, 1);
-  assert.equal(badUrl.stderr.trim(), 'HERMES_FACTORY_URL 不是有效的網址', '說明原因，不丟出堆疊');
+  // Node 22 另外印 SQLite 的 ExperimentalWarning：只比說明那一行
+  assert.match(badUrl.stderr, /^HERMES_FACTORY_URL 不是有效的網址$/m, '說明原因');
+  assert.doesNotMatch(badUrl.stderr, /^\s+at /m, '不丟出堆疊');
 
   const listed = admin('status');
   assert.equal(listed.status, 0, listed.stderr);
