@@ -7,6 +7,7 @@
 | `spec.v1.json` | 影像尺寸、種子、數量、擺放與各級劣化的參數範圍 |
 | `truth.v1.schema.json` | 每張影像的正解格式 |
 | `plan.mjs` | 決定每張印什麼，附微碼模組矩陣 |
+| `check.py` | 核對影像雜湊可重現、字元與微碼畫得正確 |
 | `render.py` | 依清單畫圖，輸出 PNG、同名的正解 JSON 與 `manifest.json` |
 
 ## 產生樣圖
@@ -18,6 +19,12 @@ uv venv -p 3.12 .local/p6/venv
 uv pip install -p .local/p6/venv -r services/datagen/requirements.txt
 node services/datagen/plan.mjs sample > .local/p6/plan-sample.json
 .local/p6/venv/bin/python services/datagen/render.py .local/p6/plan-sample.json .local/p6/sample
+```
+
+開發集把 `sample` 換成 `dev`：正常 1,000 張、反例 600 張，約 800 MB，在 Apple M5 上約 30 秒。產生後核對：
+
+```bash
+.local/p6/venv/bin/python services/datagen/check.py .local/p6/plan-dev.json .local/p6/dev
 ```
 
 ## 規則
