@@ -1,0 +1,52 @@
+{
+ "version": 1,
+ "accept_seed": "p6-accept-1",
+ "spec_version": 1,
+ "thresholds": {
+  "datamatrix": 0.8,
+  "ocr": 0.7
+ },
+ "photo_long_side": 1280,
+ "files": {
+  "src/recognition.js": "2d9a04bad512988a4d372829d76cc3c4b0d90ae077ea43221ba692abaf0b8b63",
+  "src/workpiece-marking.js": "23011308bda3392904a2fa01862e43ef425e7a725c690a6e891a33ac67e92f9f",
+  "public/fonts/barlow-condensed-bold-latin.woff2": "e3e520cb7468f2efd60bc2ce96694567c3312f4ef414fffbe605e3ad146b24e6",
+  "services/vision/decode.js": "05050010001f716187fa1ff63a2fd2c032cabd3eb06745b5bc3f81137149c454",
+  "services/vision/enhance.js": "f520cad567cec5f4dc6a8fc54fb1dd3efd50fa47a42e59ace46a76d932187fd2",
+  "services/vision/serial.js": "77bd39164848fd50d621efe186bf8d4770ae8381491f2754db81e2dedeb22371",
+  "services/vision/png.js": "e4df4f444427fe74041190ccc953471a1d091a2d0c53289d24d9bc0020c00c2f",
+  "services/datagen/spec.v1.json": "9780bc51b25bb920845eceb83ef64e1fd2e8fce89d1534dc7bb9b19a09abd3ac",
+  "services/datagen/plan.mjs": "a0ea7f08136ba465530b1bb13f1ba6282a5425f1356ee94e2253110a3b1a1cf4",
+  "services/datagen/render.py": "1c8678b5c7364bc92e214fe3ced303f4e10a820795d1ee2c16c3d565f8e5f9ec",
+  "services/datagen/check.py": "143c09420d5356c3e3466f282ef3aea85cd004508759ebff7a93aee6825949e8",
+  "services/datagen/requirements.txt": "5a38b47ae5e43f49cc0ac2a01bbec9951819f18031a18621eb81dd6e4418e9cc",
+  "services/datagen/photos.v1.json": "381107051d05b5d25d29c4c587b54653eed8e9cba4bda5c4f7cbbf26a35f84f8",
+  "services/datagen/photos.py": "52fd7d4db9e7458765d4470b670a5b953104fc9aa278bcc3f75ad11058b3c05c",
+  "services/datagen/photos.mjs": "5b2ae7c89111325251d3816d9713203da888189e67bb78e39e09fbd7f047771d",
+  "services/datagen/score.mjs": "c8749521beb6b7154e7051ae5d16efed36f4b5cb11a97c2beb931a8dd20502cb",
+  "services/datagen/freeze.mjs": "aaa19126b772645b1682b264221e7987720eed4a031b9877bfea86e1f8a21bf2",
+  "services/datagen/run.mjs": "e002bea0a9055b6ce915378e0a6a065aef207f8e8b3cc8e0e9414e28a154245e",
+  "services/datagen/ocr.py": "d19bd42d920ecbc9fa95fbaeb98d6929146f7d62588e319b865de6580331df53",
+  "node_modules/zxing-wasm/package.json": "e778d4a546b060a2a285ceafb9592908faef051dc5391cb2f8ddc48b010a97b2",
+  "node_modules/zxing-wasm/dist/reader/zxing_reader.wasm": "98354cd653ca45dd875673c34ab4b0e995672f3eda758d6ab79a1ed8b77811f1",
+  "node_modules/zxing-wasm/dist/writer/zxing_writer.wasm": "360244f0ae18bbdb285f89f76e93ae4cc9c1983c1accec73e2b2bbea59a4486c",
+  "services/vision/glyphs/glyph-0.png": "f67113a788ed2fdfb3363909f0277133ff58fb0112d2422aaa4f93fc285a43d4",
+  "services/vision/glyphs/glyph-1.png": "4745245696d878ef4cd78438a2590aff776f5ffa598e8c78fe16f7fc5ad06268",
+  "services/vision/glyphs/glyph-2.png": "c175bdc638ba1e89bcb860fef875214149b43264ea599ead4f259beaef2fccdd",
+  "services/vision/glyphs/glyph-3.png": "615231629cd0d26fa86a3c0766ba450046f76bb54c2d948edbdcd59cea7e0ed2",
+  "services/vision/glyphs/glyph-4.png": "7acc6768b1b592f0b85c691e5b01f81402ef8b98b4286c3375b0d27d82287ef0",
+  "services/vision/glyphs/glyph-5.png": "b02a860433857c34f7d1ea76cd898bdf4f682aa44991a4d4a516f00d068419b2",
+  "services/vision/glyphs/glyph-6.png": "37c8c163114559b13f54f0b7b604f78a4d9e0ef8c8c827019e4c507724d0a78e",
+  "services/vision/glyphs/glyph-7.png": "7d85b9e8716362054108c055e55e9377503f8f8dde40fa53c753c0dbf8a9ce16",
+  "services/vision/glyphs/glyph-8.png": "7fe3ab5aae9916d12a4981f8116a4ceb8d0ff30bced8a418c0aed5b6dd7ccca3",
+  "services/vision/glyphs/glyph-9.png": "3c2a781d666d44b110a39e933301245f5c019b89e54ba3ee3d03fa16761f2149",
+  "services/vision/glyphs/glyph-B.png": "059fdd313f2ec1162a5fd7237c9c6540ddf667d74cc0214346918520fe47c88b",
+  "services/vision/glyphs/glyph-I.png": "6e46b33f7503e84b967016d020bdd82e81deebf262ffc213486559d2a8d4d2fc",
+  "services/vision/glyphs/glyph-O.png": "9c1256f58b2e325c5a6f3e9cef1ef8650b0405019033481d1f5ee803a9d2e9c2",
+  "services/vision/glyphs/glyph-P.png": "5d10bb4b26cd0b7709c7bf76d6efb2a0bfb286e211d2282ce6287f9fd8ce7623"
+ },
+ "photo_manifests": {
+  ".local/p6/photos/iphone-test/manifest.json": "673b3c5a8a197283ce9598c8ce2b71909ef5840f555ad19a49f0ea81afdde80f",
+  ".local/p6/photos/metal/manifest.json": "6f9f2644606c75a62990f17c0d86cf9c1cacf581b27fd99c9f24db7bce725d2d"
+ }
+}
