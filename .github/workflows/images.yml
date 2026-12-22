@@ -69,25 +69,6 @@ jobs:
           docker rm -f ts >/dev/null
       - name: Run the smoke test
         run: node tools/p7-image-smoke.mjs --version "$GITHUB_SHA" --out "$RUNNER_TEMP/smoke"
-      - name: One-off probe of Docker behaviour
-        if: always()
-        run: |
-          img=node:24-bookworm-slim
-          srv='require("http").createServer((q,r)=>r.end("ok")).listen(8080,"127.0.0.1")'
-          get='fetch("http://127.0.0.1:8080").then(async r=>console.log("PROBE reach",await r.text()),()=>console.log("PROBE reach FAILED"))'
-          docker run -d --name owner --restart on-failure:5 $img node -e 'process.on("SIGUSR2",()=>process.exit(1));setInterval(()=>{},1e6)' >/dev/null
-          docker run -d --name app --network container:owner $img node -e "$srv" >/dev/null
-          sleep 2; echo "PROBE before owner restart"; docker exec owner node -e "$get"
-          docker exec owner node -e 'process.kill(1,"SIGUSR2")' || true
-          sleep 3; echo "PROBE after owner restart, count $(docker inspect -f '{{.RestartCount}} {{.State.Status}}' owner)"; docker exec owner node -e "$get"
-          docker run -d --name crashy --restart on-failure:5 $img node -e 'setTimeout(()=>process.exit(1),11000)' >/dev/null
-          docker run -d --name crashy2 --restart unless-stopped $img node -e 'setTimeout(()=>process.exit(1),11000)' >/dev/null
-          docker run -d --name up1 --restart on-failure:5 $img sleep infinity >/dev/null
-          docker run -d --name up2 --restart unless-stopped $img sleep infinity >/dev/null
-          sleep 95
-          for c in crashy crashy2; do echo "PROBE $c after 95 s: $(docker inspect -f '{{.RestartCount}} {{.State.Status}}' $c)"; done
-          sudo systemctl restart docker; sleep 5
-          for c in up1 up2; do echo "PROBE $c after daemon restart: $(docker inspect -f '{{.HostConfig.RestartPolicy.Name}} {{.State.Status}}' $c)"; done
       - uses: actions/upload-artifact@v7
         if: always()
         with:
