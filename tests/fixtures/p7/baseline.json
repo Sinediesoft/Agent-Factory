@@ -1,0 +1,635 @@
+{
+ "frozen": {
+  "commit": "292dc25e64ad2b3ca04c031ff990dd23fd47be7f",
+  "node": "v26.11.1",
+  "lockfileSha256": "037e3bbdb9d7f4fd492055113d895dc812ffdf20ff508ec20d8637b7606f69c7",
+  "simulator": "mvp-0.2-cmm",
+  "quantumSeconds": 0.1,
+  "seed": null,
+  "seedNote": "排程器沒有亂數，同輸入必得同結果",
+  "history": { "path": "tests/fixtures/hermes-sync/requests/so001_normal.json", "sha256": "b04ca3ee6e0ce4f8059e03886dd31e1ec1e2acdb42c9d68bf38b4004d63ff73c" }
+ },
+ "input": {
+  "layout": {
+   "version": 2,
+   "modules": [
+    {
+     "id": "CNC-L01",
+     "type": "rough",
+     "pose": { "x": -17, "z": -19, "turn": 0 }
+    },
+    {
+     "id": "CNC-R01",
+     "type": "rough",
+     "pose": { "x": -10.5, "z": -19, "turn": 0 }
+    },
+    {
+     "id": "CNC-L02",
+     "type": "finish",
+     "pose": { "x": -23, "z": -19, "turn": 0 }
+    },
+    {
+     "id": "CNC-R02",
+     "type": "feature",
+     "pose": { "x": -4.8, "z": -19, "turn": 0 }
+    },
+    {
+     "id": "CMM-01",
+     "type": "cmm",
+     "pose": { "x": -28.75, "z": -19, "turn": 0 }
+    },
+    {
+     "id": "GRIND-01",
+     "type": "grind",
+     "pose": { "x": 2, "z": -21, "turn": 0 }
+    },
+    {
+     "id": "EDM-01",
+     "type": "edm",
+     "pose": { "x": 16, "z": -1, "turn": 0 }
+    },
+    {
+     "id": "R1",
+     "type": "robot",
+     "pose": { "x": -20, "z": 4, "turn": 2 }
+    },
+    {
+     "id": "R2",
+     "type": "robot",
+     "pose": { "x": -20, "z": 10, "turn": 2 }
+    },
+    {
+     "id": "MAIN-CNC",
+     "type": "straight",
+     "shape": "MAIN-CNC",
+     "pose": { "x": -11, "z": -7, "turn": 0 }
+    },
+    {
+     "id": "MAIN-GRIND",
+     "type": "straight",
+     "shape": "MAIN-GRIND",
+     "pose": { "x": 0, "z": -10, "turn": 0 }
+    },
+    {
+     "id": "MAIN-WIRE",
+     "type": "straight",
+     "shape": "MAIN-WIRE",
+     "pose": { "x": 11, "z": -7, "turn": 0 }
+    },
+    {
+     "id": "MAIN-EDM",
+     "type": "straight",
+     "shape": "MAIN-EDM",
+     "pose": { "x": 11, "z": 7, "turn": 0 }
+    },
+    {
+     "id": "MAIN-LOGISTICS",
+     "type": "straight",
+     "shape": "MAIN-LOGISTICS",
+     "pose": { "x": 0, "z": 10, "turn": 0 }
+    },
+    {
+     "id": "MAIN-SERVICE",
+     "type": "straight",
+     "shape": "MAIN-SERVICE",
+     "pose": { "x": -11, "z": 7, "turn": 0 }
+    },
+    {
+     "id": "JCT-CNC",
+     "type": "junction",
+     "shape": "JCT-CNC",
+     "pose": { "x": -11, "z": -7, "turn": 0 }
+    },
+    {
+     "id": "JCT-GRIND",
+     "type": "junction",
+     "shape": "JCT-GRIND",
+     "pose": { "x": 0, "z": -10, "turn": 0 }
+    },
+    {
+     "id": "JCT-WIRE",
+     "type": "junction",
+     "shape": "JCT-WIRE",
+     "pose": { "x": 11, "z": -7, "turn": 0 }
+    },
+    {
+     "id": "JCT-EDM",
+     "type": "junction",
+     "shape": "JCT-EDM",
+     "pose": { "x": 11, "z": 7, "turn": 0 }
+    },
+    {
+     "id": "JCT-LOGISTICS",
+     "type": "junction",
+     "shape": "JCT-LOGISTICS",
+     "pose": { "x": 0, "z": 10, "turn": 0 }
+    },
+    {
+     "id": "JCT-SERVICE",
+     "type": "junction",
+     "shape": "JCT-SERVICE",
+     "pose": { "x": -11, "z": 7, "turn": 0 }
+    },
+    {
+     "id": "DOCK-CNC-L01",
+     "type": "dock",
+     "shape": "DOCK-CNC-L01",
+     "pose": { "x": -14, "z": -12, "turn": 0 }
+    },
+    {
+     "id": "DOCK-CNC-R01",
+     "type": "dock",
+     "shape": "DOCK-CNC-R01",
+     "pose": { "x": -14, "z": -12, "turn": 0 }
+    },
+    {
+     "id": "DOCK-CNC-L02",
+     "type": "dock",
+     "shape": "DOCK-CNC-L02",
+     "pose": { "x": -15.64, "z": -12, "turn": 0 }
+    },
+    {
+     "id": "DOCK-CNC-R02",
+     "type": "dock",
+     "shape": "DOCK-CNC-R02",
+     "pose": { "x": -11.54, "z": -12, "turn": 0 }
+    },
+    {
+     "id": "DOCK-CMM-01",
+     "type": "dock",
+     "shape": "DOCK-CMM-01",
+     "pose": { "x": -21.64, "z": -12, "turn": 0 }
+    },
+    {
+     "id": "DOCK-GRIND-01",
+     "type": "dock",
+     "shape": "DOCK-GRIND-01",
+     "pose": { "x": 2, "z": -13, "turn": 0 }
+    },
+    {
+     "id": "DOCK-WIRE-01",
+     "type": "dock",
+     "shape": "DOCK-WIRE-01",
+     "pose": { "x": 16, "z": -7, "turn": 0 }
+    },
+    {
+     "id": "DOCK-EDM-01",
+     "type": "dock",
+     "shape": "DOCK-EDM-01",
+     "pose": { "x": 16, "z": 7, "turn": 0 }
+    },
+    {
+     "id": "DOCK-RAW",
+     "type": "dock",
+     "shape": "DOCK-RAW",
+     "pose": { "x": -3, "z": 16, "turn": 0 }
+    },
+    {
+     "id": "DOCK-WIP",
+     "type": "dock",
+     "shape": "DOCK-WIP",
+     "pose": { "x": 2, "z": 17, "turn": 0 }
+    },
+    {
+     "id": "DOCK-FG",
+     "type": "dock",
+     "shape": "DOCK-FG",
+     "pose": { "x": 7, "z": 16, "turn": 0 }
+    },
+    {
+     "id": "DOCK-T1",
+     "type": "dock",
+     "shape": "DOCK-T1",
+     "pose": { "x": -15, "z": 5, "turn": 0 }
+    },
+    {
+     "id": "DOCK-T2",
+     "type": "dock",
+     "shape": "DOCK-T2",
+     "pose": { "x": -15, "z": 9, "turn": 0 }
+    },
+    {
+     "id": "DOCK-I1",
+     "type": "dock",
+     "shape": "DOCK-I1",
+     "pose": { "x": -16.714985851425087, "z": 5.971008489144947, "turn": 0 }
+    },
+    {
+     "id": "DOCK-I2",
+     "type": "dock",
+     "shape": "DOCK-I2",
+     "pose": { "x": -16.714985851425087, "z": 8.028991510855054, "turn": 0 }
+    },
+    {
+     "id": "DOCK-WIRE-B",
+     "type": "dock",
+     "shape": "DOCK-WIRE-B",
+     "pose": { "x": 14, "z": -5, "turn": 0 }
+    },
+    {
+     "id": "RING-CNC",
+     "type": "ring",
+     "shape": "RING-CNC",
+     "pose": { "x": -14, "z": -10, "turn": 0 }
+    },
+    {
+     "id": "RING-GRIND",
+     "type": "ring",
+     "shape": "RING-GRIND",
+     "pose": { "x": 0, "z": -13, "turn": 0 }
+    },
+    {
+     "id": "RING-WIRE",
+     "type": "ring",
+     "shape": "RING-WIRE",
+     "pose": { "x": 14, "z": -7, "turn": 0 }
+    },
+    {
+     "id": "RING-EDM",
+     "type": "ring",
+     "shape": "RING-EDM",
+     "pose": { "x": 14, "z": 7, "turn": 0 }
+    },
+    {
+     "id": "RING-RAW",
+     "type": "ring",
+     "shape": "RING-RAW",
+     "pose": { "x": -5, "z": 16, "turn": 0 }
+    },
+    {
+     "id": "RING-WIP",
+     "type": "ring",
+     "shape": "RING-WIP",
+     "pose": { "x": 0, "z": 17, "turn": 0 }
+    },
+    {
+     "id": "RING-FG",
+     "type": "ring",
+     "shape": "RING-FG",
+     "pose": { "x": 5, "z": 16, "turn": 0 }
+    },
+    {
+     "id": "RING-SERVICE",
+     "type": "ring",
+     "shape": "RING-SERVICE",
+     "pose": { "x": -15, "z": 7, "turn": 0 }
+    },
+    {
+     "id": "WIRE-01",
+     "type": "wire",
+     "pose": { "x": 16.3, "z": -15.5, "turn": 0 }
+    }
+   ],
+   "preferred": { "wire": "WIRE-01" }
+  },
+  "resources": {
+   "floor": { "width": 65, "depth": 50 },
+   "stock": { "wire": 1, "rough": 2, "feature": 1, "finish": 1, "grind": 1, "edm": 1, "cmm": 1, "robot": 2, "straight": 6, "curve": 0, "ring": 8, "junction": 6, "dock": 11, "handoff": 0, "toolrack": 0 },
+   "prices": { "wire": 450, "rough": 380, "feature": 420, "finish": 460, "grind": 260, "edm": 520, "cmm": 300, "robot": 180, "straight": 6, "curve": 5, "ring": 8, "junction": 25, "dock": 4, "handoff": 35, "toolrack": 60 }
+  },
+  "orders": [
+   {
+    "id": "SO-001",
+    "recipe": "PHONE-MOLD-6",
+    "version": "1.74-cmm-synthetic",
+    "quantity": 6,
+    "dueMinutes": 240,
+    "route": [ "ROUGH", "GRIND", "WIRE", "R02", "EDM", "L02", "CMM" ]
+   },
+   {
+    "id": "SO-002",
+    "recipe": "SIMPLE-PLATE",
+    "version": "1.0-synthetic",
+    "quantity": 6,
+    "dueMinutes": 180,
+    "route": [ "ROUGH", "GRIND", "CMM" ]
+   },
+   {
+    "id": "SO-003",
+    "recipe": "PRECISION-CORE",
+    "version": "1.0-synthetic",
+    "quantity": 4,
+    "dueMinutes": 180,
+    "route": [ "ROUGH", "GRIND", "WIRE", "EDM", "L02", "CMM" ]
+   }
+  ]
+ },
+ "output": {
+  "options": [
+   {
+    "label": "維持原狀",
+    "recommended": false,
+    "purchase": [],
+    "purchaseTotal": 0,
+    "changes": [],
+    "stock": { "wire": 1, "rough": 2, "feature": 1, "finish": 1, "grind": 1, "edm": 1, "cmm": 1, "robot": 2, "straight": 6, "curve": 0, "ring": 8, "junction": 6, "dock": 11, "handoff": 0, "toolrack": 0 },
+    "devices": [
+     { "id": "CNC-L01", "type": "rough", "dock": "CNC-L01" },
+     { "id": "CNC-R01", "type": "rough", "dock": "CNC-R01" },
+     { "id": "CNC-L02", "type": "finish", "dock": "CNC-L02" },
+     { "id": "CNC-R02", "type": "feature", "dock": "CNC-R02" },
+     { "id": "CMM-01", "type": "cmm", "dock": "CMM-01" },
+     { "id": "GRIND-01", "type": "grind", "dock": "GRIND-01" },
+     { "id": "EDM-01", "type": "edm", "dock": "EDM-01" },
+     { "id": "R1", "type": "robot", "dock": "I1" },
+     { "id": "R2", "type": "robot", "dock": "I2" },
+     { "id": "WIRE-01", "type": "wire", "dock": "A" }
+    ],
+    "routing": "network",
+    "completedTick": 147606,
+    "operations": [
+     [ "P01-ROUGH-01", "CNC-L01", 4070, 11270 ],
+     [ "P02-ROUGH-01", "CNC-R01", 5332, 12532 ],
+     [ "P01-GRIND-02", "GRIND-01", 12527, 14927 ],
+     [ "P03-ROUGH-01", "CNC-L01", 15640, 22840 ],
+     [ "P04-ROUGH-01", "CNC-R01", 20096, 27296 ],
+     [ "P01-WIRE-03", "WIRE-01", 20167, 24967 ],
+     [ "P02-GRIND-02", "GRIND-01", 23862, 26262 ],
+     [ "P01-R02-04", "CNC-R02", 30786, 34386 ],
+     [ "P02-WIRE-03", "WIRE-01", 39605, 44405 ],
+     [ "P01-EDM-05", "EDM-01", 41624, 47624 ],
+     [ "P03-GRIND-02", "GRIND-01", 45179, 47579 ],
+     [ "P05-ROUGH-01", "CNC-L01", 46653, 53853 ],
+     [ "P06-ROUGH-01", "CNC-R01", 50173, 57373 ],
+     [ "P02-R02-04", "CNC-R02", 50998, 54598 ],
+     [ "P03-WIRE-03", "WIRE-01", 53433, 58233 ],
+     [ "P01-L02-06", "CNC-L02", 56924, 61124 ],
+     [ "P02-EDM-05", "EDM-01", 59542, 65542 ],
+     [ "P04-GRIND-02", "GRIND-01", 60798, 63198 ],
+     [ "P03-R02-04", "CNC-R02", 64189, 67789 ],
+     [ "P01-CMM-07", "CMM-01", 66202, 68002 ],
+     [ "P02-L02-06", "CNC-L02", 70095, 74295 ],
+     [ "P04-WIRE-03", "WIRE-01", 70253, 75053 ],
+     [ "P03-EDM-05", "EDM-01", 74401, 80401 ],
+     [ "P02-CMM-07", "CMM-01", 76771, 78571 ],
+     [ "P05-GRIND-02", "GRIND-01", 78110, 80510 ],
+     [ "P04-R02-04", "CNC-R02", 81580, 85180 ],
+     [ "P03-L02-06", "CNC-L02", 89329, 93529 ],
+     [ "P05-WIRE-03", "WIRE-01", 91868, 96668 ],
+     [ "P04-EDM-05", "EDM-01", 95652, 101652 ],
+     [ "P06-GRIND-02", "GRIND-01", 96342, 98742 ],
+     [ "P03-CMM-07", "CMM-01", 98022, 99822 ],
+     [ "P05-R02-04", "CNC-R02", 102487, 106087 ],
+     [ "P04-L02-06", "CNC-L02", 107835, 112035 ],
+     [ "P06-WIRE-03", "WIRE-01", 113995, 118795 ],
+     [ "P05-EDM-05", "EDM-01", 116285, 122285 ],
+     [ "P04-CMM-07", "CMM-01", 116735, 118535 ],
+     [ "P06-R02-04", "CNC-R02", 123442, 127042 ],
+     [ "P05-L02-06", "CNC-L02", 126865, 131065 ],
+     [ "P06-EDM-05", "EDM-01", 129161, 135161 ],
+     [ "P05-CMM-07", "CMM-01", 131786, 133586 ],
+     [ "P06-L02-06", "CNC-L02", 138357, 142557 ],
+     [ "P06-CMM-07", "CMM-01", 143278, 145078 ]
+    ]
+   },
+   {
+    "label": "移 CNC-R02 至 B",
+    "recommended": true,
+    "purchase": [],
+    "purchaseTotal": 0,
+    "changes": [
+     { "id": "CNC-R02", "kind": "moved" }
+    ],
+    "stock": { "wire": 1, "rough": 2, "feature": 1, "finish": 1, "grind": 1, "edm": 1, "cmm": 1, "robot": 2, "straight": 6, "curve": 0, "ring": 8, "junction": 6, "dock": 11, "handoff": 0, "toolrack": 0 },
+    "devices": [
+     { "id": "CNC-L01", "type": "rough", "dock": "CNC-L01" },
+     { "id": "CNC-R01", "type": "rough", "dock": "CNC-R01" },
+     { "id": "CNC-L02", "type": "finish", "dock": "CNC-L02" },
+     { "id": "CNC-R02", "type": "feature", "dock": "B" },
+     { "id": "CMM-01", "type": "cmm", "dock": "CMM-01" },
+     { "id": "GRIND-01", "type": "grind", "dock": "GRIND-01" },
+     { "id": "EDM-01", "type": "edm", "dock": "EDM-01" },
+     { "id": "R1", "type": "robot", "dock": "I1" },
+     { "id": "R2", "type": "robot", "dock": "I2" },
+     { "id": "WIRE-01", "type": "wire", "dock": "A" }
+    ],
+    "routing": "network",
+    "completedTick": 135591,
+    "operations": [
+     [ "P01-ROUGH-01", "CNC-L01", 4070, 11270 ],
+     [ "P02-ROUGH-01", "CNC-R01", 5332, 12532 ],
+     [ "P01-GRIND-02", "GRIND-01", 12527, 14927 ],
+     [ "P03-ROUGH-01", "CNC-L01", 15640, 22840 ],
+     [ "P04-ROUGH-01", "CNC-R01", 20096, 27296 ],
+     [ "P01-WIRE-03", "WIRE-01", 20167, 24967 ],
+     [ "P02-GRIND-02", "GRIND-01", 23862, 26262 ],
+     [ "P01-R02-04", "CNC-R02", 29070, 32670 ],
+     [ "P02-WIRE-03", "WIRE-01", 37139, 41939 ],
+     [ "P01-EDM-05", "EDM-01", 38894, 44894 ],
+     [ "P03-GRIND-02", "GRIND-01", 43952, 46352 ],
+     [ "P05-ROUGH-01", "CNC-L01", 45031, 52231 ],
+     [ "P02-R02-04", "CNC-R02", 48055, 51655 ],
+     [ "P01-L02-06", "CNC-L02", 51211, 55411 ],
+     [ "P03-WIRE-03", "WIRE-01", 52981, 57781 ],
+     [ "P02-EDM-05", "EDM-01", 54663, 60663 ],
+     [ "P06-ROUGH-01", "CNC-R01", 58179, 65379 ],
+     [ "P04-GRIND-02", "GRIND-01", 59867, 62267 ],
+     [ "P01-CMM-07", "CMM-01", 62128, 63928 ],
+     [ "P03-R02-04", "CNC-R02", 63970, 67570 ],
+     [ "P02-L02-06", "CNC-L02", 66445, 70645 ],
+     [ "P04-WIRE-03", "WIRE-01", 70139, 74939 ],
+     [ "P03-EDM-05", "EDM-01", 71821, 77821 ],
+     [ "P05-GRIND-02", "GRIND-01", 72917, 75317 ],
+     [ "P02-CMM-07", "CMM-01", 74191, 75991 ],
+     [ "P04-R02-04", "CNC-R02", 78095, 81695 ],
+     [ "P03-L02-06", "CNC-L02", 82466, 86666 ],
+     [ "P04-EDM-05", "EDM-01", 85141, 91141 ],
+     [ "P05-WIRE-03", "WIRE-01", 86036, 90836 ],
+     [ "P03-CMM-07", "CMM-01", 89561, 91361 ],
+     [ "P06-GRIND-02", "GRIND-01", 91240, 93640 ],
+     [ "P05-R02-04", "CNC-R02", 93043, 96643 ],
+     [ "P04-L02-06", "CNC-L02", 97796, 101996 ],
+     [ "P05-EDM-05", "EDM-01", 100471, 106471 ],
+     [ "P06-WIRE-03", "WIRE-01", 101332, 106132 ],
+     [ "P04-CMM-07", "CMM-01", 104366, 106166 ],
+     [ "P06-R02-04", "CNC-R02", 106925, 110525 ],
+     [ "P05-L02-06", "CNC-L02", 110937, 115137 ],
+     [ "P05-CMM-07", "CMM-01", 116884, 118684 ],
+     [ "P06-EDM-05", "EDM-01", 118213, 124213 ],
+     [ "P06-L02-06", "CNC-L02", 126342, 130542 ],
+     [ "P06-CMM-07", "CMM-01", 131263, 133063 ]
+    ]
+   },
+   {
+    "label": "在 B 增購特徵加工機",
+    "recommended": false,
+    "purchase": [
+     { "type": "feature", "label": "CNC 特徵加工", "quantity": 1, "price": 420, "subtotal": 420 }
+    ],
+    "purchaseTotal": 420,
+    "changes": [
+     { "id": "CNC-FEAT-01", "kind": "added" }
+    ],
+    "stock": { "wire": 1, "rough": 2, "feature": 2, "finish": 1, "grind": 1, "edm": 1, "cmm": 1, "robot": 2, "straight": 6, "curve": 0, "ring": 8, "junction": 6, "dock": 11, "handoff": 0, "toolrack": 0 },
+    "devices": [
+     { "id": "CNC-L01", "type": "rough", "dock": "CNC-L01" },
+     { "id": "CNC-R01", "type": "rough", "dock": "CNC-R01" },
+     { "id": "CNC-L02", "type": "finish", "dock": "CNC-L02" },
+     { "id": "CNC-R02", "type": "feature", "dock": "CNC-R02" },
+     { "id": "CMM-01", "type": "cmm", "dock": "CMM-01" },
+     { "id": "GRIND-01", "type": "grind", "dock": "GRIND-01" },
+     { "id": "EDM-01", "type": "edm", "dock": "EDM-01" },
+     { "id": "R1", "type": "robot", "dock": "I1" },
+     { "id": "R2", "type": "robot", "dock": "I2" },
+     { "id": "WIRE-01", "type": "wire", "dock": "A" },
+     { "id": "CNC-FEAT-01", "type": "feature", "dock": "B" }
+    ],
+    "routing": "network",
+    "completedTick": 135591,
+    "operations": [
+     [ "P01-ROUGH-01", "CNC-L01", 4070, 11270 ],
+     [ "P02-ROUGH-01", "CNC-R01", 5332, 12532 ],
+     [ "P01-GRIND-02", "GRIND-01", 12527, 14927 ],
+     [ "P03-ROUGH-01", "CNC-L01", 15640, 22840 ],
+     [ "P04-ROUGH-01", "CNC-R01", 20096, 27296 ],
+     [ "P01-WIRE-03", "WIRE-01", 20167, 24967 ],
+     [ "P02-GRIND-02", "GRIND-01", 23862, 26262 ],
+     [ "P01-R02-04", "CNC-FEAT-01", 29070, 32670 ],
+     [ "P02-WIRE-03", "WIRE-01", 37139, 41939 ],
+     [ "P01-EDM-05", "EDM-01", 38894, 44894 ],
+     [ "P03-GRIND-02", "GRIND-01", 43952, 46352 ],
+     [ "P05-ROUGH-01", "CNC-L01", 45031, 52231 ],
+     [ "P02-R02-04", "CNC-FEAT-01", 48055, 51655 ],
+     [ "P01-L02-06", "CNC-L02", 51211, 55411 ],
+     [ "P03-WIRE-03", "WIRE-01", 52981, 57781 ],
+     [ "P02-EDM-05", "EDM-01", 54663, 60663 ],
+     [ "P06-ROUGH-01", "CNC-R01", 58179, 65379 ],
+     [ "P04-GRIND-02", "GRIND-01", 59867, 62267 ],
+     [ "P01-CMM-07", "CMM-01", 62128, 63928 ],
+     [ "P03-R02-04", "CNC-FEAT-01", 63970, 67570 ],
+     [ "P02-L02-06", "CNC-L02", 66445, 70645 ],
+     [ "P04-WIRE-03", "WIRE-01", 70139, 74939 ],
+     [ "P03-EDM-05", "EDM-01", 71821, 77821 ],
+     [ "P05-GRIND-02", "GRIND-01", 72917, 75317 ],
+     [ "P02-CMM-07", "CMM-01", 74191, 75991 ],
+     [ "P04-R02-04", "CNC-FEAT-01", 78095, 81695 ],
+     [ "P03-L02-06", "CNC-L02", 82466, 86666 ],
+     [ "P04-EDM-05", "EDM-01", 85141, 91141 ],
+     [ "P05-WIRE-03", "WIRE-01", 86036, 90836 ],
+     [ "P03-CMM-07", "CMM-01", 89561, 91361 ],
+     [ "P06-GRIND-02", "GRIND-01", 91240, 93640 ],
+     [ "P05-R02-04", "CNC-FEAT-01", 93043, 96643 ],
+     [ "P04-L02-06", "CNC-L02", 97796, 101996 ],
+     [ "P05-EDM-05", "EDM-01", 100471, 106471 ],
+     [ "P06-WIRE-03", "WIRE-01", 101332, 106132 ],
+     [ "P04-CMM-07", "CMM-01", 104366, 106166 ],
+     [ "P06-R02-04", "CNC-FEAT-01", 106925, 110525 ],
+     [ "P05-L02-06", "CNC-L02", 110937, 115137 ],
+     [ "P05-CMM-07", "CMM-01", 116884, 118684 ],
+     [ "P06-EDM-05", "EDM-01", 118213, 124213 ],
+     [ "P06-L02-06", "CNC-L02", 126342, 130542 ],
+     [ "P06-CMM-07", "CMM-01", 131263, 133063 ]
+    ]
+   }
+  ],
+  "recommendation": {
+   "rule": "on_time",
+   "labels": [ "移 CNC-R02 至 B" ],
+   "text": "推薦改動最少的準時方案：移 CNC-R02 至 B（完工 226 分鐘、準時、改動 1 處）。"
+  },
+  "legacy": {
+   "routing": "legacy",
+   "completedTick": 154462,
+   "operations": [
+    [ "P01-ROUGH-01", "CNC-L01", 3790, 10990 ],
+    [ "P02-ROUGH-01", "CNC-R01", 5113, 12313 ],
+    [ "P01-GRIND-02", "GRIND-01", 12307, 14707 ],
+    [ "P03-ROUGH-01", "CNC-L01", 15300, 22500 ],
+    [ "P01-WIRE-03", "WIRE-01", 19607, 24407 ],
+    [ "P04-ROUGH-01", "CNC-R01", 22017, 29217 ],
+    [ "P02-GRIND-02", "GRIND-01", 25634, 28034 ],
+    [ "P01-R02-04", "CNC-R02", 30994, 34594 ],
+    [ "P05-ROUGH-01", "CNC-L01", 32220, 39420 ],
+    [ "P02-WIRE-03", "WIRE-01", 34206, 39006 ],
+    [ "P03-GRIND-02", "GRIND-01", 40190, 42590 ],
+    [ "P01-EDM-05", "EDM-01", 41146, 47146 ],
+    [ "P02-R02-04", "CNC-R02", 49537, 53137 ],
+    [ "P01-L02-06", "CNC-L02", 51315, 55515 ],
+    [ "P03-WIRE-03", "WIRE-01", 51793, 56593 ],
+    [ "P06-ROUGH-01", "CNC-L01", 56921, 64121 ],
+    [ "P04-GRIND-02", "GRIND-01", 58322, 60722 ],
+    [ "P01-CMM-07", "CMM-01", 61372, 63172 ],
+    [ "P02-EDM-05", "EDM-01", 63897, 69897 ],
+    [ "P03-R02-04", "CNC-R02", 70919, 74519 ],
+    [ "P04-WIRE-03", "WIRE-01", 71281, 76081 ],
+    [ "P02-L02-06", "CNC-L02", 74508, 78708 ],
+    [ "P05-GRIND-02", "GRIND-01", 77242, 79642 ],
+    [ "P03-EDM-05", "EDM-01", 81974, 87974 ],
+    [ "P02-CMM-07", "CMM-01", 83344, 85144 ],
+    [ "P04-R02-04", "CNC-R02", 86182, 89782 ],
+    [ "P05-WIRE-03", "WIRE-01", 92375, 97175 ],
+    [ "P03-L02-06", "CNC-L02", 93812, 98012 ],
+    [ "P06-GRIND-02", "GRIND-01", 101501, 103901 ],
+    [ "P04-EDM-05", "EDM-01", 103387, 109387 ],
+    [ "P03-CMM-07", "CMM-01", 104923, 106723 ],
+    [ "P05-R02-04", "CNC-R02", 107595, 111195 ],
+    [ "P06-WIRE-03", "WIRE-01", 113788, 118588 ],
+    [ "P04-L02-06", "CNC-L02", 115225, 119425 ],
+    [ "P05-EDM-05", "EDM-01", 121935, 127935 ],
+    [ "P06-R02-04", "CNC-R02", 123293, 126893 ],
+    [ "P04-CMM-07", "CMM-01", 124242, 126042 ],
+    [ "P05-L02-06", "CNC-L02", 133095, 137295 ],
+    [ "P06-EDM-05", "EDM-01", 137186, 143186 ],
+    [ "P05-CMM-07", "CMM-01", 139102, 140902 ],
+    [ "P06-L02-06", "CNC-L02", 145393, 149593 ],
+    [ "P06-CMM-07", "CMM-01", 150314, 152114 ]
+   ]
+  },
+  "otherOrders": {
+   "SO-002": {
+    "routing": "network",
+    "completedTick": 96873,
+    "operations": [
+     [ "P01-ROUGH-01", "CNC-L01", 4070, 11270 ],
+     [ "P02-ROUGH-01", "CNC-R01", 5332, 12532 ],
+     [ "P01-GRIND-02", "GRIND-01", 12527, 14927 ],
+     [ "P03-ROUGH-01", "CNC-L01", 15640, 22840 ],
+     [ "P04-ROUGH-01", "CNC-R01", 20096, 27296 ],
+     [ "P01-CMM-03", "CMM-01", 21749, 23549 ],
+     [ "P02-GRIND-02", "GRIND-01", 25444, 27844 ],
+     [ "P02-CMM-03", "CMM-01", 38248, 40048 ],
+     [ "P03-GRIND-02", "GRIND-01", 40180, 42580 ],
+     [ "P05-ROUGH-01", "CNC-L01", 44509, 51709 ],
+     [ "P06-ROUGH-01", "CNC-R01", 53796, 60996 ],
+     [ "P03-CMM-03", "CMM-01", 55903, 57703 ],
+     [ "P04-GRIND-02", "GRIND-01", 57491, 59891 ],
+     [ "P04-CMM-03", "CMM-01", 71877, 73677 ],
+     [ "P05-GRIND-02", "GRIND-01", 73809, 76209 ],
+     [ "P05-CMM-03", "CMM-01", 81927, 83727 ],
+     [ "P06-GRIND-02", "GRIND-01", 86222, 88622 ],
+     [ "P06-CMM-03", "CMM-01", 92545, 94345 ]
+    ]
+   },
+   "SO-003": {
+    "routing": "network",
+    "completedTick": 100264,
+    "operations": [
+     [ "P01-ROUGH-01", "CNC-L01", 4070, 11270 ],
+     [ "P02-ROUGH-01", "CNC-R01", 5332, 12532 ],
+     [ "P01-GRIND-02", "GRIND-01", 12527, 14927 ],
+     [ "P03-ROUGH-01", "CNC-L01", 15640, 22840 ],
+     [ "P04-ROUGH-01", "CNC-R01", 20096, 27296 ],
+     [ "P01-WIRE-03", "WIRE-01", 20167, 24967 ],
+     [ "P02-GRIND-02", "GRIND-01", 23862, 26262 ],
+     [ "P01-EDM-04", "EDM-01", 29599, 35599 ],
+     [ "P02-WIRE-03", "WIRE-01", 37291, 42091 ],
+     [ "P03-GRIND-02", "GRIND-01", 38849, 41249 ],
+     [ "P01-L02-05", "CNC-L02", 40322, 44522 ],
+     [ "P01-CMM-06", "CMM-01", 47761, 49561 ],
+     [ "P02-EDM-04", "EDM-01", 48262, 54262 ],
+     [ "P03-WIRE-03", "WIRE-01", 52496, 57296 ],
+     [ "P04-GRIND-02", "GRIND-01", 54197, 56597 ],
+     [ "P02-L02-05", "CNC-L02", 60051, 64251 ],
+     [ "P03-EDM-04", "EDM-01", 66792, 72792 ],
+     [ "P04-WIRE-03", "WIRE-01", 68042, 72842 ],
+     [ "P02-CMM-06", "CMM-01", 69162, 70962 ],
+     [ "P03-L02-05", "CNC-L02", 75823, 80023 ],
+     [ "P03-CMM-06", "CMM-01", 81770, 83570 ],
+     [ "P04-EDM-04", "EDM-01", 82886, 88886 ],
+     [ "P04-L02-05", "CNC-L02", 91015, 95215 ],
+     [ "P04-CMM-06", "CMM-01", 95936, 97736 ]
+    ]
+   }
+  }
+ }
+}
