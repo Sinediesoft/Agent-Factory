@@ -83,22 +83,22 @@ async function contents() {
   check('映像裡沒有 Vite、測試、工具與部署檔', !/^(vite|tests|tools|deploy|docs|services\/datagen)$/m.test(seen.out), seen.out.split('\n').join(' '));
   check('映像裡沒有設定、密鑰與資料庫', dirt.out === '' && dirt.code === 0, dirt.out || undefined);
   check('根檔案系統唯讀', write.code !== 0);
-  const { NetworkSettings: net } = await inspect('tailscale'), ip = Object.values(net.Networks)[0].IPAddress;
+  const { NetworkSettings: net } = await inspect('net'), ip = Object.values(net.Networks)[0].IPAddress;
   check('同網段連不到 8080 與除錯埠 9222', !await reach(ip, 8080) && !await reach(ip, 9222) && await reach(ip, 18080), ip);
 }
 
 async function access() {
-  const status = async (...a) => (await call(...a)).status, own = `https://${HOST}`;
-  const [page, none, other, noOrigin, cross, live, queue, put, status401] = await Promise.all([
+  const status = async (...a) => (await call(...a)).status;
+  const [page, none, other, noOrigin, cross, live, queue, put, direct] = await Promise.all([
     status('/'), status('/', { user: 'none' }), status('/production/live', { user: 'other@example.com' }),
     status('/production/control', { method: 'POST', body: '{"holder":"x"}' }), status('/production/control', { method: 'POST', body: '{"holder":"x"}', origin: 'https://evil.example' }),
     status('/production/live'), call('/hermes/queue').then(async r => ({ status: r.status, body: await r.json().catch(() => null) })),
-    status('/hermes/queue', { method: 'PUT', origin: own, body: '{"mode":"demo"}' }), status('/factory/queue')]);
+    control.fetch(`${FRONT}/hermes/queue`, { method: 'PUT', body: '{"mode":"demo"}' }).then(r => r.status), status('/factory/queue')]);
   check('名單內的帳號看得到頁面與批次', page === 200 && live === 200, [page, live]);
   check('沒有帳號、名單外的帳號進不來', none === 403 && other === 403, [none, other]);
   check('寫入沒有同源 Origin 就拒絕', noOrigin === 403 && cross === 403, [noOrigin, cross]);
   check('經代理連到假 Hermes，簽章正確', queue.status === 200 && queue.body?.tunnels > 0, queue);
-  check('不能切 Hermes 佇列，也沒有直通 /factory', put >= 400 && status401 === 404, [put, status401]);
+  check('不能切 Hermes 佇列，也沒有直通 /factory', put === 404 && direct === 404, [put, direct]);
 }
 
 const control = createControl({ holder: 'smoke', base: `${FRONT}/production`,
@@ -208,10 +208,10 @@ try {
   const began = performance.now();
   await dc('up', '-d');
   const ready = await until('就緒', factoryReady, 120);
-  check('三個容器就緒', true, { seconds: +((performance.now() - began) / 1000).toFixed(1), ...ready.checks });
+  check('容器全部就緒', true, { seconds: +((performance.now() - began) / 1000).toFixed(1), ...ready.checks });
   await contents();
-  await access();
   if (!await control.start()) throw new Error('拿不到控制權');
+  await access();
   await normal();
   await faults();
   const states = await Promise.all(['factory', 'capture'].map(inspect));

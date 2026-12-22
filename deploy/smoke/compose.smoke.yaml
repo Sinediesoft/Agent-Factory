@@ -1,6 +1,8 @@
 # 映像試跑用的覆寫檔（tools/p7-image-smoke.mjs）。只把 tailscale 換成替身，其他容器照正式的 Compose 跑。
 # 路徑以 deploy/ 為準。不要用在 VPS 上。
 services:
+  net:
+    ports: ["127.0.0.1:18080:18080"]
   tailscale:
     image: node:24-bookworm-slim
     entrypoint: [node, /smoke/serve-stub.mjs]
@@ -10,7 +12,6 @@ services:
     volumes:
       - ./smoke/serve-stub.mjs:/smoke/serve-stub.mjs:ro
       - ${SMOKE_DIR:?試跑的暫存資料夾}:/smoke/out:ro
-    ports: ["127.0.0.1:18080:18080"]
     mem_limit: 256m
     cpus: 1.0
   factory:

@@ -16,7 +16,7 @@ FROM node:24-bookworm-slim
 WORKDIR /app
 ENV NODE_ENV=production TZ=Asia/Taipei
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force && mkdir /data && chown node:node /data
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force && mkdir /data /restore && chown node:node /data /restore
 COPY server ./server
 COPY src ./src
 COPY services ./services

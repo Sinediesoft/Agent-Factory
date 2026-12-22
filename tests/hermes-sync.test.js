@@ -547,11 +547,12 @@ test('notify() sends within the coalescing window even while events keep coming'
   r.sync.start();
   await until(() => caughtUp(r, A)() && caughtUp(r, B)(), { what: '基準追上' });
   ledger.subscribe(() => r.sync.notify());
-  const before = eventPosts(r.agent).length, first = Date.now();
-  const stream = (async () => { for (let i = 0; i < 8; i++) { await live(); await sleep(60); } })();
+  // 事件每隔約 60 ms 來一次，最後一筆後還留 60 ms。若每次通知都重新計時（300 ms），要等全部進完才會送
+  const before = eventPosts(r.agent).length;
+  let streaming = true;
+  const stream = (async () => { for (let i = 0; i < 8; i++) { await live(); await sleep(60); } streaming = false; })();
   await until(() => eventPosts(r.agent).length > before, { what: '第一段' });
-  const delay = eventPosts(r.agent)[before].at - first;
-  assert.ok(delay <= 400, `首筆起 ${delay} ms 才送`);
+  assert.equal(streaming, true, '事件還在進來時就要送出第一段');
   await stream;
 });
 
