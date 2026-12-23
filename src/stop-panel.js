@@ -1,6 +1,7 @@
 // 停線面板（P3-5，主企劃 7.1.1）：原因、站點、工件、預期與實讀、重試次數、待確認交易、操作人，和依原因啟用的處置。
 // 每個按鈕能不能按都問驅動端的 dispositions（production-run.js，跟批次帳寫入前同一個 check），這裡只畫與接按鈕。
 // 操作人存在瀏覽器（D6），預設「本機操作員」。
+import { trackingId } from './domain/event-ids.js';
 import { ticksToSeconds } from './config.js';
 import { MES_STOP } from './production-run.js';
 import { parseCode } from './recognition.js';
@@ -45,7 +46,7 @@ export function stopFacts(view) {
   }
   if (op && !MES_STOP.has(lock.reason) && reads.length) facts.push(['辨識次數', `${reads.length} 次（自動上限 ${run.settings.recognitionRetries + 1} 次）`]);
   if (MES_STOP.has(lock.reason) && op && lock.call) {
-    const t = transactions.find(x => x.event_id === `${run.id}:${op.id}:${lock.call}`);
+    const t = lock.call !== 'get_dispatch' && transactions.find(x => x.event_id === trackingId(run.id, op.id, lock.call));
     facts.push(['MES 次數', t ? `${t.attempts} 次（自動上限 ${t.attempts + t.retries_left} 次）${t.state === 'confirmed' ? ' · 已確認' : ''}`
       : lock.call === 'get_dispatch' ? `自動 ${run.settings.mes.retries + 1} 次都沒回應` : 'MES 拒收，沒有記帳']);
   }

@@ -1,6 +1,7 @@
 // 正式批次的看板（P3-4，主企劃 7.1、9.4、11.5.2）：工件履歷、辨識統計、MES 連線、更新延遲。
 // 上半是純函式，吃批次帳 GET /runs/{id} 的結果（view = { run, state, transactions, events }），甘特圖（gantt.js）也用；
 // 下半 mountProductionBoard 只畫 DOM。看板只讀批次帳：事件是實績，時刻表是預排。
+import { trackingId } from './domain/event-ids.js';
 import { ticksToSeconds } from './config.js';
 import { STOP_TEXT } from './production-bar.js';
 import { isolatedIn } from './production-run.js';
@@ -17,7 +18,10 @@ export const revisionOf = view => view.run.revisions.find(r => r.revision === vi
 // 隔離件（P3-6）的工序不再等任何結果：沒有 pending
 export function operationProgress(view, op) {
   const { run, state, transactions = [] } = view, progress = state.operations[op.id];
-  const sent = kind => transactions.some(t => t.event_id === `${run.id}:${op.id}:${kind}` && t.state !== 'confirmed');
+  const sent = kind => {
+    const id = trackingId(run.id, op.id, kind);
+    return transactions.some(t => t.event_id === id && t.state !== 'confirmed');
+  };
   const last = progress.recognitions.at(-1)?.result, closed = isolatedIn(run, state).has(op.piece);
   const reached = !closed && state.tick >= op.start && state.status !== 'ready';
   return {

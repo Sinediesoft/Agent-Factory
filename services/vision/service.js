@@ -4,6 +4,7 @@
 // 回的讀值是 recognition.js 的 Reading，多帶 box（疊加用）、capture 與 timing：
 //   capture: { id, width, height, degrade: DegradeSpec | null }，id＝辨識事件 ID `${批次}:${工序}:recognition:${第幾次}`
 //   timing: { png, datamatrix, ocr, total }（毫秒）；逾時時 timeout: true，兩欄都讀不到
+import { recognitionId } from '../../src/domain/event-ids.js';
 import { degradeFor, delayFor } from '../../src/scenario-readings.js';
 import { degrade } from './degrade.js';
 import { decodePng, encodePng } from './png.js';
@@ -53,7 +54,7 @@ export function createVisionService({ decoder, store, runOf, timeoutMs = DEFAULT
       const run = runOf(runId)?.run;
       const op = run?.revisions.flatMap(r => r.operations).find(o => o.id === operationId);
       if (!op) return fail('not_found', run ? `批次沒有工序 ${operationId}` : `沒有批次 ${runId}`);
-      const id = `${runId}:${operationId}:recognition:${attempt}`, seen = store.get(runId, id);
+      const id = recognitionId(runId, operationId, attempt), seen = store.get(runId, id);
       if (seen) return { ok: true, reading: seen, replayed: true };
       if (!inflight.has(id)) inflight.set(id, decodeOnce(id, run, op, attempt, png).finally(() => inflight.delete(id)));
       return inflight.get(id);

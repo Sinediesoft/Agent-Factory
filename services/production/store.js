@@ -13,6 +13,7 @@
 //      下次可重試的時間；次數用完拒絕自動重試，只收手動重試。次數存在帳上，重整與重啟都不歸零（CR-05）。
 // 履歷副本（P5-3）：建批時同一筆交易給一個 UUID（run_identity），還沒啟用同步也給，重啟不重配。
 //   事件提交後才通知 subscribe 的監聽者（Hermes 同步服務），回滾或重送不通知。游標與納入範圍在 sync-store.js。
+import { scheduleId, trackingId } from '../../src/domain/event-ids.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { MesError, WRITES, businessKey, finalReceipt } from '../mes/contract.js';
@@ -285,7 +286,7 @@ export class ProductionLedger {
     if (method === 'publish_schedule') {
       const revision = run.revisions.find(r => r.revision === (body.revision ?? state.revision));
       if (!revision) return fail('unknown_revision');
-      return { ok: true, request: { ...base, event_id: `${run.id}:schedule:${revision.revision}`,
+      return { ok: true, request: { ...base, event_id: scheduleId(run.id, revision.revision),
         schedule_revision: revision.revision, operations: revision.operations } };
     }
     const op = run.revisions.find(r => r.revision === state.revision).operations.find(o => o.id === body.operation_id);
@@ -296,10 +297,10 @@ export class ProductionLedger {
       const { recognitions, release } = state.operations[op.id], last = recognitions.at(-1);
       const recognition = last && { result: last.result, attempt: last.attempt, event_id: last.event_id,
         ...(release && { release: { event_id: release.event_id, operator: release.operator, note: release.note } }) };
-      return { ok: true, request: { ...common, event_id: `${run.id}:${op.id}:track_in`, sim_tick: op.start,
+      return { ok: true, request: { ...common, event_id: trackingId(run.id, op.id, method), sim_tick: op.start,
         recognition: recognition ?? null } };
     }
-    if (method === 'track_out') return { ok: true, request: { ...common, event_id: `${run.id}:${op.id}:track_out`, sim_tick: op.end } };
+    if (method === 'track_out') return { ok: true, request: { ...common, event_id: trackingId(run.id, op.id, method), sim_tick: op.end } };
     if (typeof body.event_id !== 'string' || !body.event_id.startsWith(`${run.id}:`) || typeof body.result !== 'string')
       return fail('bad_request', { message: 'report_exception 要帶批次開頭的 event_id 與 result' });
     return { ok: true, request: { ...common, event_id: body.event_id, sim_tick: state.tick, result: body.result,
@@ -425,7 +426,7 @@ const iso = ms => new Date(ms).toISOString();
 function keeps(revision, request) {
   if ((revision.isolate ?? []).some(x => x.piece === request.piece)) return true;
   const op = revision.operations.find(o => o.id === request.operation_id);
-  const tick = request.event_id.endsWith(':track_out') ? op?.end : op?.start;
+  const tick = request.event_id === trackingId(request.production_run_id, request.operation_id, 'track_out') ? op?.end : op?.start;
   return !!op && op.piece === request.piece && op.station === request.station && tick === request.sim_tick;
 }
 

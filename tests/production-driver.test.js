@@ -29,6 +29,16 @@ test('the driver runs each order through every gate: SO-001 42, SO-002 18, SO-00
     assert.equal(transactions.length, 1 + gates * 2, '派工發布一筆，每道關卡一筆');
     assert.ok(transactions.every(x => x.state === 'confirmed'));
     assert.equal(events.length, 1 + 1 + gates * 3 + 1);
+    // P8-1A。以舊帳本格式逐道核對 HTTP 驅動端送出的事件及 MES 寫入。
+    const mesIds = [`${run.id}:schedule:1`];
+    const readIds = [];
+    for (const op of run.revisions[0].operations) {
+      mesIds.push(`${run.id}:${op.id}:track_in`, `${run.id}:${op.id}:track_out`);
+      readIds.push(`${run.id}:${op.id}:recognition:1`);
+    }
+    assert.deepEqual(transactions.map(t => t.event_id).sort(), mesIds.sort());
+    assert.deepEqual(events.filter(e => e.type === 'recognition.completed').map(e => e.event_id).sort(), readIds.sort());
+    assert.deepEqual(events.filter(e => e.type === 'schedule.published' || e.type.startsWith('mes.')).map(e => e.event_id).sort(), mesIds);
     assert.equal(d.clock.tick, d.clock.durationTicks);
     assert.equal(d.history[0].id, run.id);
     t.diagnostic(`${orderId}：${gates * 2} 道關卡，經 HTTP 整批 ${Math.round(ms)} 毫秒`);

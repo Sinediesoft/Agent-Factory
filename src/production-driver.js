@@ -9,6 +9,7 @@
 // 批次開起來時用 prepare 綁辨識相機並試拍（計畫 D7）；相機就緒且第 1 版派工確認後才能開始生產
 //
 // 執行（running）與停線（stopped）時時鐘只跟著關卡走，不能跳時、重設；完成或終止後進入回看，可以跳時，不送任何事件。
+import { recognitionId, retryBody, sequenceId, trackingId } from './domain/event-ids.js';
 import { ORDERS } from './config.js';
 import { factoryConfig } from './factory-layout.js';
 import { PlaybackClock } from './playback.js';
@@ -69,13 +70,6 @@ export function gateStatuses(run, state, tick) {
   return out;
 }
 
-// 待確認交易用原 event_id 重送時要帶的 body：批次帳照原內容重送，這裡只要說是哪一道
-function retryBody(run, transaction) {
-  const key = transaction.event_id.slice(run.id.length + 1);
-  if (transaction.method === 'publish_schedule') return { revision: Number(key.split(':').at(-1)) };
-  return { operation_id: key.replace(/:track_(in|out)$/, '') };
-}
-
 // 批次快照的布局（隔離重排用）
 const configOf = run => factoryConfig(run.layout, ORDERS[run.orderId], { routing: routingOf(run) });
 
@@ -134,13 +128,13 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
 
   // 本機事件。批次帳給 seq；被拒絕時回原因代碼（畫面顯示），不重試
   async function post(type, fields) {
-    const runId = id(), reply = await api.event(runId, { event_id: `${runId}:${type}:${batch.state.seq + 1}`,
+    const runId = id(), reply = await api.event(runId, { event_id: sequenceId(runId, type, batch.state.seq + 1),
       production_run_id: runId, order_id: batch.run.orderId, schedule_revision: batch.state.revision, type, ...fields });
     if (!reply.ok) error = `${type} 被拒絕：${reply.message ?? reply.code}`;
     return reply;
   }
   // 辨識的 event_id 是決定性的（production-run.js 的 makeEvent 規則），重送才會被去重
-  const recognition = fields => api.event(id(), { event_id: `${id()}:${fields.operation_id}:recognition:${fields.attempt}`,
+  const recognition = fields => api.event(id(), { event_id: recognitionId(id(), fields.operation_id, fields.attempt),
     production_run_id: id(), order_id: batch.run.orderId, schedule_revision: batch.state.revision, type: 'recognition.completed', ...fields });
 
   // 綁這一批的辨識相機（D7）。完成或終止的批次只回看，不綁
@@ -189,7 +183,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
   // MES 寫入。回 'ok'、'wait'（結果未知，晚點用同一個 ID 再送）或 'failed'（次數用完或被拒，要停線）
   async function mesWrite(method, body, op) {
     const pending = batch.transactions.find(t => t.method === method && t.state !== 'confirmed'
-      && retryBody(batch.run, t).operation_id === body.operation_id);
+      && retryBody(batch.run.id, t).operation_id === body.operation_id);
     wait = { text: waitText(method, op, (pending?.attempts ?? 0) + 1), until: 0 };
     changed();
     const reply = await api.mes(id(), method, body);
@@ -458,7 +452,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
     retryMes: operator => intervene('retry_mes', { operator }, async () => {
       const lock = batch.state.interlock, results = [];
       for (const t of batch.transactions.filter(t => t.state !== 'confirmed')) {
-        const reply = await api.mes(id(), t.method, { ...retryBody(batch.run, t), manual: true });
+        const reply = await api.mes(id(), t.method, { ...retryBody(batch.run.id, t), manual: true });
         results.push(reply.ok ? 'ok' : reply.code);
       }
       // 改排的新版 MES 還沒確認（被拒或沒回應）：用同一個 ID 再發布一次
@@ -469,11 +463,12 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
         results.push(out.outcome === 'ok' ? 'ok' : out.reply.code);
       }
       const op = lock.operation_id && revisionOf().operations.find(o => o.id === lock.operation_id);
-      const open = lock.call && op && !batch.transactions.some(t => t.event_id === `${id()}:${op.id}:${lock.call}`);
+      const open = lock.call && lock.call !== 'get_dispatch' && op
+        && !batch.transactions.some(t => t.event_id === trackingId(id(), op.id, lock.call));
       if (lock.call === 'get_dispatch' && op && !batch.state.operations[op.id].recognitions.length) {
         const got = await read(op, 1, op.start, { operator }, { manual: true });
         results.push(got?.failed ? got.reply.code : got?.held ? 'capture_lost' : 'ok');
-      } else if (open && lock.call !== 'get_dispatch') {
+      } else if (open) {
         const reply = await api.mes(id(), lock.call, { operation_id: op.id, manual: true });
         results.push(reply.ok ? 'ok' : reply.code);
       }
@@ -526,7 +521,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
       const op = old.run.revisions[0].operations.filter(o => o.piece === piece).sort((a, b) => a.start - b.start)[0];
       const seen = old.state.operations[op.id].recognitions, last = seen.at(-1);
       const mineBefore = current && await api.get(current);
-      const recognitionReply = await api.event(runId, { event_id: `${runId}:${op.id}:recognition:${seen.length + 1}`,
+      const recognitionReply = await api.event(runId, { event_id: recognitionId(runId, op.id, seen.length + 1),
         production_run_id: runId, order_id: old.run.orderId, schedule_revision: old.state.revision, type: 'recognition.completed',
         sim_tick: op.start, operation_id: op.id, attempt: seen.length + 1, station: op.station, step: op.step,
         expected_piece: op.piece, reading: last?.reading ?? null, result: last?.result ?? 'match' });

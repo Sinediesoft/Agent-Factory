@@ -3,13 +3,13 @@
 //   foldRun(run, events) 事件依 seq 摺疊成批次狀態。重新整理、回看、歷史批次都用它，不另存一份狀態
 //   nextAction(run, state) 批次下一步要做什麼：讀值、送報工、停線或結束。驅動端（P3-3）只負責照做、呼叫 MES、記事件
 //
-// 事件 ID 是決定性的，重送與重整後補送都用同一個 ID，批次帳與 MES 依它去重：
-//   辨識 {批次}:{工序}:recognition:{第幾次}、報工 {批次}:{工序}:track_in|track_out，其餘 {批次}:{種類}:{seq}。
-// ID 不含排程版本：改排前送出、改排後才回來的進站不會變成第二筆。
+// 事件 ID 由 domain/event-ids.js 統一建立，批次帳與 MES 依它去重。
+// 派工 ID 含版號，進出站 ID 跨改排保持不變。
 //
 // 只算當前批次（訂單＋production_run_id）的事件，而且事件帶的排程版本要是它入帳當時生效的那一版；
 // 前批、舊版與重複的只計數，供呼叫端核對原交易。改排前合法入帳的實績在改排後照算（CR-01）。
 
+import { recognitionId, scheduleId, sequenceId, trackingId } from './domain/event-ids.js';
 import { ROUTING } from './config.js';
 
 export const DEFAULT_SETTINGS = Object.freeze({
@@ -51,16 +51,16 @@ export const isolatedIn = (run, state) => new Set((inEffect(run, state).isolate 
 // 工序屬於哪件：隔離後取消的工序不在新版裡，從各版找
 const pieceOf = (run, id) => run.revisions.flatMap(r => r.operations).find(o => o.id === id)?.piece;
 
-const NATURAL_KEY = {
-  'recognition.completed': e => `${e.operation_id}:recognition:${e.attempt}`,
-  'mes.track_in': e => `${e.operation_id}:track_in`,
-  'mes.track_out': e => `${e.operation_id}:track_out`,
-  'schedule.published': e => `schedule:${e.schedule_revision}`,
+const NATURAL_ID = {
+  'recognition.completed': (id, e) => recognitionId(id, e.operation_id, e.attempt),
+  'mes.track_in': (id, e) => trackingId(id, e.operation_id, 'track_in'),
+  'mes.track_out': (id, e) => trackingId(id, e.operation_id, 'track_out'),
+  'schedule.published': (id, e) => scheduleId(id, e.schedule_revision),
 };
 // fields 至少要有 sim_tick；工序事件另帶 operation_id（辨識再帶 attempt）
 export function makeEvent(run, seq, type, fields, now = new Date()) {
-  const key = NATURAL_KEY[type]?.(fields) ?? `${type}:${seq}`;
-  return { event_id: `${run.id}:${key}`, production_run_id: run.id, order_id: run.orderId,
+  const event_id = NATURAL_ID[type]?.(run.id, fields) ?? sequenceId(run.id, type, seq);
+  return { event_id, production_run_id: run.id, order_id: run.orderId,
     schedule_revision: current(run).revision, seq, type, occurred_at: now.toISOString(), ...fields };
 }
 
