@@ -1,6 +1,6 @@
 // 私有服務的本機演練環境（P7-2，P7-4 抽出共用）：真的 server/index.js ＋ 真的無畫面取像瀏覽器 ＋ 假 Hermes，資料放 out，
 // 不碰 .local/production。前面放一個代替 Tailscale Serve 的轉送（補登入帳號與網域），走的是跟 VPS 相同的存取檢查。
-//   openStage({ chrome, out, gl, port, connectCapture, dist, env, secret }) → { front, factory, requests, … }
+//   openStage({ chrome, out, gl, port, connectCapture, dist, env, secret }) → { front, factory, requests, hermesSeen, … }
 //     front：瀏覽器用的網址；factory：目前的服務（restart 後換新的）；quit／relaunch：關掉與重開取像瀏覽器
 //     env：另加的服務設定（例如改接真的 Mail-Agent、開履歷同步）；restart(env) 換設定重開，之後的重開沿用
 import { spawn } from 'node:child_process';
@@ -16,7 +16,17 @@ export async function until(what, ok, seconds = 60) {
   for (let i = 0; i < seconds * 20; i++) { if (await ok()) return; await sleep(50); }
   throw new Error(`等不到：${what}`);
 }
-const listen = (server, port = 0) => new Promise(done => server.listen(port, '127.0.0.1', () => done(`http://127.0.0.1:${server.address().port}`)));
+export const listen = (server, port = 0) => new Promise(done => server.listen(port, '127.0.0.1', () => done(`http://127.0.0.1:${server.address().port}`)));
+
+// 假 Hermes：只回佇列與空的對話清單，送訊息一律忙碌。seen 記下收到的每個請求與有沒有簽章
+export function fakeHermes(seen = []) {
+  return createServer((req, res) => {
+    seen.push({ method: req.method, path: req.url, signed: Boolean(req.headers['x-agent-signature'] && req.headers['x-agent-timestamp']) });
+    const at = req.url.replace('/factory', ''), body = at === '/queue' ? { mode: 'fifo' } : { conversations: [{ id: 'other', active_run: 'run-1' }], id: 'mine' };
+    res.writeHead(req.method === 'POST' && at === '/conversations' ? 201 : 200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(body));
+  });
+}
 
 // 旗標跟 deploy/capture.Dockerfile 相同（少了容器才需要的）。profile 是這個瀏覽器自己的資料夾
 export function launchChrome({ chrome, profile, port, gl = 'swiftshader', size = '1280,800' }) {
@@ -37,19 +47,14 @@ export async function openStage({ chrome: path, out, gl, port = 0, cdpPort = 933
   if (existsSync(out) && readdirSync(out).length) throw new Error(`${out} 不是空的`);
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, 'secret'), `${secret}\n`);
-  // 假 Hermes：只回佇列與空的對話清單，送訊息一律忙碌
-  const hermes = createServer((req, res) => {
-    const at = req.url.replace('/factory', ''), body = at === '/queue' ? { mode: 'fifo' } : { conversations: [{ id: 'other', active_run: 'run-1' }], id: 'mine' };
-    res.writeHead(req.method === 'POST' && at === '/conversations' ? 201 : 200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify(body));
-  });
+  const hermesSeen = [], hermes = fakeHermes(hermesSeen);
   const launch = () => launchChrome({ chrome: path, profile: join(out, 'chrome'), port: cdpPort, gl });
   const base = { FACTORY_HOST: HOST, FACTORY_OPERATORS: USER, FACTORY_DATA: join(out, 'data'), PORT: '0',
     HERMES_FACTORY_URL: await listen(hermes), HERMES_FACTORY_SECRET_FILE: join(out, 'secret'), FACTORY_CAPTURE_CDP: `http://127.0.0.1:${cdpPort}`, ...(dist && { FACTORY_DIST: resolve(dist) }), ...env };
   let config = readConfig(base);
   const start = () => startFactory(config, connectCapture && { connectCapture });
   const requests = [];
-  const stage = { requests, chrome: launch(), factory: null, front: null,
+  const stage = { requests, hermesSeen, chrome: launch(), factory: null, front: null,
     quit: () => quitChrome(stage.chrome),
     relaunch() { stage.chrome = launch(); },
     async restart(more) {
@@ -75,8 +80,16 @@ export async function openStage({ chrome: path, out, gl, port = 0, cdpPort = 933
     });
     call.on('error', () => res.destroy()); res.on('close', () => call.destroy()); req.pipe(call);
   });
-  stage.factory = await start();
-  stage.front = await listen(serve, port);
+  try {
+    stage.factory = await start();
+    stage.front = await listen(serve, port);
+  } catch (error) {
+    // 起到一半失敗也收掉已經開的取像瀏覽器與假 Hermes，不然瀏覽器會留著占住除錯埠
+    serve.close(); hermes.closeAllConnections(); hermes.close();
+    await stage.factory?.close();
+    await stage.quit();
+    throw error;
+  }
   await until('取像程序', () => stage.factory.capture.status().state === 'ready').catch(() => {});
   return stage;
 }
