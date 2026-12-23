@@ -11,7 +11,7 @@ import { readConfig } from '../server/config.js';
 import { startFactory } from '../server/index.js';
 import { BUSY } from '../src/hermes-server.js';
 import { presetScenario } from '../src/scenario-readings.js';
-import { input } from './production-harness.js';
+import { input, ledgerDisk } from './production-harness.js';
 
 const HOST = 'factory.example.ts.net', USER = 'operator@example.com', SECRET = 'private-test-secret';
 const OPERATOR = { host: HOST, 'tailscale-user-login': USER, origin: `https://${HOST}` };
@@ -222,6 +222,24 @@ test('a capture browser that is down makes the service not ready, and shots fail
   assert.equal((await send('GET', '/health/ready')).status, 503);
   assert.equal((await send('GET', '/health/live')).status, 200);
   assert.equal((await send('GET', '/production/runs')).status, 200);
+});
+
+test('a ledger write that fails, such as on a full disk, makes the service not ready and names the error until a write goes through', async t => {
+  // startFactory 在第一個 await 之前就開好批次帳，start 一呼叫就認得到它的連線
+  const disk = ledgerDisk(() => start(t, workspace(t))), { send } = await disk.value, body = input('SO-001');
+  const healthy = { ok: true, checks: { database: 'ok', volume: 'ok', vision: 'ready', capture: 'disabled' }, hermes: 'disabled' };
+  assert.deepEqual((await send('GET', '/health/ready')).json, healthy);
+  disk.fill();
+  assert.equal((await send('POST', '/production/runs', { body })).status, 409);
+  const ready = await send('GET', '/health/ready');
+  assert.equal(ready.status, 503);
+  assert.deepEqual([ready.json.ok, ready.json.checks.database, ready.json.checks.volume, ready.json.writeFailure.message],
+    [false, 'write_failed', 'ok', 'database or disk is full']);
+  assert.equal((await send('GET', '/health/live')).status, 200);
+
+  disk.free();
+  assert.equal((await send('POST', '/production/runs', { body })).status, 201);
+  assert.deepEqual((await send('GET', '/health/ready')).json, healthy);
 });
 
 test('SIGTERM cuts open streams, closes both databases and keeps the batch', async t => {

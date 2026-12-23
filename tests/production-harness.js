@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
 import { MockMes } from '../services/mes/mock-mes.js';
 import { ProductionLedger } from '../services/production/store.js';
 import { ORDERS } from '../src/config.js';
@@ -67,3 +68,19 @@ export async function frames(d, fake, { until = () => false, max = 20000, onFram
   throw new Error('批次沒有結束');
 }
 export const ended = d => () => FINAL.has(d.status()) || d.status() === 'stopped';
+
+// 讓批次帳寫到一半空間不足。頁數上限只對設定它的那條連線有效，所以在 open() 同步建帳時認出建 runs 表的連線。
+// 回 open() 的結果與 fill（檔案不能再長大，要新頁的寫入就空間不足）、free（還原上限）、inTransaction
+export function ledgerDisk(open) {
+  const exec = DatabaseSync.prototype.exec;
+  let db, value;
+  DatabaseSync.prototype.exec = function (sql) {
+    if (sql.includes('create table if not exists runs (')) db ??= this;
+    return exec.call(this, sql);
+  };
+  try { value = open(); } finally { DatabaseSync.prototype.exec = exec; }
+  const { max_page_count: max } = db.prepare('pragma max_page_count').get();
+  return { value, inTransaction: () => db.isTransaction,
+    fill: () => db.exec(`pragma max_page_count = ${db.prepare('pragma page_count').get().page_count}`),
+    free: () => db.exec(`pragma max_page_count = ${max}`) };
+}

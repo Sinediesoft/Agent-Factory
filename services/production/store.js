@@ -48,6 +48,8 @@ const CONFIRMS = { publish_schedule: 'schedule.published', track_in: 'mes.track_
 const READS = ['get_work_order', 'get_dispatch', 'get_genealogy'];
 
 const fail = (code, extra) => ({ ok: false, code, ...extra });
+// 寫入失敗在就緒檢查算多久：生產中 runner 每 2 秒重試，磁碟一直滿就一直更新；閒置沒有寫入就看不出來
+const WRITE_FAULT_MS = 60_000;
 const NEWEST = 'order by created_at desc, id desc'; // 歷史清單與最新批次共用：建立時間新的在前，同時建立的代號大的在前
 const ymd = date => [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(n => String(n).padStart(2, '0')).join('');
 
@@ -56,6 +58,8 @@ const ymd = date => [date.getFullYear(), date.getMonth() + 1, date.getDate()].ma
 /** @implements {Ledger} */
 export class ProductionLedger {
   #db; #mes; #adapter; #now; #leaseMs; #lastSyncAt = null; #listeners = new Set();
+  /** @type {{ at: number, message: string } | null} */
+  #writeFault = null;
 
   // mes：services/mes 的 Adapter；timeoutMs 是它的單次逾時，lease 比它多 leaseMarginMs，執行者當掉時別人才接得手
   /** @param {{ path?: string, mes?: any, adapter?: string, timeoutMs?: number, leaseMarginMs?: number, now?: () => number }} [options] */
@@ -181,6 +185,12 @@ export class ProductionLedger {
   status() {
     const { n } = this.#row(`select count(*) as n from transactions where state in ('pending', 'running')`);
     return { adapter: this.#adapter, lastSyncAt: this.#lastSyncAt, pending: n };
+  }
+
+  // 最近一次寫入失敗 { at, message }，給就緒檢查（server/index.js）。之後真的寫進東西就清掉
+  writeFailure() {
+    const fault = this.#writeFault;
+    return fault && this.#now() - fault.at < WRITE_FAULT_MS ? { at: iso(fault.at), message: fault.message } : null;
   }
 
   // 本機事件。body 是 makeEvent 的結果（seq、批次、訂單以批次帳為準）；schedule.revised 另帶 plan：
@@ -423,18 +433,24 @@ export class ProductionLedger {
   #row(sql, ...params) { return this.#db.prepare(sql).get(...params); }
 
   // 同步函式包成一筆 begin immediate 交易：共用同一個檔的連線也一次只有一個寫入者。
-  // 磁碟滿時 SQLite 會自己回復整筆交易，這時再 rollback 會丟 cannot rollback，把空間不足蓋掉
+  // 磁碟滿時 SQLite 會自己回復整筆交易，這時再 rollback 會丟 cannot rollback，把空間不足蓋掉。
+  // 沒寫東西的交易在磁碟滿時照樣成功，所以要有列真的寫進去才算恢復
   #transaction(fn) {
-    this.#db.exec('begin immediate');
+    const before = this.#changes();
     try {
+      this.#db.exec('begin immediate');
       const result = fn();
       this.#db.exec('commit');
+      if (this.#changes() > before) this.#writeFault = null;
       return result;
     } catch (error) {
       if (this.#db.isTransaction) this.#db.exec('rollback');
+      this.#writeFault = { at: this.#now(), message: error.message };
       throw error;
     }
   }
+
+  #changes() { return this.#row('select total_changes() as n').n; }
 }
 
 const digestOf = input => createHash('sha256').update(JSON.stringify(input)).digest('hex');

@@ -2,7 +2,7 @@
 // 路由與初始化跟 dev server 共用（src/*-server.js），差別只有：不收測試注入、不能切 Hermes 佇列、全站一次一個 AI 任務。
 //   node server/index.js        設定見 config.js；部署見 deploy/
 //   GET /health/live            程序活著
-//   GET /health/ready           資料庫、資料卷、Vision 與取像程序；Hermes 沒設定只標示，不影響就緒
+//   GET /health/ready           資料庫（含批次帳最近有沒有寫入失敗）、資料卷、Vision 與取像程序；Hermes 沒設定只標示，不影響就緒
 import { accessSync, constants } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
@@ -39,9 +39,12 @@ export async function startFactory(config, { log = console, connectCapture = cre
   function ready() {
     const checks = { database: 'ok', volume: 'ok', vision: decoder, capture: capture?.status().state ?? 'disabled' };
     try { production.ledger.status(); } catch { checks.database = 'failed'; }
+    // 讀得到、卷可寫，寫入照樣可能失敗（磁碟滿、配額用完），所以也看批次帳最近的寫入
+    const writeFailure = production.ledger.writeFailure();
+    if (writeFailure && checks.database === 'ok') checks.database = 'write_failed';
     try { accessSync(config.data, constants.W_OK); } catch { checks.volume = 'failed'; }
     const ok = checks.database === 'ok' && checks.volume === 'ok' && decoder === 'ready' && ['ready', 'disabled'].includes(checks.capture);
-    return { ok, checks, hermes: config.hermes.url ? 'configured' : 'disabled' };
+    return { ok, checks, ...(writeFailure && { writeFailure }), hermes: config.hermes.url ? 'configured' : 'disabled' };
   }
   const health = (req, res, next) => {
     const path = req.url.split('?', 1)[0];

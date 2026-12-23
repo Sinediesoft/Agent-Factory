@@ -342,4 +342,12 @@ git diff <PREV> <NEW> -- services/production/ services/mes/mock-mes.js services/
 | 磁碟塞滿 | 批次帳先寫不進去。塞滿 20 秒內事件 0 筆增加，服務沒當掉；騰出空間後同一批自己做完，兩庫完整、圖檔不缺 | 截圖先寫不進去，讀不到三次後停線；重新辨識一致後恢復並做完 |
 | 唯讀卷 | 起不來（`unable to open database file`），資料不變 | 同左 |
 
-**磁碟塞滿時要注意**　哪個寫入先碰到空間不足有先後競爭。P7 是截圖先失敗，畫面會停線。P8-6 兩次都是批次帳先失敗：畫面看起來還在跑，但整批不推進。此時服務記錄每 2 秒寫一行 `批次帳失敗：cannot rollback - no transaction is active`，原本的空間不足錯誤被蓋掉了。`/health/ready` 也照樣回 `database ok`、`volume ok`。所以批次卡住、記錄一直出現這行時，先看主機剩餘空間。
+**磁碟塞滿時要注意**　哪個寫入先碰到空間不足有先後競爭。P7 是截圖先失敗，畫面會停線。P8-6 兩次都是批次帳先失敗：畫面看起來還在跑，但整批不推進。
+
+- 服務記錄每 2 秒寫一行 `批次帳失敗：database or disk is full`。訊息依原因不同，例如配額用完可能是 `disk I/O error`。
+- `/health/ready` 回 503：`checks.database` 是 `write_failed`，`writeFailure` 帶最後一次失敗的時間與訊息。資料卷變唯讀時 `checks.volume` 也是 `failed`。
+- 騰出空間、下一筆寫進去後，就緒馬上回到 200，同一批自己接著做。
+- 就緒只算最近 60 秒內的寫入失敗。生產中服務每 2 秒重試，磁碟一直滿就一直是 503。批次停著、沒有寫入時看不出來，最後一次失敗過 60 秒後就緒會回到 200，這時要另看主機剩餘空間（回退條件是可用磁碟低於 15%）。
+- `/health/live` 與 Docker 的健康檢查不看寫入，容器不會因為磁碟滿而重啟。
+
+修正前的版本（`fefb8e9` 及更早，含 P7 的 `e2fcf90`）沒有這些：記錄寫的是 `批次帳失敗：cannot rollback - no transaction is active`，原本的空間不足被蓋掉，就緒照樣回 `database ok`、`volume ok`。在舊版看到批次卡住、記錄一直出現這行時，先看主機剩餘空間。
