@@ -15,7 +15,7 @@ import { machiningCycle, machiningFrame, wheelOnStock, edmDischarging, edmSurfac
 
 import { frontStation, poseFrontRobot, poseMachineDoor, gripOffset, frontFixture, fixturePosition, stationPoint } from './cnc-front-transfer.js';
 
-import {armPose,toolSeat,storeSlot,robotTrial} from './robot-motion.js';
+import {armPose,toolSeat,storeSlot} from './robot-motion.js';
 
 import { wireLayoutKey, moduleBase, sockets, dockPlacement } from './wire-layout.js';
 import { catalog, commitModule, defaultResources, factoryLayoutKey, groupOf, unitLabel } from './factory-layout.js';
@@ -25,6 +25,7 @@ import { discardDraft, draftChanges, editDraft, planKey, restorePlan, runLayout,
 import { SHOWCASE_SCRIPTS, createShowcase, planningMessage } from './changeover.js';
 import { createPlanApply } from './application/plan-apply.js';
 import { createResourceCache } from './scene/resource-cache.js';
+import { createBatchRuns, indexRun, sceneSource } from './scene/scene-data.js';
 import { planTimes } from './hermes-timing.js';
 import { planId } from './plan-options.js';
 import { mountShowcasePanel } from './showcase-panel.js';
@@ -39,7 +40,7 @@ import { mountResourcePanel } from './resource-panel.js';
 import { createControl, tabHolder } from './control.js';
 import { FINAL, LIVE, createProductionDriver, productionClient } from './production-driver.js';
 import { createRemoteProduction } from './remote-production.js';
-import { operationsOf, routingOf } from './production-run.js';
+import { operationsOf } from './production-run.js';
 import { mountWorkOrderPanel } from './work-order-panel.js';
 import { PRESETS, missingTargets, presetScenario, textureFor } from './scenario-readings.js';
 import { prepareZXingModule, writeBarcode } from 'zxing-wasm/writer';
@@ -68,15 +69,6 @@ const runText={ready:'排程就緒',running:'模擬回放中',paused:'回放已�
 const armStatusText={offline:'未接軌',idle:'待機',accepted:'已接單',executing:'執行中',travel:'行進中',branch:'進出支軌',turntable:'轉盤定位',action:'取放料',tool:'換爪',wait:'等候'};
 let workspace=null;
 const modelUrl = name => `${import.meta.env.BASE_URL}models/${name}.glb`;
-function indexRun(run) {
-  const processSpans=Object.fromEntries(Object.keys(run.config.stations).map(id=>
-    [id,run.spans.filter(span=>span.category==='process'&&span.station===id)]));
-  const rotors=run.config.railNetwork?run.config.layoutRails.filter(r=>r.rotor).map(r=>r.id):run.config.branchOrder;
-  const turntableSpans=Object.fromEntries(rotors.map(id=>
-    [id,run.spans.filter(span=>span.category==='turntable'&&span.resources.includes('turntable:'+id))]));
-  const armTrials=Object.fromEntries(Object.keys(run.config.armStart).map(id=>[id,robotTrial(run,id)]));
-  return {processSpans,turntableSpans,armTrials};
-}
 function readLayout(key){try{return localStorage.getItem(key);}catch{return null;}}
 // 草稿與正式布局（plan-state.js）。live 是正式布局的時刻表：回放、甘特圖與完工時間都讀它。
 // 場景畫的是草稿：layout、config、sim 跟著草稿。草稿有未套用的改動時 sim 是草稿試算，回放鎖住。
@@ -115,36 +107,20 @@ const production=!productionApi?null:!LOCAL_DRIVER?createRemoteProduction({api:p
 let sceneBatch=null; // 3D 正在播的批次代號；null 時播草稿試算或正式布局的預排
 let productionBar=null,visionPip=null,workOrderPanel=null;
 let editMode=false;
-// 批次不存時刻表（D4）：用快照的布局重跑，第 2 版起帶那一版累計的隔離（P3-6）。
-// 程式改過、算出的工序跟批次不同時，畫面註明以紀錄為準
-// 重跑的結果放快取（P8-1C）：使用中的版本不淘汰，閒置的操作頁留 4 份、取像頁換批後不留，沒命中再從快照重跑
+// 批次的時刻表從快照重跑（scene/scene-data.js），結果放快取：閒置的操作頁留 4 份、取像頁換批後不留
 let viewedRun=null; // 回看的舊批（看板與甘特圖），null 是目前批次
 let ganttRevision=null; // 甘特圖切回看的舊版（{ run, revision }），null 是生效中的版本
 // 使用中的版本：目前批次的生效版與初版（辨識相機綁初版的布局）、回看的批次、甘特圖正在看的舊版
-function batchRunsInUse(){
-  const keys=new Set(),current=production?.batch;
-  if(current)keys.add(`${current.run.id}:${current.state.revision}`).add(`${current.run.id}:1`);
-  if(viewedRun)keys.add(`${viewedRun.run.id}:${viewedRun.state.revision}`);
-  if(ganttRevision)keys.add(`${ganttRevision.run}:${ganttRevision.revision}`);
-  return keys;
-}
-const batchRuns=createResourceCache({limit:CAPTURE_PAGE?0:4,pinned:key=>batchRunsInUse().has(key),build(key,{run,revision}){
-  const r=run.revisions.find(x=>x.revision===revision);
-  const out=runLayout(run.layout,run.orderId,run.resources,{routing:routingOf(run),isolate:r.isolate??[]});
-  const same=Boolean(out.run.stats)&&JSON.stringify(operationsOf(out.run))===JSON.stringify(r.operations);
-  return {...out,recomputed:!same};
+const batchRun=createBatchRuns({limit:CAPTURE_PAGE?0:4,inUse(){
+  const current=production?.batch;
+  return [...current?[[current.run.id,current.state.revision],[current.run.id,1]]:[],
+    ...viewedRun?[[viewedRun.run.id,viewedRun.state.revision]]:[],...ganttRevision?[[ganttRevision.run,ganttRevision.revision]]:[]];
 }});
-function batchRun(run,revision){return batchRuns.get(`${run.id}:${revision}`,{run,revision});}
 const liveRevision=()=>production.batch.state.revision;
-// 生產與停線時一定播批次；完成或終止後回看，草稿有改動或在編輯時改看草稿
-function sceneSource(){
-  const batch=production?.batch,status=batch?.state.status;
-  if(!batch?.run.layout)return null;
-  return LIVE.has(status)||(FINAL.has(status)&&!changes.length&&!editMode)?batch.run.id:null;
-}
+const shownBatch=()=>sceneSource(production?.batch,{dirty:changes.length>0,editing:editMode});
 function showDraft(){
   layout=plan.draft.layout;changes=draftChanges(plan);
-  sceneBatch=sceneSource();
+  sceneBatch=shownBatch();
   if(sceneBatch){preview=batchRun(production.batch.run,liveRevision());layout=production.batch.run.layout;}
   else preview=changes.length?runLayout(layout,plan.draft.orderId,plan.draft.resources):live;
   ({config}=preview);sim=preview.run;
@@ -1336,7 +1312,7 @@ function setEditMode(on){
   moduleEditor.setActive(on);
   if(on&&globalButton.getAttribute('aria-pressed')!=='true')enterGlobalView();
   // 回看中按編輯：3D 從批次換回正式布局與草稿
-  if(production&&sceneSource()!==sceneBatch)redraw();
+  if(production&&shownBatch()!==sceneBatch)redraw();
 }
 editButton.addEventListener('click',()=>setEditMode(!editMode));
 function redraw(focusId=trialPicker.value){
@@ -1642,7 +1618,7 @@ syncShowcaseControls();
   showcasePanel.render();
 }
 
-// 正式批次（P3-3）：驅動端每次狀態變了就來這裡。3D 要不要換成播批次（開始生產、停線、完成後回看）由 sceneSource 決定，
+// 正式批次（P3-3）：驅動端每次狀態變了就來這裡。3D 要不要換成播批次（開始生產、停線、完成後回看）由 sceneSource（scene/scene-data.js）決定，
 // 換了才重畫；重畫只換場景，不碰批次的時鐘（CR-08）
 productionBar=mountProductionBar({production,canCreate:()=>planApply.createBlock(live),create:()=>createBatch(false),reviewing:()=>Boolean(sceneBatch),
   control,onTake:()=>control.take(),onPick:pickHistory,scenarios:SERVICES&&!DEV?()=>[]:scenarioOptions,scenario:()=>scenarioName,onScenario:pickScenario});
@@ -1697,7 +1673,7 @@ function syncProduction(){
   const received=performance.now(),batch=production.batch,signature=viewSignature(batch);
   if(production.locked()&&editMode){moduleEditor.cancel();setEditMode(false);}
   if(modelsReady)editButton.disabled=production.locked();
-  const next=sceneSource(),shown=next&&batchRun(production.batch.run,liveRevision()).run;
+  const next=shownBatch(),shown=next&&batchRun(production.batch.run,liveRevision()).run;
   if(next!==sceneBatch||(next&&sim!==shown))redraw();
   else{syncPlaybackControls();updateDraftBar();}
   if(signature!==boardSignature){
