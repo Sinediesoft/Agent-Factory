@@ -14,12 +14,10 @@ import { ORDERS } from './config.js';
 import { factoryConfig } from './factory-layout.js';
 import { PlaybackClock } from './playback.js';
 import { reschedule } from './reschedule.js';
-import { dispositions, isolatedIn, nextAction, routingOf } from './production-run.js';
+import { FINAL, LIVE, dispositions, isolatedIn, nextAction, routingOf } from './production-run.js';
 import { judge } from './recognition.js';
 import { injectionsAt, readingFor } from './scenario-readings.js';
 
-export const LIVE = new Set(['running', 'stopped']);
-export const FINAL = new Set(['completed', 'terminated']);
 const CALL_TEXT = { get_dispatch: '派工查詢', track_in: '進站確認', track_out: '出站確認', publish_schedule: '派工發布' };
 // 結果未知、晚點用同一個 ID 再送就好的回覆；其他拒絕代表這一步現在做不了
 const UNKNOWN = new Set(['timeout', 'unavailable', 'unauthorized', 'not_final', 'offline', 'in_flight', 'retry_later', 'bad_response']);

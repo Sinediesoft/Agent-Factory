@@ -71,7 +71,9 @@ export function belongs(run, event) {
 }
 
 const RESULTS = ['match', 'mismatch', 'unreadable', 'low_confidence'];
-const FINAL = new Set(['completed', 'terminated']);
+// 批次狀態：生產中或停線是 LIVE，完成或終止是 FINAL（終態）
+export const LIVE = new Set(['running', 'stopped']);
+export const FINAL = new Set(['completed', 'terminated']);
 const RECOGNITION_STOP = new Set(['mismatch', 'unconfirmed']);
 export const MES_STOP = new Set(['mes_failed', 'mes_rejected']);
 

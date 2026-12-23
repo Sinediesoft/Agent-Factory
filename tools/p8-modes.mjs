@@ -313,7 +313,7 @@ const RUNNERS = {
     const env = { ...childEnv(out), HERMES_FACTORY_URL: await listen(hermes), HERMES_FACTORY_SECRET: 'p8-modes-secret' };
     const vite = spawn(process.execPath, [VITE, '--host', '127.0.0.1', '--port', String(PORTS.vite), '--strictPort'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
     kids.add(vite);
-    let log = '', wrote = false; vite.stdout.on('data', c => { log += c; }); vite.stderr.on('data', c => { log += c; });
+    let log = '', wrote; vite.stdout.on('data', c => { log += c; }); vite.stderr.on('data', c => { log += c; });
     const origin = `http://127.0.0.1:${PORTS.vite}`;
     try {
       const up = await until('Vite', () => fetch(`${origin}/`).then(r => r.ok).catch(() => false), 60).then(() => true, () => false);

@@ -4,8 +4,8 @@
 //   開發版的唯讀分頁：批次由握有控制權的分頁推進，時鐘停在最後一筆入帳的關卡
 // 開始與停線處置是送到 /production/commands 的指令，要有控制權。回看（跳時、播放）只動這個分頁的時鐘。
 import { PlaybackClock } from './playback.js';
-import { FINAL, LIVE, gateStatuses } from './production-driver.js';
-import { dispositions, nextAction } from './production-run.js';
+import { gateStatuses } from './production-driver.js';
+import { FINAL, LIVE, dispositions, nextAction } from './production-run.js';
 
 export const POLL_MS = 250;
 const DRIFT_MS = 1000; // 推算比伺服器快超過這麼久就拉回來

@@ -48,7 +48,9 @@ export function createCapture({ cdp, page, log, shotTimeoutMs = SHOT_TIMEOUT_MS 
   const stopped = new AbortController(), wanted = new URL(page);
   // 同一台主機的取像頁都算（只有埠號可以不同）：別台主機的服務共用這個瀏覽器時不關它的頁
   const samePage = url => URL.canParse(url) && ['hostname', 'pathname', 'search'].every(k => new URL(url)[k] === wanted[k]);
-  let current = null, state = 'connecting', error = null, shots = 0, queue = Promise.resolve();
+  let current = null, error = null, shots = 0;
+  let state = 'connecting';
+  let queue = Promise.resolve();
 
   async function connect() {
     const res = await fetch(new URL('/json/version', cdp), { signal: AbortSignal.timeout(5000) })

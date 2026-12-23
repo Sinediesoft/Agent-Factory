@@ -11,8 +11,7 @@
 // 重新整理後先查帳，查不到不套用也不建批（跨重整保存另案評估）。核對中不建批。
 import { batchInput } from '../plan-approval.js';
 import { applyDraft, runLayout } from '../plan-state.js';
-import { FINAL } from '../production-driver.js';
-import { operationsOf } from '../production-run.js';
+import { FINAL, operationsOf } from '../production-run.js';
 import { presetScenario } from '../scenario-readings.js';
 
 /**

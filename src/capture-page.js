@@ -6,14 +6,15 @@
 //   shoot({ view, operationId, attempt, tick })  回 { png: base64, timing }，照 view 的版次與換件狀態拍
 import { restorePlan, runLayout } from './plan-state.js';
 import { stateAt } from './playback.js';
-import { FINAL, gateStatuses } from './production-driver.js';
+import { gateStatuses } from './production-driver.js';
+import { FINAL } from './production-run.js';
 import { createSceneCapture } from './scene/capture.js';
 import { createFactoryScene } from './scene/factory-scene.js';
 import { PLAIN_VIEW, createBatchRuns, indexRun, sceneSource } from './scene/scene-data.js';
 
 const base64 = blob => new Promise((resolve, reject) => {
   const reader = new FileReader();
-  reader.onload = () => resolve(reader.result.slice(reader.result.indexOf(',') + 1));
+  reader.onload = () => { const url = reader.result; resolve(url.slice(url.indexOf(',') + 1)); };
   reader.onerror = () => reject(reader.error);
   reader.readAsDataURL(blob);
 });

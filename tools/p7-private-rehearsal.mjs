@@ -16,7 +16,7 @@ import { batchInput } from '../src/plan-approval.js';
 import { restorePlan, runLayout } from '../src/plan-state.js';
 import { createControl } from '../src/control.js';
 import { productionClient } from '../src/production-client.js';
-import { FINAL } from '../src/production-driver.js';
+import { FINAL } from '../src/production-run.js';
 import { BASELINE } from '../src/scenario-readings.js';
 import { inspectCapture, openStage, until } from './private-stage.mjs';
 

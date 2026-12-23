@@ -51,7 +51,7 @@ const NEWEST = 'order by created_at desc, id desc'; // 歷史清單與最新批�
 const ymd = date => [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(n => String(n).padStart(2, '0')).join('');
 
 export class ProductionLedger {
-  #db; #mes; #adapter; #now; #timeoutMs; #leaseMs; #lastSyncAt = null; #listeners = new Set();
+  #db; #mes; #adapter; #now; #leaseMs; #lastSyncAt = null; #listeners = new Set();
 
   // mes：services/mes 的 Adapter；timeoutMs 是它的單次逾時，lease 比它多 leaseMarginMs，執行者當掉時別人才接得手
   constructor({ path = ':memory:', mes, adapter = 'mock', timeoutMs = DEFAULT_SETTINGS.mes.timeoutMs, leaseMarginMs = 1000,
@@ -62,7 +62,6 @@ export class ProductionLedger {
     this.#mes = mes;
     this.#adapter = adapter;
     this.#now = now;
-    this.#timeoutMs = timeoutMs;
     this.#leaseMs = timeoutMs + leaseMarginMs;
   }
 

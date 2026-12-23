@@ -109,7 +109,7 @@ export function createCaptureRig({ THREE, renderer, scene, scale = () => 1 }) {
 
 // 驅動端的 reader（production-driver.js）：capture 給這一次的 PNG，送 Vision 服務讀值。
 // 失敗丟例外，驅動端記成讀不到；roundTrip 是上傳到回應的毫秒（含伺服器解碼）
-export function visionReader({ capture, base = '/vision', fetch: fetchFn = (...args) => fetch(...args) }) {
+export function visionReader({ capture, base = '/vision', fetch: fetchFn = (input, init) => fetch(input, init) }) {
   return async request => {
     const { png, timing } = await capture(request);
     const query = new URLSearchParams({ run: request.run.id, operation: request.operation.id, attempt: String(request.attempt) });

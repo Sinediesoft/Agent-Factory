@@ -14,7 +14,7 @@ import { DEFAULT_SETTINGS, makeEvent, nextAction } from '../src/production-run.j
 import { productionRoutes } from '../src/production-server.js';
 import { judge } from '../src/recognition.js';
 import { BASELINE, readingFor } from '../src/scenario-readings.js';
-import { input, simOf } from './production-harness.js';
+import { input } from './production-harness.js';
 
 const TIMEOUT = 60; // MockMes 單次逾時（毫秒）
 const START = Date.parse('2026-12-19T02:00:00Z');

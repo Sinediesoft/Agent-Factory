@@ -1,7 +1,6 @@
 // 3D 要播的資料（P8-2B）：播哪一批、批次某一版的時刻表、動畫要的索引、要看的範圍。純資料，不碰 DOM 與 Three.js，操作頁與取像頁共用。
 import { runLayout } from '../plan-state.js';
-import { FINAL, LIVE } from '../production-driver.js';
-import { operationsOf, routingOf } from '../production-run.js';
+import { FINAL, LIVE, operationsOf, routingOf } from '../production-run.js';
 import { robotTrial } from '../robot-motion.js';
 import { createResourceCache } from './resource-cache.js';
 

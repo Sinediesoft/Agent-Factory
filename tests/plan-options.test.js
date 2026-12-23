@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runTool } from '../src/agent-tools.js';
-import { defaultResources, restoreFactoryLayout } from '../src/factory-layout.js';
+import { defaultResources } from '../src/factory-layout.js';
 import { pickOption, purchaseLines } from '../src/plan-options.js';
 import { editDraft, restorePlan } from '../src/plan-state.js';
 

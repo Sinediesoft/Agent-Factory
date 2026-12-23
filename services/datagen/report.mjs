@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { decodePng, encodePng } from '../vision/png.js';
+import { encodePng } from '../vision/png.js';
 import { DEFAULT_THRESHOLDS } from '../../src/recognition.js';
 import { ROOT, sha256 } from './freeze.mjs';
 import { PHOTOS, summarize } from './photos.mjs';

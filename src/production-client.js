@@ -6,7 +6,7 @@
 // 網路斷了回 { ok: false, code: 'offline' }、回的不是 JSON 回 bad_response，都不丟例外。
 
 // 寫入要帶控制權編號，所以瀏覽器給的 fetch 是 control.js 包過的
-export function productionClient({ base = '/production', fetch: fetchFn = (...args) => fetch(...args) } = {}) {
+export function productionClient({ base = '/production', fetch: fetchFn = (input, init) => fetch(input, init) } = {}) {
   const call = async (method, path, body) => {
     try {
       const res = await fetchFn(base + path, { method, body: body && JSON.stringify(body),

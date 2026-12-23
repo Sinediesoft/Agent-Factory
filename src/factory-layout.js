@@ -1,5 +1,5 @@
 import {DEMO,ORDERS,demoPrices,factoryFloor,ROUTING} from './config.js';
-import {fixedEquipment,loadingLane,moduleBase,nearestSide,overlaps,railCrosses,restoreWireLayout,wireBounds} from './wire-layout.js';
+import {fixedEquipment,loadingLane,nearestSide,overlaps,railCrosses,restoreWireLayout,wireBounds} from './wire-layout.js';
 import {at,dist,initialRails,placedRail,pointKey,quarter,railLegs,railShapes,rotate,yawOf} from './rail-modules.js';
 import {buildRailNetwork} from './rail-network.js';
 

@@ -30,7 +30,9 @@ export function createRunner({ ledger, capture, vision, log, now = Date.now, tic
       return fail('internal', error.message);
     }
   };
-  const api = Object.fromEntries(Object.entries(ledgerClient(ledger)).map(([name, call]) => [name, guarded(call)]));
+  const direct = ledgerClient(ledger);
+  const api = { latest: guarded(direct.latest), get: guarded(direct.get), create: guarded(direct.create),
+    event: guarded(direct.event), mes: guarded(direct.mes) };
 
   const cameraReady = () => capture?.status().state === 'ready';
   const cameraProblem = () => capture ? `取像程序沒有就緒：${capture.status().error ?? '連線中'}` : '沒有設定取像程序';
