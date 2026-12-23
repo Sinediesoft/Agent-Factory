@@ -20,8 +20,9 @@ import { createLayoutPreview, kindColors, kindLabels } from './layout-preview.js
 import { discardDraft, draftChanges, editDraft, planKey, restorePlan, runLayout, switchOrder } from './plan-state.js';
 import { SHOWCASE_SCRIPTS, createShowcase, planningMessage } from './changeover.js';
 import { createPlanApply } from './application/plan-apply.js';
-import { createBatchRuns, indexRun, sceneSource } from './scene/scene-data.js';
-import { PLAIN_VIEW, createFactoryScene } from './scene/factory-scene.js';
+import { PLAIN_VIEW, createBatchRuns, indexRun, sceneSource } from './scene/scene-data.js';
+import { createFactoryScene } from './scene/factory-scene.js';
+import { createSceneCapture } from './scene/capture.js';
 import { createViewCamera } from './scene/view-camera.js';
 import { planTimes } from './hermes-timing.js';
 import { planId } from './plan-options.js';
@@ -38,8 +39,7 @@ import { FINAL, LIVE, createProductionDriver, productionClient } from './product
 import { createRemoteProduction } from './remote-production.js';
 import { operationsOf } from './production-run.js';
 import { mountWorkOrderPanel } from './work-order-panel.js';
-import { PRESETS, missingTargets, presetScenario, textureFor } from './scenario-readings.js';
-import { markOf } from './workpiece-marking.js';
+import { PRESETS, missingTargets, presetScenario } from './scenario-readings.js';
 import { visionReader } from './vision-capture.js';
 import { mountVisionPip, overlayModel } from './vision-overlay.js';
 import { mountProductionBar } from './production-bar.js';
@@ -93,10 +93,10 @@ const LOCAL_DRIVER=CAPTURE_PAGE||(DEV&&control?.held);
 if(DEV)control?.subscribe(({flipped})=>{if(flipped)location.reload();});
 else control?.subscribe(()=>{productionBar?.render();stopPanel?.render();updateDraftBar();});
 const productionApi=!SERVICES?null:CAPTURE_PAGE?captureSource:productionClient({fetch:control.fetch});
-// 讀值從辨識相機截圖讀出來（P4-3）：captureGate 拍、Vision 服務讀；批次開起來時綁相機並試拍（D7）
+// 讀值從辨識相機截圖讀出來（P4-3）：sceneCapture 拍、Vision 服務讀；批次開起來時綁相機並試拍（D7）
 const production=!productionApi?null:!LOCAL_DRIVER?createRemoteProduction({api:productionApi,control,onChange:()=>syncProduction()})
   :createProductionDriver({api:productionApi,onChange:()=>syncProduction(),
-    reader:visionReader({capture:request=>captureGate(request),fetch:control?.fetch}),prepare:run=>bindCaptureRig(run)});
+    reader:visionReader({capture:request=>sceneCapture.shoot(request),fetch:control?.fetch}),prepare:run=>sceneCapture.bind(batchRun(run,1).config.stations)});
 let sceneBatch=null; // 3D 正在播的批次代號；null 時播草稿試算或正式布局的預排
 let productionBar=null,visionPip=null,workOrderPanel=null;
 let editMode=false;
@@ -234,7 +234,7 @@ function monitorOverlayText(){
     ?'模擬機外監視 · 點擊機台物件看機內 · 非實際攝影機'
     :'模擬監視畫面 · 非實際攝影機';
 }
-// 3D 場景要藏哪些東西（scene/factory-scene.js 的 SceneView）：上下料試播、機內監視、機外監視，其他是一般場景
+// 3D 場景要藏哪些東西（scene/scene-data.js 的 SceneView）：上下料試播、機內監視、機外監視，其他是一般場景
 function sceneView(){
   if(shellTrialView)return {kind:'trial',station:shellStationId,piece:trialPieceId};
   if(!monitorMode)return PLAIN_VIEW;
@@ -417,40 +417,11 @@ scene3d.load(()=>{
     ?monitorOverlayText():'Blender 3D · 點擊機台物件看機內 · 拖曳旋轉 · 滾輪縮放';
 }).catch(error=>{sceneLoaded.resolve();moduleEditor.unavailable();console.error('Blender model load failed',error);
   document.querySelector('.scene-overlay span:first-child').textContent='3D 模型載入失敗，顯示簡化備援模型';});
-// 辨識相機（P4-3，D3、D7）：每台機台一個，夾具正上方往下拍，離屏渲染不動主畫面。
-// 模型與 CNC 外殼載完才綁（截圖要跟實際機台一樣），綁的是這一批快照的布局
+// 辨識截圖（scene/capture.js）：拍的是一般場景，拍完還原成使用者正在看的畫面與標籤。
+// 模型與 CNC 外殼載完才綁相機（截圖要跟實際機台一樣），綁的是這一批快照的布局
 const sceneLoaded=Promise.withResolvers();
-async function bindCaptureRig(run){
-  await sceneLoaded.promise;
-  return inCaptureView(sceneState(),()=>scene3d.rig.bind(batchRun(run,1).config.stations));
-}
-// 辨識相機拍的是實際的場景，不是使用者正在看的畫面：機內監視會藏別台機台與工件、剖開機殼，
-// 機外監視藏別區，上下料試播藏別台。拍的當下切回一般場景，拍完馬上回到使用者的畫面
-function inCaptureView(state,shoot){
-  const view={monitorMode,shellTrialView};
-  monitorMode=false;shellTrialView=false;
-  try{applyMonitorCutaway();updateScene(state);return shoot();}
-  finally{({monitorMode,shellTrialView}=view);applyMonitorCutaway();updateScene(sceneState());}
-}
-// 一次辨識截圖：3D 設到關卡那個 tick（工件在夾具上），那件貼上這一次的標記，拍完馬上還原
-async function captureGate({run,operation,attempt,tick,replaced}){
-  const look=textureFor(run.scenario,operation,{attempt,replaced}),mark=markOf({recipeCode:run.recipeCode,date:run.date,...look});
-  // 等貼圖到拍完之間，這張貼圖算使用中，不會被淘汰
-  let shot;
-  try{
-    const texture=await scene3d.marks.hold(mark);
-    if(!texture)throw new Error('工件標記貼圖產生失敗');
-    if(sceneBatch!==run.id)throw new Error(`3D 沒有在播批次 ${run.id}`);
-    shot=inCaptureView(sceneState(tick),()=>{
-      const mesh=scene3d.workpiece(operation.piece),top=mesh.material[2],before={visible:mesh.visible,map:top.map};
-      // 還沒貼過圖的頂面換上貼圖要重編著色器（needsUpdate），還原時也一樣
-      mesh.visible=true;top.map=texture;top.needsUpdate=!before.map;
-      try{return scene3d.rig.shoot(operation.station);}
-      finally{mesh.visible=before.visible;top.map=before.map;top.needsUpdate=!before.map;}
-    });
-  }finally{scene3d.marks.release(mark);}
-  return scene3d.rig.encode(shot);
-}
+const sceneCapture=createSceneCapture({scene:scene3d,ready:sceneLoaded.promise,showing:()=>sceneBatch&&production.batch,stateAt:sceneState,
+  restore(){applyMonitorCutaway();updateScene(sceneState());}});
 const labelPoints={...Object.fromEntries(Object.entries(config.stations).map(([k,v])=>[k,[v.x,4.25,v.z]])),
   ...Object.fromEntries(Object.entries(config.stores).map(([k,v])=>[k,[v.x,1.7,v.z]]))};
 for(const id of Object.keys(config.armPlacements))labelPoints[id]=[0,2,0];
@@ -1167,7 +1138,7 @@ workspace=mountWorkspace({
     canEdit:!editButton.disabled, canInspect:!moduleEditor.editing,
   }),
 });
-if(CAPTURE_PAGE)mountCapturePage({production,capture:captureGate,ready:sceneLoaded.promise.then(()=>{
+if(CAPTURE_PAGE)mountCapturePage({production,capture:request=>sceneCapture.shoot(request),ready:sceneLoaded.promise.then(()=>{
   if(!modelsReady||!cncShellReady)throw new Error('3D 模型載入失敗');})});
 else{
   production?.restore();

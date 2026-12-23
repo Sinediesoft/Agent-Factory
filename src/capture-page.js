@@ -23,7 +23,7 @@ const base64 = blob => new Promise((resolve, reject) => {
   reader.readAsDataURL(blob);
 });
 
-// ready：模型載完的 Promise；capture：app.js 的 captureGate
+// ready：模型載完的 Promise；capture：scene/capture.js 的 shoot
 export function mountCapturePage({ production, ready, capture }) {
   async function open(view) {
     current = view;

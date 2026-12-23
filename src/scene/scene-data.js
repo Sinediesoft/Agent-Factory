@@ -1,9 +1,15 @@
-// 3D 要播的資料（P8-2B）：播哪一批、批次某一版的時刻表、動畫要的索引。純資料，不碰 DOM 與 Three.js，操作頁與取像頁共用。
+// 3D 要播的資料（P8-2B）：播哪一批、批次某一版的時刻表、動畫要的索引、要看的範圍。純資料，不碰 DOM 與 Three.js，操作頁與取像頁共用。
 import { runLayout } from '../plan-state.js';
 import { FINAL, LIVE } from '../production-driver.js';
 import { operationsOf, routingOf } from '../production-run.js';
 import { robotTrial } from '../robot-motion.js';
 import { createResourceCache } from './resource-cache.js';
+
+/**
+ * 監視與試播要看的範圍：一般（全部）、機外監視某一區、機內監視某一台、上下料試播某一台與那一件。辨識截圖一律用一般
+ * @typedef {{kind:'plain'}|{kind:'exterior',targets:string[]}|{kind:'interior',target:string}|{kind:'trial',station:string,piece:string}} SceneView
+ */
+export const PLAIN_VIEW = Object.freeze({ kind: 'plain' });
 
 // 動畫逐幀要查的時段：每台機台的加工、每個轉盤的轉動，以及每支手臂的試播區間
 export function indexRun(run) {

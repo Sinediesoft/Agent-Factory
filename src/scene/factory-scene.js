@@ -1,8 +1,8 @@
 // 共用 3D 場景（P8-2B）：渲染器、燈光、地板、軌道、機台、手臂、治具、工件與工件標記貼圖，操作頁與取像頁共用。
 // 只接收場景資料（布局、時刻表索引、某個 tick 的狀態、批次快照），不查帳、不改草稿；視角、時間與畫面上的標籤由呼叫端管。
 //   load(onModels)           載入模型；必要的 7 個裝好時呼叫 onModels，回傳 CNC 外殼的載入錯誤（成功是 null），必要模型失敗就擲錯
-//   show(shown)              換布局 { config, layout, floor, index }：裝上新的、拿掉沒有的、搬過的移位
-//   update(state, { view, batch })  把場景設到這個狀態；view 是監視與試播的範圍（SceneView），batch 是 3D 正在播的批次（工件標記用）
+//   show(shown)              換布局 { config, layout, floor, index }：裝上新的、拿掉沒有的、搬過的移位；拿掉的離開場景才釋放
+//   update(state, { view, batch })  把場景設到這個狀態；view 是監視與試播的範圍（scene-data.js 的 SceneView），batch 是 3D 正在播的批次（工件標記用）
 //   cutaway(view, state)     監視與試播的剖面，換視角時呼叫（逐幀的 update 不重做）
 //   rig                      辨識相機（vision-capture.js），拍的是這個場景
 // 建立物件與材質的順序就是繪製時同深度的先後，跟抽出前的 app.js 一樣，辨識截圖才會逐位元相同。
@@ -23,12 +23,6 @@ import { moduleBase } from '../wire-layout.js';
 import { MARK, dataMatrixSymbol, drawMark, markFootprint, markOf } from '../workpiece-marking.js';
 import { MODEL_FILES, installCadShell, loadShell, loadTemplates, machiningAnimation } from './models.js';
 import { createResourceCache } from './resource-cache.js';
-
-/**
- * 監視與試播要看的範圍：一般（全部）、機外監視某一區、機內監視某一台、上下料試播某一台與那一件
- * @typedef {{kind:'plain'}|{kind:'exterior',targets:string[]}|{kind:'interior',target:string}|{kind:'trial',station:string,piece:string}} SceneView
- */
-export const PLAIN_VIEW = Object.freeze({ kind: 'plain' });
 
 // 機內監視時，被選的那台只留下這些零件（剖開機殼）
 const INTERIOR = /^(cross-slide|table-t-slot|work-fixture|spindle-housing|spindle-chuck|cutting-tool|grinder-bed|grinder-column|magnetic-chuck|chuck-line.*|wheel-spindle|grinding-wheel|wheel-center|wheel-index|wheel-guard|coolant-nozzle|coolant-line|dielectric-tank|dielectric-basin|tank-rim|wire-guide-.*|wire-bed-.*|lower-wire-head|upper-wire-head|wire-filament|fixture-block|ram-sleeve.*|z-ram|electrode-holder|electrode|cmm-(?!depth-enclosure).*|probe-.*|machining-.*)$/;
@@ -164,8 +158,22 @@ export function createFactoryScene({ canvas, scale, shown: initial }) {
 
   const moduleBaseGeometry = new THREE.BoxGeometry(moduleBase.width, .08, moduleBase.depth);
   const moduleBaseMaterial = new THREE.MeshStandardMaterial({ color: 0x77888b, roughness: .9 });
+  // 拆下的機台與手臂、模型裝好後換掉的簡化外形、被 CNC 外殼取代的零件：離開場景圖才釋放，
+  // 因為改動動畫會把拆掉的機台暫時放回場景開到旁邊。只釋放它自己的材質與幾何，跟模型範本共用的不動
+  const shared = new WeakSet([moduleBaseGeometry, moduleBaseMaterial]), retired = new Set();
+  const share = template => template.traverse(node => { if (node.geometry) shared.add(node.geometry); if (node.material) shared.add(node.material); });
+  function sweep() {
+    for (const object of retired) {
+      if (object.parent) continue;
+      retired.delete(object);
+      object.traverse(node => {
+        if (node.geometry && !shared.has(node.geometry)) node.geometry.dispose();
+        if (node.material && !shared.has(node.material)) node.material.dispose();
+      });
+    }
+  }
   function mountStation(id, station, template) {
-    for (const part of machineMeshes[id]?.fallback ?? []) root.remove(part);
+    for (const part of machineMeshes[id]?.fallback ?? []) { root.remove(part); retired.add(part); }
     for (let i = pickTargets.length - 1; i >= 0; i--)
       if (pickTargets[i].userData.machinePickId === id) pickTargets.splice(i, 1);
     const group = template.clone(true);
@@ -182,7 +190,7 @@ export function createFactoryScene({ canvas, scale, shown: initial }) {
     group.traverse(node => { if (node.isMesh && !node.name.startsWith('machining-')) registerPick(node, id); });
   }
   function mountArm(id) {
-    armMeshes[id]?.group.removeFromParent();
+    if (armMeshes[id]) { armMeshes[id].group.removeFromParent(); retired.add(armMeshes[id].group); }
     const group = templates.robot.clone(true);
     group.traverse(node => { if (node.isMesh) { node.castShadow = true; node.receiveShadow = true; node.material = node.material.clone(); } });
     root.add(group);
@@ -194,7 +202,9 @@ export function createFactoryScene({ canvas, scale, shown: initial }) {
     band.material.color.set(armColor(id));
     band.material.emissive.copy(band.material.color).multiplyScalar(.10);
   }
-  const shellOn = (id, template) => installCadShell(machineMeshes[id].group, template, machineMeshes[id], part => registerPick(part, id));
+  const shellOn = (id, template) => {
+    for (const part of installCadShell(machineMeshes[id].group, template, machineMeshes[id], part => registerPick(part, id))) retired.add(part);
+  };
 
   const workpieceMeshes = {};
   // 工件做完線割、放電之後要一直帶著切痕；配方沒有這道工序（SO-002）時永遠不畫。換單重畫時重算
@@ -232,6 +242,8 @@ export function createFactoryScene({ canvas, scale, shown: initial }) {
   // 工件標記（P4-1）：依批次的配方代碼與日期（沒有批次時是目前工單與今天）。錯件在人工換件前，機台裡那件畫別件的標記。
   // 字元混淆只在辨識截圖那一次（P4-3），畫面上不畫
   prepareZXingModule({ overrides: { locateFile: (path, prefix) => path.endsWith('.wasm') ? zxingWriterWasm : prefix + path }, fireImmediately: true });
+  // 標記的字型由場景自己登記：取像頁不一定載控制台的 CSS（style.css 的 @font-face），少了它序號會畫成備用字型而讀不出來
+  document.fonts.add(new FontFace('Barlow Condensed', `url(${import.meta.env.BASE_URL}fonts/barlow-condensed-bold-latin.woff2)`, { weight: '700', style: 'normal' }));
   // 貼圖放快取（P8-1C）：工件頂面正在用的、取像正在等的不淘汰，閒置的留 32 張，淘汰時釋放 GPU 資源
   const white = new THREE.Color(0xffffff), capturing = new Map(); // capturing：取像中的貼圖鍵 → 幾次
   const workpieceList = () => Object.values(workpieceMeshes);
@@ -278,7 +290,7 @@ export function createFactoryScene({ canvas, scale, shown: initial }) {
   // 場景裡的機台與手臂跟著布局：沒有的拿掉，新的裝上，搬過的移到新位置
   function unmount(id) {
     const obj = machineMeshes[id] ?? armMeshes[id];
-    obj.group?.removeFromParent(); for (const part of obj.fallback ?? []) part.removeFromParent();
+    for (const part of [obj.group, ...obj.fallback ?? []]) if (part) { part.removeFromParent(); retired.add(part); }
     for (let i = pickTargets.length - 1; i >= 0; i--) if (pickTargets[i].userData.machinePickId === id) pickTargets.splice(i, 1);
     delete machineMeshes[id]; delete armMeshes[id];
   }
@@ -310,6 +322,7 @@ export function createFactoryScene({ canvas, scale, shown: initial }) {
     renderer, root, fog, rig,
     async load(onModels) {
       templates = await loadTemplates();
+      for (const template of Object.values(templates)) share(template);
       const { config } = shown;
       lightTrack(templates.track); syncRails(true);
       for (const [id, m] of Object.entries(config.stations)) mountStation(id, m, templates[MODEL_FILES[m.type]]);
@@ -326,12 +339,15 @@ export function createFactoryScene({ canvas, scale, shown: initial }) {
       onModels();
       try {
         const shell = await loadShell();
+        share(shell);
         for (const [id, station] of Object.entries(shown.config.stations)) if (station.type === 'CNC') shellOn(id, shell);
         cadTemplate = shell;
         return null;
       } catch (error) { return error; }
     },
+    // 先清掉上次拆下、已經離開場景的（取像頁不畫主畫面，只在這裡清）
     show(next) {
+      sweep();
       shown = next;
       syncFloor(); syncModules(); syncRails(); syncStages();
     },
@@ -463,7 +479,7 @@ export function createFactoryScene({ canvas, scale, shown: initial }) {
       key.shadow.camera.updateProjectionMatrix();
     },
     showFog(on) { scene.fog = on ? fog : null; },
-    render(camera) { renderer.render(scene, camera); },
+    render(camera) { if (retired.size) sweep(); renderer.render(scene, camera); },
     // 模組編輯器與改動動畫用：場景裡這個模組的物件、新模組的外形樣板
     objectOf: id => machineMeshes[id]?.group ?? armMeshes[id]?.group ?? fixtureMeshes[id] ?? railMeshes.get(id),
     templateFor: row => groupOf(row) === 'rail' ? railTemplate(row.shape) : groupOf(row) === 'robot' ? templates.robot :

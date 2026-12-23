@@ -41,7 +41,7 @@ export function machiningAnimation(group, type) {
   return { parts, effect, ring, sparks, contact: new THREE.Vector3(...CONTACTS[type]) };
 }
 
-// CNC 換上 CAD 外殼。machine 是 factory-scene 的機台紀錄（門、燈號會改指向外殼的零件）；onMesh 登記點選
+// CNC 換上 CAD 外殼。machine 是 factory-scene 的機台紀錄（門、燈號會改指向外殼的零件）；onMesh 登記點選。回傳被外殼取代而拿掉的零件
 export function installCadShell(group, template, machine, onMesh) {
   const shell = template.clone(true);
   shell.name = 'CadShell';
@@ -52,17 +52,18 @@ export function installCadShell(group, template, machine, onMesh) {
     part.material.shadowSide = THREE.BackSide;
     if (part.material.transparent) part.material.depthWrite = false;
   });
+  let replaced;
   if (shell.getObjectByName('CNC-L01-enclosure')) {
     // Earlier exports contain only the fixed enclosure. Keep the Blender doors and controls.
     const fixed = /^(rear-enclosure|roof|left-side|right-side|front-header|front-sill|interior-black|side-vent-\d+)$/;
-    for (const part of [...group.getObjectByName('MachineRoot').children]) {
-      if (fixed.test(part.name)) part.removeFromParent();
-    }
+    replaced = group.getObjectByName('MachineRoot').children.filter(part => fixed.test(part.name));
   } else {
-    installRobodrillExterior(group, shell, machine);
+    replaced = installRobodrillExterior(group, shell, machine);
   }
+  for (const part of replaced) part.removeFromParent();
   group.add(shell);
   shell.traverse(part => { if (part.isMesh) onMesh(part); });
+  return replaced;
 }
 
 function installRobodrillExterior(group, shell, machine) {
@@ -84,10 +85,6 @@ function installRobodrillExterior(group, shell, machine) {
   machine.slidingDoor = door;
   machine.doorStroke = panelSize.x - .120;
   machine.lamps = lenses;
-  const original = group.getObjectByName('MachineRoot');
-  for (const part of [...original.children]) {
-    if (!/^(cross-slide|table-t-slot|work-fixture|spindle-housing|spindle-chuck|cutting-tool)/.test(part.name)) {
-      part.removeFromParent();
-    }
-  }
+  return group.getObjectByName('MachineRoot').children
+    .filter(part => !/^(cross-slide|table-t-slot|work-fixture|spindle-housing|spindle-chuck|cutting-tool)/.test(part.name));
 }
