@@ -1,6 +1,5 @@
 import {mountWorkspace} from './console/workspace.js';
 import {DEV, SERVICES} from './run-mode.js';
-import {CAPTURE_PAGE, captureSource, mountCapturePage} from './capture-page.js';
 import {renderSceneSummary, renderStations} from './console/overview.js';
 import {completedOperations} from './console/progress.js';
 import * as THREE from 'three';
@@ -84,15 +83,14 @@ orderSelect.replaceChildren(...Object.values(ORDERS).map(o=>new Option(`${o.id} 
 orderSelect.value=plan.draft.orderId;
 let layout,config,sim,preview,changes,applyProblems=[];
 // 正式批次（P3-3）：驅動端擁有批次的時鐘與關卡，3D 在生產與停線時改播批次快照（CR-08）。靜態版沒有生產服務，是 null。
-// 取像頁（P7-2）只讀伺服器送來的批次，不連 API
 // 控制權（P7-3）：同時只有一個分頁能寫入，其他分頁唯讀。
 // 私有服務由伺服器推進，每個分頁都只跟隨畫面，換人只影響按鈕；開發版由握有控制權的分頁推進，換人時重新載入來換角色
-const control=SERVICES&&!CAPTURE_PAGE?createControl({holder:await tabHolder()}):null;
+const control=SERVICES?createControl({holder:await tabHolder()}):null;
 if(control)await control.start();
-const LOCAL_DRIVER=CAPTURE_PAGE||(DEV&&control?.held);
+const LOCAL_DRIVER=DEV&&control?.held;
 if(DEV)control?.subscribe(({flipped})=>{if(flipped)location.reload();});
 else control?.subscribe(()=>{productionBar?.render();stopPanel?.render();updateDraftBar();});
-const productionApi=!SERVICES?null:CAPTURE_PAGE?captureSource:productionClient({fetch:control.fetch});
+const productionApi=SERVICES?productionClient({fetch:control.fetch}):null;
 // 讀值從辨識相機截圖讀出來（P4-3）：sceneCapture 拍、Vision 服務讀；批次開起來時綁相機並試拍（D7）
 const production=!productionApi?null:!LOCAL_DRIVER?createRemoteProduction({api:productionApi,control,onChange:()=>syncProduction()})
   :createProductionDriver({api:productionApi,onChange:()=>syncProduction(),
@@ -100,11 +98,11 @@ const production=!productionApi?null:!LOCAL_DRIVER?createRemoteProduction({api:p
 let sceneBatch=null; // 3D 正在播的批次代號；null 時播草稿試算或正式布局的預排
 let productionBar=null,visionPip=null,workOrderPanel=null;
 let editMode=false;
-// 批次的時刻表從快照重跑（scene/scene-data.js），結果放快取：閒置的操作頁留 4 份、取像頁換批後不留
+// 批次的時刻表從快照重跑（scene/scene-data.js），結果放快取：閒置的留 4 份
 let viewedRun=null; // 回看的舊批（看板與甘特圖），null 是目前批次
 let ganttRevision=null; // 甘特圖切回看的舊版（{ run, revision }），null 是生效中的版本
 // 使用中的版本：目前批次的生效版與初版（辨識相機綁初版的布局）、回看的批次、甘特圖正在看的舊版
-const batchRun=createBatchRuns({limit:CAPTURE_PAGE?0:4,inUse(){
+const batchRun=createBatchRuns({limit:4,inUse(){
   const current=production?.batch;
   return [...current?[[current.run.id,current.state.revision],[current.run.id,1]]:[],
     ...viewedRun?[[viewedRun.run.id,viewedRun.state.revision]]:[],...ganttRevision?[[ganttRevision.run,ganttRevision.revision]]:[]];
@@ -402,7 +400,7 @@ $('cnc-shell-demo').addEventListener('click', () => {
   updatePanel(sceneState());
 });
 // 模型載入（scene/factory-scene.js）：必要的 7 個裝好就能回放與換場景；CNC 外殼另外載，失敗時 CNC 留原本外形、上下料試播停用。
-// 必要模型失敗時一般頁顯示簡化備援模型，取像頁拒絕就緒（不拿備援外形去辨識）
+// 必要模型失敗時顯示簡化備援模型（取像頁不用備援外形，直接拒絕就緒，見 capture-page.js）
 scene3d.load(()=>{
   applyMonitorCutaway();
   modelsReady=true;syncPlaybackControls();updateDraftBar();if(production)syncProduction();
@@ -890,7 +888,7 @@ moduleEditor=createModuleEditor({
   }
 });
 markDiff();updateDraftBar();updatePanel(sceneState());enterGlobalView();
-if(!CAPTURE_PAGE)requestAnimationFrame(frame); // 取像頁只拍辨識截圖，不畫主畫面
+requestAnimationFrame(frame);
 // Hermes 的寫入工具（P2-4）跟資源面板一樣只改草稿，版號加一；套用仍由使用者按。
 // 布局改動排進動畫隊伍：工具結果已經送回，畫面依序播出每個模組的改動（P2-6）
 function editByHermes(change,purchase=[]){
@@ -909,7 +907,7 @@ optionTable=mountOptionTable({getDraft:()=>plan.draft,onPick(change,purchase){
 // 唯讀分析（P5-4）：停線面板與看板的「請 Hermes 分析」經面板的 analysis 送出；按鈕狀態跟著連線與忙碌重畫
 let repaintAnalysis=()=>{};
 const replicaStatus=new Map(); // /production/status 回的履歷同步狀態，依批次；沒有批次時的總狀態放 ''
-const hermesPanel=mountHermesPanel({enabled:SERVICES&&!CAPTURE_PAGE,fetch:control?.fetch,queueControl:DEV,draft:toolDraft,commit:editByHermes,compared:optionTable.show,
+const hermesPanel=mountHermesPanel({enabled:SERVICES,fetch:control?.fetch,queueControl:DEV,draft:toolDraft,commit:editByHermes,compared:optionTable.show,
   onSettled:outcome=>{showcase?.settled(outcome.request,outcome);updateDraftBar();},
   sync:body=>productionApi.sync(body),statusOf:runId=>replicaStatus.get(runId),
   current:()=>replicaStatus.get(boardView()?.run.id??''),onChange:()=>repaintAnalysis()});
@@ -1074,7 +1072,7 @@ productionBoard.render();
 repaintAnalysis=()=>{stopPanel?.render();renderBoard();};
 // 同一個回覆帶看板這一批的履歷同步狀態（P5-3）；補送在背景跑，所以沒有新事件也每 2 秒讀一次
 function pollMes(){
-  if(!productionApi||CAPTURE_PAGE||performance.now()-mesPolled<1000)return;
+  if(!productionApi||performance.now()-mesPolled<1000)return;
   mesPolled=performance.now();
   const runId=boardView()?.run.id??'';
   productionApi.status(runId).then(reply=>{
@@ -1138,10 +1136,6 @@ workspace=mountWorkspace({
     canEdit:!editButton.disabled, canInspect:!moduleEditor.editing,
   }),
 });
-if(CAPTURE_PAGE)mountCapturePage({production,capture:request=>sceneCapture.shoot(request),ready:sceneLoaded.promise.then(()=>{
-  if(!modelsReady||!cncShellReady)throw new Error('3D 模型載入失敗');})});
-else{
-  production?.restore();
-  pollMes();
-  if(productionApi)setInterval(pollMes,2000);
-}
+production?.restore();
+pollMes();
+if(productionApi)setInterval(pollMes,2000);

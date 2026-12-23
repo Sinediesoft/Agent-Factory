@@ -374,9 +374,6 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
     // 相機沒綁好時再綁一次
     rebind: () => batch && !FINAL.has(status()) ? bindCameras() : null,
     halt() { halted = true; },
-    // 取像頁（capture-page.js）用：等相機綁好；讀回同一批的最新狀態，不重綁
-    prepared: async () => Boolean(await preparing),
-    reload: () => refresh(),
     async open(runId) {
       batch = null; wait = null; error = null; busy = null; dispatchTries.clear(); deliveries = []; isolation = null;
       cameras = null; preparing = null; holdingSince = null;
