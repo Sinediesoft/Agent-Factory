@@ -24,6 +24,7 @@ import { createLayoutPreview, kindColors, kindLabels } from './layout-preview.js
 import { discardDraft, draftChanges, editDraft, planKey, restorePlan, runLayout, switchOrder } from './plan-state.js';
 import { SHOWCASE_SCRIPTS, createShowcase, planningMessage } from './changeover.js';
 import { createPlanApply } from './application/plan-apply.js';
+import { createResourceCache } from './scene/resource-cache.js';
 import { planTimes } from './hermes-timing.js';
 import { planId } from './plan-options.js';
 import { mountShowcasePanel } from './showcase-panel.js';
@@ -116,17 +117,24 @@ let productionBar=null,visionPip=null,workOrderPanel=null;
 let editMode=false;
 // 批次不存時刻表（D4）：用快照的布局重跑，第 2 版起帶那一版累計的隔離（P3-6）。
 // 程式改過、算出的工序跟批次不同時，畫面註明以紀錄為準
-const batchRuns=new Map();
-function batchRun(run,revision){
-  const key=`${run.id}:${revision}`;
-  if(!batchRuns.has(key)){
-    const r=run.revisions.find(x=>x.revision===revision);
-    const out=runLayout(run.layout,run.orderId,run.resources,{routing:routingOf(run),isolate:r.isolate??[]});
-    const same=Boolean(out.run.stats)&&JSON.stringify(operationsOf(out.run))===JSON.stringify(r.operations);
-    batchRuns.set(key,{...out,recomputed:!same});
-  }
-  return batchRuns.get(key);
+// 重跑的結果放快取（P8-1C）：使用中的版本不淘汰，閒置的操作頁留 4 份、取像頁換批後不留，沒命中再從快照重跑
+let viewedRun=null; // 回看的舊批（看板與甘特圖），null 是目前批次
+let ganttRevision=null; // 甘特圖切回看的舊版（{ run, revision }），null 是生效中的版本
+// 使用中的版本：目前批次的生效版與初版（辨識相機綁初版的布局）、回看的批次、甘特圖正在看的舊版
+function batchRunsInUse(){
+  const keys=new Set(),current=production?.batch;
+  if(current)keys.add(`${current.run.id}:${current.state.revision}`).add(`${current.run.id}:1`);
+  if(viewedRun)keys.add(`${viewedRun.run.id}:${viewedRun.state.revision}`);
+  if(ganttRevision)keys.add(`${ganttRevision.run}:${ganttRevision.revision}`);
+  return keys;
 }
+const batchRuns=createResourceCache({limit:CAPTURE_PAGE?0:4,pinned:key=>batchRunsInUse().has(key),build(key,{run,revision}){
+  const r=run.revisions.find(x=>x.revision===revision);
+  const out=runLayout(run.layout,run.orderId,run.resources,{routing:routingOf(run),isolate:r.isolate??[]});
+  const same=Boolean(out.run.stats)&&JSON.stringify(operationsOf(out.run))===JSON.stringify(r.operations);
+  return {...out,recomputed:!same};
+}});
+function batchRun(run,revision){return batchRuns.get(`${run.id}:${revision}`,{run,revision});}
 const liveRevision=()=>production.batch.state.revision;
 // 生產與停線時一定播批次；完成或終止後回看，草稿有改動或在編輯時改看草稿
 function sceneSource(){
@@ -783,19 +791,24 @@ for(let i=0;i<6;i++) {
 // 工件標記（P4-1）：依批次的配方代碼與日期（沒有批次時是目前工單與今天）。錯件在人工換件前，機台裡那件畫別件的標記。
 // 字元混淆只在辨識截圖那一次（P4-3），畫面上不畫
 prepareZXingModule({overrides:{locateFile:(path,prefix)=>path.endsWith('.wasm')?zxingWriterWasm:prefix+path},fireImmediately:true});
-const markTextures=new Map(),white=new THREE.Color(0xffffff);
+// 貼圖放快取（P8-1C）：工件頂面正在用的、取像正在等的不淘汰，閒置的留 32 張，淘汰時釋放 GPU 資源
+const white=new THREE.Color(0xffffff),capturing=new Map(); // capturing：取像中的貼圖鍵 → 幾次
+const workpieceList=()=>Object.values(workpieceMeshes);
+const markTextures=createResourceCache({limit:32,
+  pinned:key=>capturing.has(key)||workpieceList().some(m=>m.userData.markKey===key),
+  release(texture,key){texture.dispose();for(const m of workpieceList())if(m.userData.markKey===key)delete m.userData.markKey;},
+  async build(key,mark){
+    try{
+      await document.fonts.load(MARK.font);
+      const canvas=document.createElement('canvas');canvas.width=MARK.width;canvas.height=MARK.height;
+      drawMark(canvas.getContext('2d'),{symbol:await dataMatrixSymbol(writeBarcode,mark.code),serial:mark.serial});
+      const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;texture.anisotropy=8;
+      return texture;
+    }catch(error){console.error('工件標記貼圖產生失敗',mark.code,error);throw error;}
+  }});
 const today=()=>{const d=new Date();return [d.getFullYear(),d.getMonth()+1,d.getDate()].map(n=>String(n).padStart(2,'0')).join('');};
-function markTexture(mark){
-  if(!markTextures.has(mark.key))markTextures.set(mark.key,(async()=>{
-    await document.fonts.load(MARK.font);
-    const canvas=document.createElement('canvas');canvas.width=MARK.width;canvas.height=MARK.height;
-    drawMark(canvas.getContext('2d'),{symbol:await dataMatrixSymbol(writeBarcode,mark.code),serial:mark.serial});
-    const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;texture.anisotropy=8;
-    markTextures.set(mark.key,texture);
-  })().catch(error=>{console.error('工件標記貼圖產生失敗',mark.code,error);markTextures.set(mark.key,null);}));
-  const texture=markTextures.get(mark.key);
-  return texture instanceof THREE.Texture?texture:null;
-}
+// 貼圖畫好才回，還在畫或畫不出來是 null
+function markTexture(mark){return markTextures.get(mark.key,mark);}
 function pieceMark(id,p,state){
   const batch=sceneBatch&&production.batch;
   if(!batch)return markOf({recipeCode:config.recipe.code,date:today(),piece:id});
@@ -807,11 +820,7 @@ function pieceMark(id,p,state){
   return markOf({recipeCode:batch.run.recipeCode,date:batch.run.date,piece});
 }
 // 辨識截圖要的貼圖（這一次的錯件、字元混淆）：等貼圖畫好再拍
-async function markTextureReady(mark){
-  markTexture(mark);
-  await markTextures.get(mark.key);
-  return markTexture(mark);
-}
+function markTextureReady(mark){return markTextures.load(mark.key,mark);}
 // 辨識相機（P4-3，D3、D7）：每台機台一個，夾具正上方往下拍，離屏渲染不動主畫面。
 // 模型與 CNC 外殼載完才綁（截圖要跟實際機台一樣），綁的是這一批快照的布局
 const sceneLoaded=Promise.withResolvers();
@@ -830,17 +839,25 @@ function inCaptureView(state,shoot){
 }
 // 一次辨識截圖：3D 設到關卡那個 tick（工件在夾具上），那件貼上這一次的標記，拍完馬上還原
 async function captureGate({run,operation,attempt,tick,replaced}){
-  const look=textureFor(run.scenario,operation,{attempt,replaced});
-  const texture=await markTextureReady(markOf({recipeCode:run.recipeCode,date:run.date,...look}));
-  if(!texture)throw new Error('工件標記貼圖產生失敗');
-  if(sceneBatch!==run.id)throw new Error(`3D 沒有在播批次 ${run.id}`);
-  const shot=inCaptureView(sceneState(tick),()=>{
-    const mesh=workpieceMeshes[operation.piece],top=mesh.material[2],before={visible:mesh.visible,map:top.map};
-    // 還沒貼過圖的頂面換上貼圖要重編著色器（needsUpdate），還原時也一樣
-    mesh.visible=true;top.map=texture;top.needsUpdate=!before.map;
-    try{return captureRig.shoot(operation.station);}
-    finally{mesh.visible=before.visible;top.map=before.map;top.needsUpdate=!before.map;}
-  });
+  const look=textureFor(run.scenario,operation,{attempt,replaced}),mark=markOf({recipeCode:run.recipeCode,date:run.date,...look});
+  // 等貼圖到拍完之間，這張貼圖算使用中，不會被淘汰
+  capturing.set(mark.key,(capturing.get(mark.key)??0)+1);
+  let shot;
+  try{
+    const texture=await markTextureReady(mark);
+    if(!texture)throw new Error('工件標記貼圖產生失敗');
+    if(sceneBatch!==run.id)throw new Error(`3D 沒有在播批次 ${run.id}`);
+    shot=inCaptureView(sceneState(tick),()=>{
+      const mesh=workpieceMeshes[operation.piece],top=mesh.material[2],before={visible:mesh.visible,map:top.map};
+      // 還沒貼過圖的頂面換上貼圖要重編著色器（needsUpdate），還原時也一樣
+      mesh.visible=true;top.map=texture;top.needsUpdate=!before.map;
+      try{return captureRig.shoot(operation.station);}
+      finally{mesh.visible=before.visible;top.map=before.map;top.needsUpdate=!before.map;}
+    });
+  }finally{
+    const n=capturing.get(mark.key)-1;
+    if(n)capturing.set(mark.key,n);else{capturing.delete(mark.key);markTextures.sweep();}
+  }
   return captureRig.encode(shot);
 }
 // 頂面跟著工序顏色淡淡染一點（完工綠、加工後藍、素材橘），從上面看還分得出進度
@@ -1043,11 +1060,10 @@ function updateScene(state){
 }
 // 看板與甘特圖看的批次（P3-4）：歷史選單選了別批就看那一批（3D 與當前批次不受影響）；
 // 否則 3D 在播批次時看那一批，沒有批次時看正式布局的預排
-let viewedRun=null;
 const boardView=()=>viewedRun??(sceneBatch?production.batch:null);
 // 批次的布局與時刻表（重跑快照，預設生效中的版本）；沒有批次時是正式布局
 const boardRun=(view,revision=view?.state.revision)=>view?batchRun(view.run,revision):live;
-let ganttNow=null,ganttRevision=null; // ganttRevision：甘特圖切回看的舊版（{ run, revision }），null 是生效中的版本
+let ganttNow=null;
 function renderGantt(){
   const view=boardView();
   const revision=view&&ganttRevision?.run===view.run.id&&ganttRevision.revision<view.state.revision?ganttRevision.revision:view?.state.revision;
