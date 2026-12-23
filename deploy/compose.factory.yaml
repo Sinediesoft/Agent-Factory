@@ -92,7 +92,8 @@ services:
     mem_limit: 512m
     cpus: 0.5
 
-  # 上限是第一輪值：Mac 實測瀏覽器約 1.05 GB（行程相加，偏高）。P7-live 依 VPS 實測調整
+  # 記憶體上限是第一輪值：Mac 實測瀏覽器約 1.05 GB（行程相加，偏高），VPS 一批峰值 360 MiB。
+  # CPU：P7-live 時 1.0 會被限流（第 2 批約 24% 期間，render P95 1942 ms），改 1.5。權重 512 低於 Mail-Agent 的預設 1024，搶 CPU 時讓它先
   capture:
     <<: *common
     image: agent-factory-capture:${FACTORY_VERSION}
@@ -100,7 +101,8 @@ services:
     depends_on: [net]
     tmpfs: ["/tmp:size=256m,uid=10001,mode=700"]
     mem_limit: 1536m
-    cpus: 1.0
+    cpus: 1.5
+    cpu_shares: 512
     pids_limit: 256
 
 volumes:
