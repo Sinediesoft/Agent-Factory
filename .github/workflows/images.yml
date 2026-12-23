@@ -12,10 +12,13 @@ on:
       - 'src/**'
       - 'public/**'
       - 'tests/**'
-      - 'tools/p7-image-smoke.mjs'
+      - 'tools/**'
+      - 'docs/visuals/vision-report-failures.png'
       - '*.html'
       - 'package*.json'
       - 'vite.config.js'
+      - 'eslint.config.js'
+      - 'test-demo.cjs'
   workflow_dispatch:
 
 permissions:
@@ -36,6 +39,8 @@ jobs:
           node-version: '24' # 跟映像相同
           cache: npm
       - run: npm ci
+      - run: npm run lint
+      - run: npm run check:boundaries
       - run: npm test
 
   smoke:
