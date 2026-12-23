@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { createServer, request } from 'node:http';
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { openCdp } from '../server/capture.js';
 import { readConfig } from '../server/config.js';
 import { startFactory } from '../server/index.js';
 
@@ -34,6 +35,21 @@ export function launchChrome({ chrome, profile, port, gl = 'swiftshader', size =
   return spawn(resolve(chrome), [`--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--no-first-run', `--window-size=${size}`,
     `--use-angle=${gl}`, '--enable-unsafe-swiftshader', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', 'about:blank'],
   { stdio: 'ignore', env: { PATH: process.env.PATH, HOME: profile } });
+}
+// 從外面看取像瀏覽器（P8-3）：列出開著的取像頁（不論哪個埠，演練的服務每次重啟換埠）與其他分頁，只有一頁取像頁時接上它。
+// send 是那一頁的 CDP，只拿來讀，10 秒沒回就擲錯（頁面當掉時呼叫不會回）；用完 close。
+// 別用 Runtime.queryObjects：chrome-headless-shell 154 的取像頁會當掉
+export async function inspectCapture(port = 9333) {
+  const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+  const link = await openCdp(webSocketDebuggerUrl);
+  try {
+    const { targetInfos } = await link.send('Target.getTargets');
+    const tabs = targetInfos.filter(t => t.type === 'page'), pages = tabs.filter(t => URL.canParse(t.url) && new URL(t.url).search === '?capture');
+    const sessionId = pages.length === 1 ? (await link.send('Target.attachToTarget', { targetId: pages[0].targetId, flatten: true })).sessionId : null;
+    const send = (method, params = {}) => Promise.race([link.send(method, params, sessionId),
+      sleep(10000).then(() => { throw new Error(`取像頁沒有回應 ${method}`); })]);
+    return { urls: pages.map(t => t.url), others: tabs.filter(t => !pages.includes(t)).map(t => t.url), send, close: () => link.close() };
+  } catch (error) { link.close(); throw error; }
 }
 export async function quitChrome(chrome) {
   if (chrome.exitCode !== null || chrome.signalCode !== null) return;
