@@ -80,7 +80,7 @@ export const TYPED = [
   'src/contracts/', 'src/domain/', 'src/application/', 'src/scene/',
   'src/capture-page.js', 'src/main.js',                        // 3
   'src/production-client.js', 'src/run-history.js',            // 4
-  'src/plan-approval.js', 'src/production-driver.js', 'src/production-run.js', 'src/recognition.js',
+  'src/plan-approval.js', 'src/production-driver.js', 'src/production-run.js',
   'services/production/store.js',
   'server/capture.js', 'server/runner.js', 'services/vision/service.js', 'src/vision-capture.js', 'src/vision-server.js',
 ];

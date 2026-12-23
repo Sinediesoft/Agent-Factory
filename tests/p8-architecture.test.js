@@ -10,7 +10,7 @@ import { after, before, test } from 'node:test';
 const ROOT = join(import.meta.dirname, '..');
 const COPIED = ['src', 'server', 'services', 'tools', 'tests', 'deploy', '.github', '.dockerignore', 'package.json',
   'package-lock.json', 'tsconfig.json', 'eslint.config.js', 'vite.config.js', 'test-demo.cjs', 'index.html', 'studio.html',
-  'app.html', 'factory-agent-proposal.html', 'docs/visuals/vision-report-failures.png'];
+  'app.html', 'factory-agent-proposal.html', 'docs/visuals/vision-report-failures.png', 'public/fonts/barlow-condensed-bold-latin.woff2'];
 const COMMANDS = {
   lint: file => ['node_modules/eslint/bin/eslint.js', file],
   typecheck: () => ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.json'],
@@ -138,6 +138,13 @@ const CASES = [
     files: { '.github/workflows/deploy.yml': replace('      - run: npm run typecheck\n', '') }, expect: /deploy\.yml 沒有跑 npm run typecheck/ },
   { name: 'workflow 的檢查被註解掉', check: 'boundaries',
     files: { '.github/workflows/deploy.yml': replace('      - run: npm run lint\n', '      # - run: npm run lint\n') }, expect: /deploy\.yml 沒有跑 npm run lint/ },
+  { name: '改了 P6 凍結檔', check: 'boundaries', files: { 'services/vision/decode.js': s => `${s}// 只加一行註解\n` },
+    expect: /P6 凍結檔 services\/vision\/decode\.js 跟 services\/datagen\/freeze\.json 不符/ },
+  { name: '多一張 P6 樣板', check: 'boundaries', files: { 'services/vision/glyphs/glyph-A.png': 'x' },
+    expect: /P6 凍結檔 services\/vision\/glyphs\/glyph-A\.png 跟 services\/datagen\/freeze\.json 不符/ },
+  { name: 'P6 凍結檔列進 TYPED', check: 'boundaries',
+    files: { 'tools/architecture.mjs': replace("'src/production-driver.js', 'src/production-run.js',\n", "'src/production-driver.js', 'src/production-run.js', 'src/recognition.js',\n") },
+    expect: /P6 凍結檔 src\/recognition\.js 不能列進 TYPED/ },
   { name: 'workflow 的檢查失敗也放行', check: 'boundaries',
     files: { '.github/workflows/images.yml': replace('      - run: npm run check:boundaries\n', '      - run: npm run check:boundaries\n        continue-on-error: true\n') },
     expect: /images\.yml 的 npm run check:boundaries 會被略過或失敗也放行/ },
@@ -150,7 +157,7 @@ before(() => {
     mkdirSync(dirname(join(copy, path)), { recursive: true });
     cpSync(join(ROOT, path), join(copy, path), { recursive: true });
   }
-  mkdirSync(join(copy, 'public'));
+  mkdirSync(join(copy, 'public'), { recursive: true });
   symlinkSync(join(ROOT, 'node_modules'), join(copy, 'node_modules'), 'dir');
 });
 after(() => rmSync(copy, { recursive: true, force: true }));

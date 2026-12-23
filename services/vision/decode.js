@@ -55,7 +55,7 @@ export async function createDecoder({ glyphs = loadGlyphs() } = {}) {
       const datamatrix = await readDataMatrix(image);
       const timing = { datamatrix: performance.now() - t };
       t = performance.now();
-      let found, toImage = (x, y) => ({ x, y });
+      let found = null, toImage = (x, y) => ({ x, y });
       if (datamatrix.box) {
         const crop = serialCrop(image, datamatrix.box);
         found = serial.readCrop(crop.image);

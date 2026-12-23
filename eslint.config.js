@@ -5,6 +5,7 @@
 // 行內設定一律無效（noInlineConfig）：不能用註解關規則或宣告全域，要例外就寫在這個檔
 import js from '@eslint/js';
 import globals from 'globals';
+import { frozenFiles } from './services/datagen/freeze.mjs';
 import { IGNORES, LAYERS, architecture } from './tools/architecture.mjs';
 
 // 工具會把函式送進瀏覽器執行（page.evaluate），所以工具另外認得瀏覽器的全域。ESM 沒有 require、__dirname，用 nodeBuiltin
@@ -46,6 +47,8 @@ export default [
     languageOptions: { globals: GLOBALS[env], ...(env === 'commonjs' && { sourceType: 'commonjs' }) },
     rules: RULES[env] ?? {},
   })),
+  // P6 凍結檔的位元組不能改（check:boundaries 核對），只要改寫法、不影響行為的規則對它們不套；分層與全域照常檢查
+  { files: frozenFiles(import.meta.dirname).filter(file => /\.(js|mjs|cjs)$/.test(file)), rules: { 'no-useless-assignment': 'off' } },
   // tools/studio-export.mjs 匯出單檔時用 Vite define 注入圖示表
   { files: ['src/studio/views.js'], languageOptions: { globals: { __STUDIO_ICONS__: 'readonly' } } },
 ];

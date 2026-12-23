@@ -1,7 +1,7 @@
 // 架構與部署路徑檢查（P8-5，npm run check:boundaries）。單檔的跨層匯入由 ESLint 檢查，這裡看整個專案：
 //   1. 每個原始檔恰好屬於 tools/architecture.mjs 的一層，表裡每一項都還找得到檔
 //   2. 相對匯入都找得到檔，靜態匯入沒有循環（動態 import() 由建置與瀏覽器測試涵蓋）
-//   3. TYPED 列的檔都有 // @ts-check；沒有整檔關閉檢查（@ts-nocheck、檔案層級的 eslint-disable）
+//   3. TYPED 列的檔都有 // @ts-check；沒有整檔關閉檢查（@ts-nocheck、檔案層級的 eslint-disable）；P6 凍結檔沒改過、不在 TYPED
 //   4. 測試檔都在 tests/ 第一層，npm test 找得到
 //   5. 根目錄的每個 HTML 都是 Vite 入口；瀏覽器入口與 vite.config.js 用到的檔都進得了映像的建置階段，
 //      server/index.js 用到的檔都進得了執行階段，套件只用正式依賴；public/ 沒有環境檔、資料庫或金鑰
@@ -11,6 +11,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as espree from 'espree';
+import { FREEZE, changedFiles, frozenFiles } from '../services/datagen/freeze.mjs';
 import { CHECKS, IGNORES, LAYERS, ROOT, SOURCE, TYPED, layerOf, layersOf, matches, packageOf, resolveImport, specOf, toPosix } from './architecture.mjs';
 
 const problems = [];
@@ -92,6 +93,11 @@ for (const file of sources.filter(f => TYPED.some(entry => matches(f, entry))))
 for (const entry of TYPED) if (!sources.some(f => matches(f, entry))) problem(`TYPED 的 ${entry} 找不到原始檔`);
 for (const file of sources)
   for (const c of graph.get(file).comments) if (/^\s*@ts-nocheck/.test(c.value)) problem(`${file} 整檔關閉型別檢查（@ts-nocheck）`);
+// P6 凍結檔跟 P6 驗收用同一個比對（services/datagen/freeze.mjs）：改過、刪掉或多一張樣板，P6 就拒跑，所以也不能列進 TYPED。
+// 照片清單在 .local/，不進版控，這裡不比
+for (const file of changedFiles({ ...JSON.parse(read(FREEZE)), photo_manifests: {} }, ROOT))
+  problem(`P6 凍結檔 ${file} 跟 ${FREEZE} 不符（改過、刪掉或新增）：凍結後不能改，要改就照 P6 計畫重新凍結並換種子`);
+for (const file of frozenFiles(ROOT)) if (TYPED.some(entry => matches(file, entry))) problem(`P6 凍結檔 ${file} 不能列進 TYPED：加 // @ts-check 會改到凍結的位元組`);
 // 契約只放 JSDoc 型別：整個檔只能有一行 export {}
 for (const file of sources.filter(f => layerOf(f) === 'contracts')) {
   const body = espree.parse(read(file), { ecmaVersion: 'latest', sourceType: 'module' }).body;
@@ -164,7 +170,8 @@ for (const file of walk('public')) if (!PUBLIC.test(file)) problem(`${file} 會�
 const glob = pattern => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '\0').replace(/\*/g, '[^/]*').replace(/\0/g, '.*')}$`);
 const triggers = [...new Set([...inputs, ...browser.files, ...runtime.files, ...files.filter(f => f.startsWith('tests/')),
   'package.json', 'package-lock.json', '.dockerignore', 'deploy/factory.Dockerfile', 'deploy/capture.Dockerfile',
-  'eslint.config.js', 'tsconfig.json', 'test-demo.cjs', 'tools/architecture.mjs', 'tools/check-boundaries.mjs'])]
+  'eslint.config.js', 'tsconfig.json', 'test-demo.cjs', 'tools/architecture.mjs', 'tools/check-boundaries.mjs',
+  FREEZE, ...frozenFiles(ROOT).filter(f => !f.startsWith('node_modules/'))])]
   .filter(f => existsSync(join(ROOT, f)));
 for (const workflow of ['.github/workflows/deploy.yml', '.github/workflows/images.yml']) {
   const text = read(workflow), block = text.match(/^ {4}paths:\n((?: {6}- .+\n)+)/m);
