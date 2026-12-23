@@ -88,6 +88,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
   let wait = null;          // { text, until }：等待中的原因，until 之前不再試
   let error = null;         // 上一次失敗的說明（生產列顯示）
   let history = [];
+  let checked = false;      // 開頁後查到帳上的批次清單了沒（查不到不能建批：可能已經有這一批）
   const dispatchTries = new Map(); // 派工查詢是讀取，次數由瀏覽器自己算
   let deliveries = [];      // 情境 duplicate、out_of_order 的額外送出與回覆，只核對不推進
   let isolation = null;     // 最近一次隔離重排：{ piece, revision, computeMs, totalMs, published }（停線面板顯示）
@@ -122,7 +123,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
 
   async function loadHistory() {
     const reply = await api.list();
-    if (reply.ok) history = reply.runs;
+    if (reply.ok) { history = reply.runs; checked = true; }
     changed();
   }
 
@@ -340,6 +341,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
   return {
     get batch() { return batch; },
     get history() { return history; },
+    get checked() { return checked; },
     get wait() { return wait; },
     get error() { return error; },
     get clock() { return clock; },
@@ -359,6 +361,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
       const reply = await api.list();
       if (!reply.ok) { error = `連不上生產服務：${reply.message ?? reply.code}`; return changed(); }
       history = reply.runs;
+      checked = true;
       if (!history.length) return changed();
       await this.open(history[0].id);
       if (status() === 'running') {

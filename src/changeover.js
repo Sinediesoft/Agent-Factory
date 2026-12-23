@@ -16,7 +16,6 @@ import { ORDERS } from './config.js';
 import { catalog, groupOf } from './factory-layout.js';
 import { mark } from './hermes-timing.js';
 import { layoutDiff, motionSchedule } from './layout-diff.js';
-import { applyDraft } from './plan-state.js';
 
 export const SHOWCASE_ORDERS = Object.freeze(['SO-001', 'SO-002', 'SO-003']);
 // 三單共用的站：設備沿用率另外看這三類有沒有沿用原機台
@@ -152,19 +151,7 @@ export function applyBlock(state, status) {
   if (state.phase === 'confirm' && !sameDraft(state.confirmed, status.draft)) return '三單展示：確認後草稿又改了，重新檢查後才能套用';
   return showcaseProblem(status.draft.layout, order) ?? status.problems[0] ?? null;
 }
-
-// 正式套用入口：套用按鈕只走這裡。先過展示的檢查與 applyDraft，全過才 commit（呼叫端換掉 plan、重畫），
-// 最後通知展示記換線紀錄、等批次就緒後開始生產。被擋下時 plan 原封不動，problems 是原因。
-// production 是正式批次的驅動端（production-driver.js）：批次生產中或停線時不能換布局。
-export function applyPlan(plan, { showcase = null, production = null, commit = () => {}, now } = {}) {
-  const blocked = production?.applyBlock() ?? showcase?.applyBlock();
-  if (blocked) return { plan, problems: [blocked] };
-  const out = applyDraft(plan, { now });
-  if (out.problems) return out;
-  commit(out);
-  showcase?.applied(plan.applied, out.plan.applied, out.result.run.stats);
-  return out;
-}
+// 套用按鈕走 application/plan-apply.js：提交前再問一次 applyBlock，提交後呼叫 applied 記換線紀錄
 
 // ── 控制器 ──
 //
@@ -326,7 +313,7 @@ export function createShowcase({ storage, host, clock = () => performance.timeOr
       if (state.phase === 'producing') followBatch();
     },
     applyBlock: () => applyBlock(state, host.status()),
-    // applyPlan 通過檢查、正式布局已經換成 after；stats 是新正式布局的模擬結果（批次履歷用）
+    // 套用通過檢查（plan-apply.js 的 commitApply）、正式布局已經換成 after；stats 是新正式布局的模擬結果（批次履歷用）
     applied(before, after, stats = null) {
       if (!state || !['confirm', 'paused'].includes(state.phase) || after.orderId !== orderId()) return;
       at('plan_ready'); at('confirmed'); at('layout');

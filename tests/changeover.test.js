@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runTool } from '../src/agent-tools.js';
-import { SHOWCASE_SCRIPTS, applyPlan, changeoverTimes, createShowcase, planningMessage, showcaseProblem } from '../src/changeover.js';
+import { applyPlan } from '../src/application/plan-apply.js';
+import { SHOWCASE_SCRIPTS, changeoverTimes, createShowcase, planningMessage, showcaseProblem } from '../src/changeover.js';
 import { defaultResources } from '../src/factory-layout.js';
 import { mark } from '../src/hermes-timing.js';
 import { pickOption, planId } from '../src/plan-options.js';

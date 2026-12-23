@@ -15,6 +15,7 @@ export const READ_ONLY = '這個分頁是唯讀，要先按「接手控制」';
 export function createRemoteProduction({ api, control, onChange = () => {}, pollMs = POLL_MS }) {
   let batch = null, live = null, version = null, history = [], clock = new PlaybackClock(0);
   let commandError = null, sending = 0, polling = null, again = false;
+  let checked = false; // 問到伺服器的最新批次了沒（查不到不能建批：可能已經有這一批）
   const changed = () => onChange();
   const status = () => batch?.state.status ?? null;
   const readOnly = () => control.held ? null : READ_ONLY;
@@ -57,6 +58,7 @@ export function createRemoteProduction({ api, control, onChange = () => {}, poll
     const before = JSON.stringify([live?.wait, live?.error, live?.busy, live?.cameras, live?.rate, live?.offline]);
     control.observe(reply.control);
     live = reply;
+    checked = true;
     let dirty = false;
     if (reply.version !== version) {
       if (reply.run_id === null) { batch = null; version = reply.version; dirty = true; }
@@ -96,6 +98,7 @@ export function createRemoteProduction({ api, control, onChange = () => {}, poll
   return {
     get batch() { return batch; },
     get history() { return history; },
+    get checked() { return checked; },
     get wait() { return live?.wait ?? null; },
     get error() { return commandError ?? live?.offline ?? live?.error ?? null; },
     get clock() { return clock; },
