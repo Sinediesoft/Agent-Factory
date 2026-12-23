@@ -1,3 +1,4 @@
+// @ts-check
 // Vision 服務（計畫 P4-2，主企劃 7.2、7.6、7.7）：一張截圖 → 讀值。劣化由這裡依批次快照的情境決定，
 // 瀏覽器只送批次、工序、第幾次與 PNG，不能指定要套什麼。讀值不寫批次帳：瀏覽器拿到後照 P3 記 recognition.completed。
 //
@@ -14,6 +15,7 @@ const UNREAD = Object.freeze({ text: null, confidence: 0 });
 const fail = (code, message) => ({ ok: false, code, message });
 
 // runOf(id)：批次帳的 getRun（要有 run.scenario 與 run.revisions）。decoder：decode.js 的 createDecoder 結果
+/** @returns {import('../../src/contracts/capture.js').VisionService} */
 export function createVisionService({ decoder, store, runOf, timeoutMs = DEFAULT_TIMEOUT_MS }) {
   const inflight = new Map(); // 同一個 ID 同時送兩次只解一次
 

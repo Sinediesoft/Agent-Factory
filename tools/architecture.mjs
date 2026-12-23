@@ -16,7 +16,7 @@ const ALL = ['contracts', 'domain', 'application', 'client', 'scene', 'ui', 'ent
 
 export const LAYERS = {
   // 只有 JSDoc 型別的共用結構，沒有執行時程式
-  contracts: { env: 'pure', may: [], packages: [], paths: [] },
+  contracts: { env: 'pure', may: [], packages: [], paths: ['src/contracts/'] },
   // 業務規則與純計算：不碰 DOM、Three.js、HTTP、SQLite 或 Vite
   domain: { env: 'pure', may: ['contracts'], packages: [], paths: [
     'src/domain/', 'src/cnc-front-transfer.js', 'src/config.js', 'src/evidence.js', 'src/execution-ledger.js',
@@ -76,10 +76,17 @@ const ASSETS = /\.(css|png|jpe?g|webp|svg|glb|gltf|wasm|woff2?)$/;
 // 要有 // @ts-check 的檔（tsc 只檢查有這行的檔），寫法同 paths。P8 新開的四個資料夾整個要檢查，之後放進去的檔也一樣：
 //   契約、1A 的 domain/、1B 的 application/、1C 與 2B 的 scene/；
 // 另外是 3、4 抽出的入口與用戶端、批次領域核心、批次帳寫入路徑與截圖到讀值整條路徑
-export const TYPED = [];
+export const TYPED = [
+  'src/contracts/', 'src/domain/', 'src/application/', 'src/scene/',
+  'src/capture-page.js', 'src/main.js',                        // 3
+  'src/production-client.js', 'src/run-history.js',            // 4
+  'src/plan-approval.js', 'src/production-driver.js', 'src/production-run.js', 'src/recognition.js',
+  'services/production/store.js',
+  'server/capture.js', 'server/runner.js', 'services/vision/service.js', 'src/vision-capture.js', 'src/vision-server.js',
+];
 
 // 兩個 workflow（Node 22 的 deploy.yml、Node 24 的 images.yml）都要跑的檢查
-export const CHECKS = ['npm run lint', 'npm run check:boundaries', 'npm test'];
+export const CHECKS = ['npm run lint', 'npm run typecheck', 'npm run check:boundaries', 'npm test'];
 
 // path 是否落在表的一項（確切檔名，或以 / 結尾的資料夾）
 export const matches = (path, entry) => entry.endsWith('/') ? path.startsWith(entry) : path === entry;

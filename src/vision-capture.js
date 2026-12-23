@@ -1,3 +1,4 @@
+// @ts-check
 // 辨識相機與截圖讀值（計畫 P4-3，主企劃 7.2、9.4；D3、D7）。
 // 每台機台一個辨識相機，在夾具正上方往下拍工件頂面，離屏渲染 640×480，不動使用者的畫面。
 // 姿態與像素轉換是純函式（Node 測得到）；createCaptureRig 要 WebGL，只在瀏覽器用。
@@ -96,12 +97,13 @@ export function createCaptureRig({ THREE, renderer, scene, scale = () => 1 }) {
       return { pixels: render(entry), render: performance.now() - began };
     },
     // 編成 PNG（Vision 服務收 8-bit RGBA），回 { png: Blob, timing: { render, encode } }
+    /** @returns {Promise<import('./contracts/capture.js').BlobShot>} */
     async encode(shot) {
       const began = performance.now();
       canvas ??= Object.assign(document.createElement('canvas'), { width, height });
       canvas.getContext('2d').putImageData(new ImageData(shot.pixels, width, height), 0, 0);
-      const png = await new Promise((resolve, reject) =>
-        canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('PNG 編碼失敗')), 'image/png'));
+      const png = await /** @type {Promise<Blob>} */ (new Promise((resolve, reject) =>
+        canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('PNG 編碼失敗')), 'image/png')));
       return { png, timing: { render: shot.render, encode: performance.now() - began } };
     },
   };
@@ -109,6 +111,7 @@ export function createCaptureRig({ THREE, renderer, scene, scale = () => 1 }) {
 
 // 驅動端的 reader（production-driver.js）：capture 給這一次的 PNG，送 Vision 服務讀值。
 // 失敗丟例外，驅動端記成讀不到；roundTrip 是上傳到回應的毫秒（含伺服器解碼）
+/** @param {{ capture: (request: import('./contracts/capture.js').ReaderRequest) => Promise<import('./contracts/capture.js').BlobShot>, base?: string, fetch?: typeof fetch }} deps */
 export function visionReader({ capture, base = '/vision', fetch: fetchFn = (input, init) => fetch(input, init) }) {
   return async request => {
     const { png, timing } = await capture(request);

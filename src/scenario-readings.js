@@ -113,6 +113,7 @@ export const PRESETS = Object.freeze([
 
 // operations：這批第 1 版的工序（production-run.js 的 operationsOf）。回 Scenario；找不到目標時 inject 指向不存在的工序，
 // 由 missingTargets 擋下
+/** @returns {import('./contracts/production.js').Scenario} */
 export function presetScenario(name, operations) {
   const preset = PRESETS.find(p => p.name === name) ?? PRESETS[0];
   const pieces = [...new Set(operations.map(op => op.piece))].sort();

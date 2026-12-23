@@ -1,3 +1,4 @@
+// @ts-check
 // 取像頁（P7-2，計畫 D5；P8-3 起自己組裝）：無畫面瀏覽器開 /?capture，由伺服器經 CDP 呼叫（server/capture.js）。
 // 只有共用 3D 場景（src/scene/）與伺服器送來的批次快照：不掛控制台、Hermes、控制權與業務輪詢，不讀寫草稿，不跑主畫面迴圈，
 // 不呼叫任何 API，不推進也不報工。入口（main.js）把下面三項掛成 window.factoryCapture：
@@ -12,13 +13,16 @@ import { createSceneCapture } from './scene/capture.js';
 import { createFactoryScene } from './scene/factory-scene.js';
 import { PLAIN_VIEW, createBatchRuns, indexRun, sceneSource } from './scene/scene-data.js';
 
+/** @param {Blob} blob @returns {Promise<import('./contracts/capture.js').Base64Png>} */
 const base64 = blob => new Promise((resolve, reject) => {
   const reader = new FileReader();
-  reader.onload = () => { const url = reader.result; resolve(url.slice(url.indexOf(',') + 1)); };
+  // readAsDataURL 的結果是 data:image/png;base64,… 字串，去掉前綴就是 Base64Png
+  reader.onload = () => { const url = /** @type {string} */ (reader.result); resolve(/** @type {any} */ (url.slice(url.indexOf(',') + 1))); };
   reader.onerror = () => reject(reader.error);
   reader.readAsDataURL(blob);
 });
 
+/** @returns {import('./contracts/capture.js').CapturePage} */
 export function mountCapturePage() {
   let current = null; // 伺服器最後送來的批次快照
   // 批次某一版的時刻表不留快取：只留這一批生效的版與初版（辨識相機綁初版的布局）

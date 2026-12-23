@@ -1,3 +1,4 @@
+// @ts-check
 // /vision/* 路由（計畫 P4-2）：跟 /production/* 一樣在伺服器這邊，靜態版沒有（只有預排回放）。
 // 規則在 services/vision/service.js，這裡只對路由與狀態碼。
 //   POST /vision/read?run=&operation=&attempt=    body 是 PNG，回 Reading；原圖、劣化後的圖與讀值存檔
@@ -7,12 +8,18 @@ import { createDecoder } from '../services/vision/decode.js';
 import { createVisionService } from '../services/vision/service.js';
 import { createCaptureStore } from '../services/vision/store.js';
 
+/** @typedef {import('./contracts/capture.js').VisionService} VisionService */
+
 const PREFIX = '/vision';
 const BODY_LIMIT = 4 * 1024 * 1024; // 640×480 的截圖約 100～300 KB
 const STATUS = { bad_request: 400, not_found: 404 };
 
 // vision：service.js 的服務，或還沒就緒時的 Promise（wasm 載入中）；store：截圖保存
 // readable：瀏覽器能不能送圖來讀。私有服務由伺服器自己取像，不收（P7-3）
+/**
+ * @param {{ vision: VisionService | Promise<VisionService>, store: ReturnType<typeof createCaptureStore> }} services
+ * @param {{ readable?: boolean }} [options]
+ */
 export function visionRoutes({ vision, store }, { readable = true } = {}) {
   return async (req, res, next) => {
     const url = new URL(req.url, 'http://local'), path = url.pathname;

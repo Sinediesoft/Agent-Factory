@@ -1,3 +1,4 @@
+// @ts-check
 // 正式批次（P3-0，主企劃 7.1、7.4、9.4）。純函式，不碰畫面與網路：
 //   operationsOf(sim)    時刻表裡每道工序的進站點（加工起點）與出站點（加工終點）
 //   foldRun(run, events) 事件依 seq 摺疊成批次狀態。重新整理、回看、歷史批次都用它，不另存一份狀態
@@ -20,7 +21,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
 
 export const operationId = (piece, step, index) => `${piece}-${step}-${String(index).padStart(2, '0')}`;
 
-// type Operation = { id, piece, step, index, station, start, end }；index 是配方第幾道，從 1 起算
+/** @returns {import('./contracts/production.js').Operation[]} */
 export function operationsOf(sim) {
   const route = sim.config.recipe.route.map(s => s.id);
   const ends = new Map(sim.events.filter(e => e.type === 'process_completed').map(e => [`${e.piece}:${e.step}`, e.tick]));
@@ -31,11 +32,13 @@ export function operationsOf(sim) {
   });
 }
 
-// type Run = { id, orderId, recipeCode, date, scenario, settings, routingVersion?, revisions: Revision[] }
-//   routingVersion：建批時的路由版本。P7-1 以前的批次沒有這一欄，重播用 routingOf
-// type Revision = { revision, effectiveSeq, effectiveTick, operations, durationTicks, isolate: { piece, tick }[] }
-//   第 1 版從頭生效。之後每一版由一筆 schedule.revised 事件發布：effectiveSeq 是那筆事件的 seq，
-//   effectiveTick 是它的 sim_tick；isolate 是到這一版為止累計隔離的工件。最後一版是最新版本。
+// Run 與 Revision 的欄位見 src/contracts/production.js。routingVersion 是建批時的路由版本，
+// P7-1 以前的批次沒有這一欄，重播用 routingOf
+/**
+ * @param {{ id: string, orderId: string, date: string, sim: any, scenario: import('./contracts/production.js').Scenario,
+ *   settings?: import('./contracts/production.js').RunSettings }} input
+ * @returns {import('./contracts/production.js').Run}
+ */
 export function newRun({ id, orderId, date, sim, scenario, settings = DEFAULT_SETTINGS }) {
   return { id, orderId, recipeCode: sim.config.recipe.code, date, scenario, settings, routingVersion: sim.config.routingVersion,
     revisions: [{ revision: 1, effectiveSeq: 1, effectiveTick: 0, operations: operationsOf(sim), durationTicks: sim.durationTicks, isolate: [] }] };
@@ -72,7 +75,9 @@ export function belongs(run, event) {
 
 const RESULTS = ['match', 'mismatch', 'unreadable', 'low_confidence'];
 // 批次狀態：生產中或停線是 LIVE，完成或終止是 FINAL（終態）
+/** @type {ReadonlySet<string>} */
 export const LIVE = new Set(['running', 'stopped']);
+/** @type {ReadonlySet<string>} */
 export const FINAL = new Set(['completed', 'terminated']);
 const RECOGNITION_STOP = new Set(['mismatch', 'unconfirmed']);
 export const MES_STOP = new Set(['mes_failed', 'mes_rejected']);
@@ -238,6 +243,11 @@ function apply(state, event) {
 //   fault：第一筆不合法的事件 { event_id, seq, reason }；有 fault 時狀態停在它之前，nextAction 回 null
 //   published：MES 已確認的最新派工版本（0 是還沒確認）
 //   pending：批次帳裡結果未知的 MES 交易（呼叫端傳入），只影響下一筆事件的 check，不影響重播
+/**
+ * @param {import('./contracts/production.js').Run} run @param {import('./contracts/production.js').ProductionEvent[]} events
+ * @param {{ pending?: object[] }} [options]
+ * @returns {import('./contracts/production.js').BatchState}
+ */
 export function foldRun(run, events, { pending = [] } = {}) {
   const ignored = { duplicate: 0, other_batch: 0, other_revision: 0 }, unique = new Map();
   for (const event of events) {
@@ -248,7 +258,7 @@ export function foldRun(run, events, { pending = [] } = {}) {
   }
   const every = run.revisions.flatMap(r => r.operations);
   const operations = Object.fromEntries(every.map(op => [op.id, { recognitions: [], trackIn: false, trackOut: false, replaced: false, release: null }]));
-  const state = { status: 'ready', tick: 0, seq: 0, revision: run.revisions[0].revision, published: 0, operations,
+  const state = { status: /** @type {import('./contracts/production.js').RunStatus} */ ('ready'), tick: 0, seq: 0, revision: run.revisions[0].revision, published: 0, operations,
     interlock: null, fault: null, pending: [] };
   const ordered = [...unique.values()].sort((a, b) => a.seq - b.seq || a.event_id.localeCompare(b.event_id));
   for (const event of ordered) {

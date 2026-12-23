@@ -1,0 +1,17 @@
+{
+  // P8-5：npm run typecheck。只檢查開頭有 // @ts-check 的檔，必須有的清單在 tools/architecture.mjs 的 TYPED；
+  // 其他 JS 只提供推斷出來的型別，不報錯。型別強度來自邊界的 JSDoc（src/contracts/），所以先不開 strict
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "strict": false,
+    "target": "es2024",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["es2024", "dom", "dom.iterable"],
+    "types": ["node", "vite/client"],
+    "skipLibCheck": true
+  },
+  "include": ["src", "server", "services", "tools", "tests", "deploy", "*.js", "*.cjs"]
+}

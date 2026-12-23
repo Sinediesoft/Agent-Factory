@@ -1,3 +1,4 @@
+// @ts-check
 // 主畫面的視角（P8-2B）：相機、拖曳旋轉縮放，以及全局檢視與模組編輯的取景。要看哪裡由操作頁決定（監視、試播直接擺 camera 與 controls）；
 // 取像頁不用它，辨識相機在 vision-capture.js。
 import * as THREE from 'three';

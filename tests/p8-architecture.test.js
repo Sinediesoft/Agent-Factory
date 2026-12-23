@@ -1,5 +1,5 @@
-// P8-5 架構檢查的反例。在暫存副本埋一個違規，跑真正的檢查指令（ESLint、tools/check-boundaries.mjs），
-// 要非零退出、訊息指出原因；什麼都沒埋的副本兩項都通過。規則被放寬或檢查壞掉時這裡會失敗。
+// P8-5 架構檢查的反例。在暫存副本埋一個違規，跑真正的檢查指令（ESLint、tsc、tools/check-boundaries.mjs），
+// 要非零退出、訊息指出原因；什麼都沒埋的副本三項都通過。規則被放寬或檢查壞掉時這裡會失敗。
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -9,10 +9,11 @@ import { after, before, test } from 'node:test';
 
 const ROOT = join(import.meta.dirname, '..');
 const COPIED = ['src', 'server', 'services', 'tools', 'tests', 'deploy', '.github', '.dockerignore', 'package.json',
-  'package-lock.json', 'eslint.config.js', 'vite.config.js', 'test-demo.cjs', 'index.html', 'studio.html',
+  'package-lock.json', 'tsconfig.json', 'eslint.config.js', 'vite.config.js', 'test-demo.cjs', 'index.html', 'studio.html',
   'app.html', 'factory-agent-proposal.html', 'docs/visuals/vision-report-failures.png'];
 const COMMANDS = {
   lint: file => ['node_modules/eslint/bin/eslint.js', file],
+  typecheck: () => ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.json'],
   boundaries: () => ['tools/check-boundaries.mjs'],
 };
 const prepend = text => s => text + s;
@@ -72,11 +73,46 @@ const CASES = [
     files: { 'server/static.js': s => `${s}\nexport const here = () => __dirname;\n` }, expect: /'__dirname' is not defined/ },
   { name: '畫面匯入 TypeScript 檔', check: 'lint', file: 'src/gantt.js',
     files: { 'src/gantt.js': prepend("import './helper.ts';\n"), 'src/helper.ts': 'export const x = 1;\n' }, expect: /ui 層不可匯入 src\/helper\.ts/ },
+  // tsc：錯版號型別、漏必要欄位、Blob／base64／Buffer 混用
+  { name: '版號寫成字串', check: 'typecheck', files: { 'src/production-run.js': replace('revisions: [{ revision: 1,', "revisions: [{ revision: '1',") },
+    expect: /src\/production-run\.js\(\d+,\d+\): error TS2322/ },
+  { name: '核准漏了增購總額', check: 'typecheck', files: { 'src/plan-approval.js': replace(', purchaseTotal: total(purchases) }', ' }') },
+    expect: /src\/plan-approval\.js.*purchaseTotal/ },
+  { name: '取像頁回 Blob 而不是 base64', check: 'typecheck',
+    files: { 'src/capture-page.js': replace('return { png: await base64(png), timing };', 'return { png, timing };') },
+    expect: /src\/capture-page\.js\(\d+,\d+\): error TS2322/ },
+  { name: '伺服器把 base64 當 Buffer', check: 'typecheck',
+    files: { 'server/capture.js': replace("png: Buffer.from(out.png, 'base64')", 'png: out.png') }, expect: /server\/capture\.js\(\d+,\d+\): error TS2322/ },
+  { name: 'Vision 收到 base64 字串', check: 'typecheck',
+    files: { 'server/runner.js': replace('attempt, png: shot.png })', "attempt, png: shot.png.toString('base64') })") },
+    expect: /server\/runner\.js\(\d+,\d+\): error TS2322/ },
+  { name: 'Vision 路由把 base64 送去辨識', check: 'typecheck',
+    files: { 'src/vision-server.js': replace("attempt: Number(q.get('attempt')), png });", "attempt: Number(q.get('attempt')), png: png.toString('base64') });") },
+    expect: /src\/vision-server\.js\(\d+,\d+\): error TS2322/ },
+  // 兩種生產服務來源都要符合驅動端的 LedgerApi；訊息的第二行才寫缺哪一欄，所以比對錯誤行與內容兩處
+  { name: '直連來源少了 latest', check: 'typecheck',
+    files: { 'src/production-client.js': replace("  latest: async () => ({ ok: true, id: ledger.latestRunId() }),\n", '') },
+    expect: /src\/production-client\.js\(\d+,\d+\): error TS2741/, detail: /Property 'latest' is missing/ },
+  { name: 'HTTP 來源少了 mes', check: 'typecheck',
+    files: { 'src/production-client.js': replace("    mes: (id, method, body = {}) => call('POST', `/runs/${id}/mes/${method}`, body),\n", '') },
+    expect: /src\/production-client\.js\(\d+,\d+\): error TS1360/, detail: /Property 'mes' is missing/ },
+  { name: '驅動端事件漏了排程版號', check: 'typecheck',
+    files: { 'src/production-driver.js': replace('order_id: batch.run.orderId, schedule_revision: batch.state.revision, type, ...fields });', 'order_id: batch.run.orderId, type, ...fields });') },
+    expect: /src\/production-driver\.js\(\d+,\d+\): error TS2345/, detail: /Property 'schedule_revision' is missing/ },
+  { name: '批次帳寫入的版號是字串', check: 'typecheck',
+    files: { 'services/production/store.js': replace('revisions: [{ ...first, revision: 1,', "revisions: [{ ...first, revision: '1',") },
+    expect: /services\/production\/store\.js\(\d+,\d+\): error TS2322/ },
   // check-boundaries：整個專案
   { name: '靜態循環', check: 'boundaries', files: { 'src/production-run.js': prepend("import './reschedule.js';\n") },
     expect: /靜態循環：src\/production-run\.js → src\/reschedule\.js/ },
   { name: '新檔沒有分層（整體）', check: 'boundaries', files: { 'src/new-module.js': 'export const x = 1;\n' }, expect: /src\/new-module\.js 沒有分層/ },
+  { name: '受檢檔拿掉 @ts-check', check: 'boundaries', files: { 'src/run-history.js': replace('// @ts-check\n', '') },
+    expect: /src\/run-history\.js 要有 \/\/ @ts-check/ },
   { name: '整檔關閉型別檢查', check: 'boundaries', files: { 'src/sim.js': prepend('// @ts-nocheck\n') }, expect: /src\/sim\.js 整檔關閉型別檢查/ },
+  { name: '型別資料夾的新檔沒有 @ts-check', check: 'boundaries', files: { 'src/domain/new-rule.js': 'export const x = 1;\n' },
+    expect: /src\/domain\/new-rule\.js 要有 \/\/ @ts-check/ },
+  { name: '契約檔有執行碼', check: 'boundaries', files: { 'src/contracts/production.js': s => `${s}export const LIMIT = 1;\n` },
+    expect: /src\/contracts\/production\.js 只能有型別/ },
   { name: '測試檔放進子資料夾', check: 'boundaries', files: { 'tests/more/extra.test.js': "import 'node:test';\n" },
     expect: /tests\/more\/extra\.test\.js 不在 tests\/ 第一層/ },
   { name: '測試檔叫 .spec.js', check: 'boundaries', files: { 'tests/extra.spec.js': "import 'node:test';\n" },
@@ -98,8 +134,8 @@ const CASES = [
   { name: '公開目錄放了測資', check: 'boundaries', files: { 'public/orders.json': '{}\n' }, expect: /public\/orders\.json 會原樣複製進公開建置/ },
   { name: '映像 workflow 少了觸發路徑', check: 'boundaries', files: { '.github/workflows/images.yml': replace("      - 'tools/**'\n", '') },
     expect: /改 tools\/architecture\.mjs 不會觸發 \.github\/workflows\/images\.yml/ },
-  { name: 'Pages workflow 少了架構檢查', check: 'boundaries',
-    files: { '.github/workflows/deploy.yml': replace('      - run: npm run check:boundaries\n', '') }, expect: /deploy\.yml 沒有跑 npm run check:boundaries/ },
+  { name: 'Pages workflow 少了型別檢查', check: 'boundaries',
+    files: { '.github/workflows/deploy.yml': replace('      - run: npm run typecheck\n', '') }, expect: /deploy\.yml 沒有跑 npm run typecheck/ },
   { name: 'workflow 的檢查被註解掉', check: 'boundaries',
     files: { '.github/workflows/deploy.yml': replace('      - run: npm run lint\n', '      # - run: npm run lint\n') }, expect: /deploy\.yml 沒有跑 npm run lint/ },
   { name: 'workflow 的檢查失敗也放行', check: 'boundaries',
@@ -139,8 +175,8 @@ function planted(files, fn) {
 }
 
 // 報告（diagnostic）記下每個指令的退出碼與命中的那一行，當作非零退出的證據
-test('沒埋違規的副本：ESLint 與架構檢查都通過', t => {
-  for (const [check, args] of [['lint', '.'], ['boundaries']]) {
+test('沒埋違規的副本：ESLint、tsc 與架構檢查都通過', t => {
+  for (const [check, args] of [['lint', '.'], ['typecheck'], ['boundaries']]) {
     const { status, output } = run(check, args);
     t.diagnostic(`${check} exit ${status}`);
     assert.equal(status, 0, `${check} 應通過：\n${output.slice(-2000)}`);

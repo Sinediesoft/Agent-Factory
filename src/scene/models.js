@@ -1,3 +1,4 @@
+// @ts-check
 // 3D 模型（P8-2B）：載入 public/models 的 GLB，以及從樣板組出機台的加工動畫與 CNC 外殼。只建 Three.js 物件，掛到場景與點選登記由 factory-scene.js 做。
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';

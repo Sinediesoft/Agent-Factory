@@ -1,3 +1,4 @@
+// @ts-check
 // 辨識截圖（P4-3，P8-2B 抽出）：3D 設到關卡那個 tick、那件貼上這一次的標記，用場景的辨識相機拍。操作頁與取像頁共用。
 // 拍的是實際的場景，不是使用者正在看的畫面：機內監視會藏別台機台與工件、剖開機殼，機外監視藏別區，上下料試播藏別台。
 // 所以拍的當下切回一般場景；拍完不論成功或擲錯都在 finally 還原使用者的畫面與那件的外觀，還原之後才編 PNG。
@@ -26,6 +27,7 @@ export function createSceneCapture({ scene, ready, showing, stateAt, restore }) 
       return plain(stateAt(), () => scene.rig.bind(stations));
     },
     // 一次辨識截圖，回 { png: Blob, timing }。標記貼圖先等好（等的期間不淘汰），3D 不是在播這一批就不拍
+    /** @returns {Promise<import('../contracts/capture.js').BlobShot>} */
     async shoot({ run, operation, attempt, tick, replaced }) {
       const look = textureFor(run.scenario, operation, { attempt, replaced }), mark = markOf({ recipeCode: run.recipeCode, date: run.date, ...look });
       let shot;

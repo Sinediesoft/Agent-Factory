@@ -1,3 +1,4 @@
+// @ts-check
 // 取像程序的連線端（P7-2，計畫 D5）：用 CDP 接到另一個容器的無畫面瀏覽器，開取像頁（/?capture，src/capture-page.js），
 // 給批次快照與哪一道關卡，拿回那台機台的辨識截圖。瀏覽器不碰 API 與資料卷，批次內容由這裡送進頁面。
 //
@@ -7,6 +8,7 @@
 // 一次只拍一張，後到的排隊。瀏覽器斷線、當掉或逾時就丟例外並重新連線，不換成別的讀值來源；要不要再拍由呼叫端決定。
 export const SHOT_TIMEOUT_MS = 10000; // 容量試驗在約 2 個慢核心時最慢一張 4.2 秒
 const LOAD_TIMEOUT_MS = 60000, RETRY_MS = [1000, 2000, 5000, 10000, 30000];
+/** @returns {Promise<void>} */
 const sleep = (ms, signal) => new Promise(resolve => {
   const timer = setTimeout(resolve, ms);
   signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
@@ -44,12 +46,15 @@ const within = (promise, ms, what) => {
 };
 
 // cdp：瀏覽器的除錯位址；page：取像頁的網址
+/** @returns {import('../src/contracts/capture.js').Capturer} */
 export function createCapture({ cdp, page, log, shotTimeoutMs = SHOT_TIMEOUT_MS }) {
   const stopped = new AbortController(), wanted = new URL(page);
   // 同一台主機的取像頁都算（只有埠號可以不同）：別台主機的服務共用這個瀏覽器時不關它的頁
   const samePage = url => URL.canParse(url) && ['hostname', 'pathname', 'search'].every(k => new URL(url)[k] === wanted[k]);
   let current = null, error = null, shots = 0;
+  /** @type {'connecting' | 'ready' | 'down'} */
   let state = 'connecting';
+  /** @type {Promise<unknown>} */
   let queue = Promise.resolve();
 
   async function connect() {
@@ -68,7 +73,7 @@ export function createCapture({ cdp, page, log, shotTimeoutMs = SHOT_TIMEOUT_MS 
       link.on(m => { if (m.method === 'Inspector.targetCrashed' || m.method === 'Target.targetCrashed') link.close(); });
       await link.send('Inspector.enable', {}, sessionId);
       await link.send('Page.enable', {}, sessionId);
-      const loaded = new Promise(resolve => link.on(m => { if (m.method === 'Page.loadEventFired') resolve(); }));
+      const loaded = /** @type {Promise<void>} */ (new Promise(resolve => link.on(m => { if (m.method === 'Page.loadEventFired') resolve(); })));
       const { errorText } = await link.send('Page.navigate', { url: page }, sessionId);
       if (errorText) throw new Error(`取像頁打不開：${errorText}`);
       // 載入中瀏覽器當掉就不會有 loadEventFired，斷線要馬上知道，不等到逾時
@@ -107,6 +112,11 @@ export function createCapture({ cdp, page, log, shotTimeoutMs = SHOT_TIMEOUT_MS 
   })();
 
   // use(link) 在這一批已經開好的頁面上做；換批次要重套布局、每台試拍一張，比單張久，時限分開算
+  /**
+   * @template T
+   * @param {import('../src/contracts/production.js').BatchView} view @param {(link: any) => T | Promise<T>} use
+   * @returns {Promise<T>}
+   */
   async function on(view, use) {
     if (!current) throw new Error(`取像程序沒有就緒：${error ?? '連線中'}`);
     const link = current;
@@ -122,10 +132,12 @@ export function createCapture({ cdp, page, log, shotTimeoutMs = SHOT_TIMEOUT_MS 
     }
   }
   const take = request => on(request.view, async link => {
+    /** @type {import('../src/contracts/capture.js').WireShot} 取像頁（capture-page.js）回的 */
     const out = await within(link.evaluate(`window.factoryCapture.shoot(${JSON.stringify(request)})`), shotTimeoutMs, '取像');
     shots++;
     return { png: Buffer.from(out.png, 'base64'), timing: out.timing };
   });
+  /** @template T @param {() => Promise<T>} work @returns {Promise<T>} */
   const enqueue = work => {
     const job = queue.then(work);
     queue = job.catch(() => {});

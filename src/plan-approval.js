@@ -1,9 +1,6 @@
+// @ts-check
 // 核准的方案（P7-1，D2）。瀏覽器把使用者確認的內容連同布局與資源送出，伺服器用同一份程式重算，全部相符才建批。
-//
-// type Approval = { id, draftId, draftRevision, simulator, completedTick, workOrder: WorkOrder|null,
-//                   stockBefore: Record<type, n>, stockEdits: Record<type, delta>, purchases: Purchase[], purchaseTotal }
-//   id：一次核准一個，重送同一個 id 只會得到同一批
-//   庫存的每一項變動都要有出處：stockBefore ＋ 使用者確認的增購 ＋ 資源面板手動調整 ＝ 送出的庫存
+// 核准內容的形狀見 contracts/production.js 的 Approval
 import { DEMO, ORDERS, ROUTING } from './config.js';
 import { catalog, parseFactoryLayout, parseResources } from './factory-layout.js';
 import { runLayout } from './plan-state.js';
@@ -13,6 +10,12 @@ import { workOrderProblems } from './work-order.js';
 const total = purchases => purchases.reduce((sum, p) => sum + p.subtotal, 0);
 
 // 建批次要送的內容。applied：plan-state.js 的 Applied；sim：它的時刻表
+/**
+ * @param {any} applied @param {any} sim
+ * @param {{ approvalId: string, scenario: import('./contracts/production.js').Scenario,
+ *   settings?: import('./contracts/production.js').RunSettings }} options
+ * @returns {import('./contracts/production.js').BatchInput}
+ */
 export function batchInput(applied, sim, { approvalId, scenario, settings }) {
   const { id, date, ...run } = newRun({ id: '', date: '', orderId: applied.orderId, sim, scenario, settings });
   const { draftId, draftRevision, stockBefore, stockEdits, purchases } = applied.basis;

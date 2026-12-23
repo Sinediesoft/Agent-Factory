@@ -1,3 +1,4 @@
+// @ts-check
 // 正式批次的驅動端（P3-3，主企劃 7.1、7.1.1；CR-08）。不碰 DOM：生產列在 production-bar.js，app.js 把 3D 接到這裡的時鐘。
 //
 // 批次帳（services/production/store.js）是唯一的真相：每一步做完都重讀一次摺疊後的狀態，瀏覽器不自己記進度。
@@ -51,6 +52,19 @@ const configOf = run => factoryConfig(run.layout, ORDERS[run.orderId], { routing
 // captureHoldMs：伺服器推進時用（server/runner.js）。相機沒就緒或 reader 丟 { hold: true } 代表沒拍到圖：不記辨識，停在關卡再試，
 //   超過這個時間記一次停線。null（瀏覽器自己拍）照讀不到處理
 // restartReason：接回還在生產的批次時記的停線原因
+/**
+ * @typedef {object} DriverOptions
+ * @property {import('./contracts/production.js').LedgerApi} api
+ * @property {() => number} [now]
+ * @property {() => void} [onChange]
+ * @property {(request: import('./contracts/capture.js').ReaderRequest) => Reading | Promise<Reading>} [reader]
+ * @property {(run: import('./contracts/production.js').Run) => Promise<{ ok: boolean, error?: string }>} [prepare]
+ * @property {number} [readTimeoutMs]
+ * @property {number | null} [captureHoldMs]
+ * @property {string} [restartReason]
+ */
+/** @typedef {import('./contracts/capture.js').Reading} Reading */
+/** @param {DriverOptions} options */
 export function createProductionDriver({ api, now = Date.now, onChange = () => {}, reader = scenarioReader,
   prepare = async () => ({ ok: true }), readTimeoutMs = READ_TIMEOUT_MS, captureHoldMs = null, restartReason = 'page_reload' }) {
   let batch = null;         // { run, events, transactions, state }：批次帳 GET /runs/{id} 的結果
@@ -91,6 +105,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
   const durationOf = (run, state) => run.revisions.find(r => r.revision === state.revision).durationTicks;
 
   // 本機事件。批次帳給 seq；被拒絕時回原因代碼（畫面顯示），不重試
+  /** @param {import('./contracts/production.js').EventType} type @param {{ sim_tick: number } & Record<string, any>} fields */
   async function post(type, fields) {
     const runId = id(), reply = await api.event(runId, { event_id: sequenceId(runId, type, batch.state.seq + 1),
       production_run_id: runId, order_id: batch.run.orderId, schedule_revision: batch.state.revision, type, ...fields });
@@ -98,6 +113,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
     return reply;
   }
   // 辨識的 event_id 是決定性的（production-run.js 的 makeEvent 規則），重送才會被去重
+  /** @param {{ sim_tick: number, operation_id: string, attempt: number } & Record<string, any>} fields */
   const recognition = fields => api.event(id(), { event_id: recognitionId(id(), fields.operation_id, fields.attempt),
     production_run_id: id(), order_id: batch.run.orderId, schedule_revision: batch.state.revision, type: 'recognition.completed', ...fields });
 
@@ -164,6 +180,11 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
   }
 
   // 派工查詢：瀏覽器自己算次數，間隔照批次設定。manual 是停線中人工重試：只查一次，不等間隔
+  // 回 MES 的派工（recipe_code、operation）；失敗回 { failed, reply }；等下次重試回 null
+  /**
+   * @param {import('./contracts/production.js').Operation} op @param {{ manual?: boolean }} [options]
+   * @returns {Promise<{ ok?: boolean, failed?: string, reply?: object, recipe_code?: string, operation?: { piece: string } } | null>}
+   */
   async function dispatch(op, { manual = false } = {}) {
     const tries = (dispatchTries.get(op.id) ?? 0) + 1, { retries, backoffMs } = batch.run.settings.mes;
     wait = { text: waitText('get_dispatch', op, tries), until: 0 };
@@ -354,6 +375,10 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
     // autoStart：三單展示確認套用後不用再按「開始生產」。onOpen(run)：批次帳給了代號、還沒發布派工就通知
     // （三單展示從這裡開始跟這一批，相機、派工、開始各自記得到時間）
     // 同時只建一批：連按「建立批次」或套用後馬上換情境時，後一次排在前一次發布完之後，再把它當就緒批次終止
+    /**
+     * @param {import('./contracts/production.js').BatchInput} input
+     * @param {{ autoStart?: boolean, onOpen?: (run: import('./contracts/production.js').Run) => void }} [options]
+     */
     create(input, { autoStart = false, onOpen = () => {} } = {}) {
       const previous = creating;
       const job = (async () => {
@@ -459,6 +484,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
       const reply = await post('production.resumed', { sim_tick: batch.state.tick, operator });
       if (reply.ok) { wait = null; holdingSince = null; dispatchTries.clear(); clock.seek(batch.state.tick); clock.play(); }
     }),
+    /** @param {string} [reason] @param {{ operator?: string, note?: string }} [who] */
     async terminate(reason = 'operator', { operator, note } = {}) {
       if (FINAL.has(status()) || !batch || busy) return;
       error = null;

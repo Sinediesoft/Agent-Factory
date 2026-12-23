@@ -18,6 +18,10 @@ export const planKey = 'agentFactory.plan.v1';
 // 一份布局在一組資源下跑一張訂單。problems 非空時 run 是空的時刻表（看得到停著的工廠，不能回放）。
 // routing 是路由版本，預設用通用路網；其他 options 照傳給 buildSimulation（正式批次改排後的 isolate，P3-6）
 // 沒有這張訂單就丟例外，不能默默改跑別張
+/**
+ * @param {any} layout @param {string} orderId @param {any} resources
+ * @param {{ routing?: string, isolate?: { piece: string, tick: number }[] }} [options]
+ */
 export function runLayout(layout, orderId, resources, { routing = ROUTING.network, ...options } = {}) {
   if (!Object.hasOwn(ORDERS, orderId)) throw new Error(`沒有訂單 ${orderId}`);
   const config = factoryConfig(layout, ORDERS[orderId], { routing });

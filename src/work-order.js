@@ -2,7 +2,7 @@
 //
 // 檔案（JSON）：{ schema, source, external_id, version, demo_order, recipe: { id, version }, quantity, due_minutes }
 //   source＋external_id＋version 認一份工單；demo_order 是對應的示範單。due_minutes 是從開工起算的相對交期
-// type WorkOrder = { source, externalId, version, orderId, recipe: { id, version }, quantity, dueMinutes }
+// 讀入後的形狀見 contracts/production.js 的 WorkOrder
 // 只收和示範單一致的內容：配方、件數或交期不同就列出差異，不能改用別張單代跑。
 import { ORDERS } from './config.js';
 

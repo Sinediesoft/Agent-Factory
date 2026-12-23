@@ -1,3 +1,4 @@
+// @ts-check
 // 套用草稿的四步（P8-1B）。app.js 的套用按鈕與「建立批次／再生產一批」都走這裡；三單展示的狀態仍在 changeover.js。
 //
 //   1. 準備  批次狀態與三單展示允許套用，applyDraft 只算這一次，定下要送的請求和當下的條件（ApplyTerms）
@@ -21,16 +22,44 @@ import { presetScenario } from '../scenario-readings.js';
  * @property {number | null} lease 這個分頁握有的控制權編號；沒有控制權（靜態版、測試）是 null
  */
 
+/** @typedef {import('../contracts/production.js').Run} Run */
+/** @typedef {import('../contracts/production.js').BatchInput} BatchInput */
+/** @typedef {any} PlanState plan-state.js 的 PlanState，還沒納入 src/contracts/ */
+
 /**
  * 生產服務端（production-driver.js 或 remote-production.js）這裡用到的部分
  * @typedef {object} ApplyProduction
  * @property {() => string | null} applyBlock 批次生產中或停線時的原因
  * @property {boolean} checked 開頁後已經查到帳上現有的批次
- * @property {{ run: object, state: object } | null} batch 目前批次
+ * @property {import('../contracts/production.js').BatchView | null} batch 目前批次
  * @property {() => string | null} status 目前批次的狀態
  * @property {string | null} error
- * @property {(body: object) => Promise<string | null>} verify 伺服器重算，回不能套用的原因
- * @property {(body: object, options: { autoStart: boolean, onOpen: (run: object) => void }) => Promise<object | null>} create
+ * @property {(body: BatchInput) => Promise<string | null>} verify 伺服器重算，回不能套用的原因
+ * @property {(body: BatchInput, options: { autoStart: boolean, onOpen: (run: Run) => void }) => Promise<Run | null>} create
+ */
+
+/**
+ * 三單展示（changeover.js 的 createShowcase）這裡用到的部分
+ * @typedef {object} ApplyShowcase
+ * @property {() => string | null} applyBlock
+ * @property {(before: object, after: object, stats: object) => void} applied
+ * @property {(runId: string, orderId: string) => void} bound
+ * @property {{ phase: string } | null} state
+ * @property {(reason: string) => void} pause
+ */
+
+/**
+ * 準備的結果：擋下或不可行有 problems，否則 out 是 applyDraft 的結果（plan 與 result）
+ * @typedef {{ plan: PlanState, out?: ReturnType<typeof applyDraft>, problems?: string[] }} Prepared
+ */
+
+/**
+ * @typedef {object} ApplyOptions
+ * @property {ApplyProduction | null} [production]
+ * @property {ApplyShowcase | null} [showcase]
+ * @property {() => Date} [now]
+ * @property {typeof runLayout} [simulate] applyDraft 的試算，測試用它數次數
+ * @property {(out: object) => void} [commit] 換掉呼叫端的 plan
  */
 
 export const UNCHECKED = '還沒確認帳上現有的批次：連上生產服務、重新整理後再套用或建批';
@@ -43,6 +72,9 @@ const blockOf = (production, showcase) => serviceBlock(production) ?? showcase?.
 /**
  * 1. 準備。擋下或試算不可行回 { plan, problems }，否則回 { plan, out }（out 是 applyDraft 的結果）。
  * simulate 是 applyDraft 的試算（plan-state.js 的 runLayout），測試用它數次數
+ * @param {PlanState} plan
+ * @param {ApplyOptions} [options]
+ * @returns {Prepared}
  */
 export function prepareApply(plan, { production = null, showcase = null, now = () => new Date(), simulate = runLayout } = {}) {
   const blocked = blockOf(production, showcase);
@@ -54,6 +86,9 @@ export function prepareApply(plan, { production = null, showcase = null, now = (
 /**
  * 4. 提交。批次狀態與展示再擋一次（同步，和換布局之間不會插進別的事）。正式布局的 appliedAt 記提交這一刻。
  * commit(out) 換掉呼叫端的 plan；回提交的 { plan, result } 或 { plan, problems }
+ * @param {Prepared} prepared
+ * @param {ApplyOptions} [options]
+ * @returns {{ plan: PlanState, result?: ReturnType<typeof runLayout>, problems?: string[] }}
  */
 export function commitApply({ plan, out }, { production = null, showcase = null, commit = () => {}, now = () => new Date() } = {}) {
   const blocked = blockOf(production, showcase);
@@ -65,6 +100,7 @@ export function commitApply({ plan, out }, { production = null, showcase = null,
 }
 
 // 不經伺服器核對的套用：準備完直接提交（靜態版沒有生產服務）
+/** @param {PlanState} plan @param {ApplyOptions} [options] */
 export function applyPlan(plan, options = {}) {
   const prepared = prepareApply(plan, options);
   return prepared.problems ? prepared : commitApply(prepared, options);
@@ -78,7 +114,14 @@ export function applyPlan(plan, options = {}) {
  *   commit(out) 套用成功：換掉 plan、重畫
  *   changed()   核對中的狀態變了（更新套用按鈕）
  * production：ApplyProduction，靜態版是 null。newId：核准編號
- * @param {{ host: object, production?: ApplyProduction | null, now?: () => Date, newId?: () => string, simulate?: Function }} deps
+ * @typedef {object} ApplyHost
+ * @property {() => PlanState} plan
+ * @property {() => ApplyTerms} terms
+ * @property {ApplyShowcase | null} showcase
+ * @property {(out: object) => void} commit
+ * @property {() => void} changed
+ * @param {{ host: ApplyHost, production?: ApplyProduction | null, now?: () => Date, newId?: () => string,
+ *   simulate?: typeof runLayout }} deps
  */
 export function createPlanApply({ host, production = null, now = () => new Date(), newId = () => crypto.randomUUID(), simulate = runLayout }) {
   let applying = false;

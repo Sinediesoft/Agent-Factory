@@ -1,3 +1,4 @@
+// @ts-check
 // 伺服器端推進正式批次（P7-3，計畫 D5）。時鐘、取像、辨識與報工都在這裡，分頁只看畫面、下指令；分頁全關照樣做完。
 // 驅動端跟開發版是同一支（src/production-driver.js），差別是直接呼叫批次帳（ledgerClient）、讀值來自取像程序。
 //
@@ -17,20 +18,29 @@ const RATE = { min: 1, max: 1800 };
 const fail = (code, message) => ({ ok: false, code, message });
 
 // capture：server/capture.js；vision：Vision 服務的 Promise
+/**
+ * @param {{ ledger: import('../services/production/store.js').ProductionLedger,
+ *   capture: import('../src/contracts/capture.js').Capturer | null,
+ *   vision: Promise<import('../src/contracts/capture.js').VisionService>,
+ *   log: { info: (m: string) => void, warn: (m: string) => void, error: (m: string) => void },
+ *   now?: () => number, tickMs?: number, captureHoldMs?: number }} deps
+ */
 export function createRunner({ ledger, capture, vision, log, now = Date.now, tickMs = TICK_MS, captureHoldMs = CAPTURE_HOLD_MS }) {
   let pausedUntil = 0, reboundAt = 0, stopped = false;
   const jobs = new Set(); // 進行中的指令與建批，關閉時等它們結束
   const track = promise => { jobs.add(promise); promise.finally(() => jobs.delete(promise)).catch(() => {}); return promise; };
 
-  // 批次帳丟例外是儲存層的問題：回報失敗並暫停推進，不在迴圈裡一直重打
-  const guarded = fn => async (...args) => {
+  // 批次帳丟例外是儲存層的問題：回報失敗並暫停推進，不在迴圈裡一直重打。包過的函式型別照舊
+  /** @template {(...args: any[]) => Promise<any>} F @param {F} fn @returns {F} */
+  const guarded = fn => /** @type {F} */ (async (...args) => {
     try { return await fn(...args); } catch (error) {
       pausedUntil = now() + FAULT_MS;
       log.error(`[runner] 批次帳失敗：${error.message}`);
       return fail('internal', error.message);
     }
-  };
+  });
   const direct = ledgerClient(ledger);
+  /** @type {import('../src/contracts/production.js').LedgerApi} */
   const api = { latest: guarded(direct.latest), get: guarded(direct.get), create: guarded(direct.create),
     event: guarded(direct.event), mes: guarded(direct.mes) };
 
@@ -42,6 +52,7 @@ export function createRunner({ ledger, capture, vision, log, now = Date.now, tic
     return { ok: true };
   }
   async function reader({ run, operation, attempt, tick }) {
+    /** @type {import('../src/contracts/capture.js').BufferShot} */
     let shot;
     // 沒拿到圖是取像的問題，不能算成讀不到；拿到圖之後讀不出來才照讀不到重讀
     try { shot = await capture.shoot({ view: driver.batch, operationId: operation.id, attempt, tick }); }

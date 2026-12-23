@@ -1,3 +1,4 @@
+// @ts-check
 // 共用 3D 場景（P8-2B）：渲染器、燈光、地板、軌道、機台、手臂、治具、工件與工件標記貼圖，操作頁與取像頁共用。
 // 只接收場景資料（布局、時刻表索引、某個 tick 的狀態、批次快照），不查帳、不改草稿；視角、時間與畫面上的標籤由呼叫端管。
 //   load(onModels)           載入模型；必要的 7 個裝好時呼叫 onModels，回傳 CNC 外殼的載入錯誤（成功是 null），必要模型失敗就擲錯
@@ -104,7 +105,7 @@ export function createFactoryScene({ canvas, scale, shown: initial }) {
   }
   function makeFallbackLamp(x, z) {
     const group = new THREE.Group(); group.position.set(x, 3.03, z);
-    for (const [name, height] of [['green', .13], ['orange', .34], ['red', .55]]) {
+    for (const [name, height] of /** @type {[string, number][]} */ ([['green', .13], ['orange', .34], ['red', .55]])) {
       const lens = new THREE.Mesh(new THREE.CylinderGeometry(.21, .21, .19, 20),
         new THREE.MeshStandardMaterial({ color: 0x45535c, emissive: 0x000000, roughness: .25 }));
       lens.name = `Status${name[0].toUpperCase()}${name.slice(1)}`; lens.position.y = height; group.add(lens);

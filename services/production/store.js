@@ -1,3 +1,4 @@
+// @ts-check
 // 批次帳（P3-2，主企劃 7.4、8.1、9.4；CR-02、CR-05）：本機 SQLite 存批次快照、事件與待確認的 MES 交易。
 // 瀏覽器不直接碰 MES，一律經過這裡（路由在 src/production-server.js）。
 //
@@ -50,10 +51,14 @@ const fail = (code, extra) => ({ ok: false, code, ...extra });
 const NEWEST = 'order by created_at desc, id desc'; // 歷史清單與最新批次共用：建立時間新的在前，同時建立的代號大的在前
 const ymd = date => [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(n => String(n).padStart(2, '0')).join('');
 
+/** @typedef {import('../../src/contracts/production.js').Ledger} Ledger */
+
+/** @implements {Ledger} */
 export class ProductionLedger {
   #db; #mes; #adapter; #now; #leaseMs; #lastSyncAt = null; #listeners = new Set();
 
   // mes：services/mes 的 Adapter；timeoutMs 是它的單次逾時，lease 比它多 leaseMarginMs，執行者當掉時別人才接得手
+  /** @param {{ path?: string, mes?: any, adapter?: string, timeoutMs?: number, leaseMarginMs?: number, now?: () => number }} [options] */
   constructor({ path = ':memory:', mes, adapter = 'mock', timeoutMs = DEFAULT_SETTINGS.mes.timeoutMs, leaseMarginMs = 1000,
     now = Date.now } = {}) {
     this.#db = new DatabaseSync(path);
@@ -105,6 +110,8 @@ export class ProductionLedger {
 
   // 建批次：input 是 newRun 的結果去掉 id 與 date（另可帶 layout、resources），批次帳給代號 prod-YYYYMMDD-NNN。
   // 帶 approval 的先重算核對；重送同一個核准回原來那一批。瀏覽器走的路由一定要帶（production-server.js）
+  // input 來自外部 JSON：型別是預期的形狀，下面的執行時檢查照樣要做
+  /** @param {import('../../src/contracts/production.js').BatchInput} input */
   createRun(input) {
     const first = input?.revisions?.[0];
     if (typeof input?.orderId !== 'string' || input.revisions.length !== 1 || !Array.isArray(first?.operations)
@@ -120,6 +127,7 @@ export class ProductionLedger {
       const { n } = this.#row('select count(*) as n from runs where day = ?', day);
       const id = `prod-${day}-${String(n + 1).padStart(3, '0')}`;
       const { layout = input.layout, resources = input.resources } = checked;
+      /** @type {import('../../src/contracts/production.js').Run} */
       const run = { ...input, ...(layout && { layout }), ...(resources && { resources }), id, date: day, createdAt: created.toISOString(), settings: input.settings ?? DEFAULT_SETTINGS,
         scenario: input.scenario ?? { name: 'normal', seed: 1, inject: [] },
         revisions: [{ ...first, revision: 1, effectiveSeq: 1, effectiveTick: 0, isolate: [] }] };
