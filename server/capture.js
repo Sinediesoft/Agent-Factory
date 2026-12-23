@@ -45,7 +45,9 @@ const within = (promise, ms, what) => {
 
 // cdp：瀏覽器的除錯位址；page：取像頁的網址
 export function createCapture({ cdp, page, log, shotTimeoutMs = SHOT_TIMEOUT_MS }) {
-  const stopped = new AbortController();
+  const stopped = new AbortController(), wanted = new URL(page);
+  // 同一台主機的取像頁都算（只有埠號可以不同）：別台主機的服務共用這個瀏覽器時不關它的頁
+  const samePage = url => URL.canParse(url) && ['hostname', 'pathname', 'search'].every(k => new URL(url)[k] === wanted[k]);
   let current = null, state = 'connecting', error = null, shots = 0, queue = Promise.resolve();
 
   async function connect() {
@@ -53,12 +55,13 @@ export function createCapture({ cdp, page, log, shotTimeoutMs = SHOT_TIMEOUT_MS 
       .catch(() => { throw new Error('連不上取像瀏覽器'); });
     const { webSocketDebuggerUrl } = await res.json();
     const link = await openCdp(webSocketDebuggerUrl);
+    let targetId = null;
     try {
-      // 上一條連線留下的取像頁先關掉，重連幾次都只有一頁
+      // 上一條連線留下的取像頁先關掉，重連幾次都只有一頁。服務換了埠號（重啟時沒固定埠）留下的也算
       const { targetInfos } = await link.send('Target.getTargets');
-      for (const t of targetInfos.filter(t => t.type === 'page' && t.url.startsWith(page)))
+      for (const t of targetInfos.filter(t => t.type === 'page' && samePage(t.url)))
         await link.send('Target.closeTarget', { targetId: t.targetId });
-      const { targetId } = await link.send('Target.createTarget', { url: 'about:blank' });
+      ({ targetId } = await link.send('Target.createTarget', { url: 'about:blank' }));
       const { sessionId } = await link.send('Target.attachToTarget', { targetId, flatten: true });
       link.on(m => { if (m.method === 'Inspector.targetCrashed' || m.method === 'Target.targetCrashed') link.close(); });
       await link.send('Inspector.enable', {}, sessionId);
@@ -76,6 +79,8 @@ export function createCapture({ cdp, page, log, shotTimeoutMs = SHOT_TIMEOUT_MS 
       await within(evaluate('window.factoryCapture.ready'), LOAD_TIMEOUT_MS, '載入 3D 模型');
       return { ...link, evaluate };
     } catch (failure) {
+      // 這次開到一半的頁面也關掉，不留空白頁、錯誤頁或載不完的取像頁；瀏覽器已經斷了就關不了，也不用關
+      if (targetId) await within(link.send('Target.closeTarget', { targetId }), 5000, '關閉取像頁').catch(() => {});
       link.close();
       throw failure;
     }
