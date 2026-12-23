@@ -30,6 +30,8 @@ create table if not exists transactions (event_id text primary key, production_r
   business text not null, request text not null, state text not null, attempts integer not null,
   max_attempts integer not null, backoff_ms text not null, lease_until integer, next_retry_at integer, last_error text, result text, event_seq integer,
   created_at text not null, updated_at text not null);
+-- 依批次查交易（單批、未決、head、備份逐批）不整表掃描；舊檔開啟時補建，舊版程式照樣讀寫
+create index if not exists transactions_by_run on transactions (production_run_id);
 create table if not exists approvals (approval_id text primary key, production_run_id text not null, draft_id text not null,
   draft_revision integer not null, digest text not null, created_at text not null);
 create table if not exists work_orders (source text not null, external_id text not null, version integer not null, body text not null,

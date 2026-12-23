@@ -118,3 +118,34 @@ test('the history list is read again only when the current batch or its status c
   await new Promise(r => setTimeout(r, 0));
   assert.deepEqual([history.runs.map(r => r.id), changes], [['b', 'a'], 1], '讀不到時保留上一份');
 });
+
+test('an older ledger file without the per-batch transaction index gets it on open, and every per-batch transaction read searches it', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'p8-index-')), path = join(dir, 'production.sqlite');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const indexes = db => db.prepare(`select name from sqlite_master where type = 'index' and tbl_name = 'transactions' and sql is not null`).all();
+  const first = new ProductionLedger({ path, mes: new MockMes() });
+  const { run } = first.createRun(input('SO-002'));
+  await first.callMes(run.id, 'publish_schedule');
+  first.close();
+  const raw = new DatabaseSync(path);
+  t.after(() => raw.close());
+  for (const { name } of indexes(raw)) raw.exec(`drop index "${name}"`); // 加索引以前的檔：交易表只有主鍵
+  assert.equal(indexes(raw).length, 0);
+
+  const { ledger } = ledgerAt(t, { path }), sql = new Set(), prepare = DatabaseSync.prototype.prepare;
+  assert.equal(indexes(raw).length, 1, '開帳時補建');
+  DatabaseSync.prototype.prepare = function (text) { sql.add(text.replace(/\s+/g, ' ')); return prepare.call(this, text); };
+  try {
+    ledger.listRuns(); ledger.head();
+    const last = ledger.getRun(run.id).run.revisions.at(-1);
+    ledger.appendEvent(run.id, { type: 'schedule.revised', event_id: `${run.id}:revise`, sim_tick: 0,
+      plan: { ...last, revision: 2, isolate: [] } }); // 改排時查 MES 已確認、帳上未入的報工
+  } finally { DatabaseSync.prototype.prepare = prepare; }
+  const perBatch = [...sql].filter(text => /from transactions where production_run_id = \?/.test(text));
+  assert.ok(perBatch.length >= 4, `單批、未決、head、改排都依批次查交易：${perBatch.length}`);
+  for (const text of perBatch) {
+    const plan = raw.prepare(`explain query plan ${text}`).all().map(r => r.detail).join(' | ');
+    assert.match(plan, /^SEARCH transactions USING INDEX/, `${text} → ${plan}`);
+  }
+  assert.deepEqual(ledger.getRun(run.id).transactions.map(x => x.state), ['confirmed'], '舊檔的交易照樣讀得到');
+});

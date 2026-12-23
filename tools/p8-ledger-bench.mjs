@@ -1,7 +1,7 @@
 // 批次帳的查詢成本（P8-4）：1、50、100、250 批合成帳，量清單、最新批次、單批與驅動端接回最新批次。
 //   node tools/p8-ledger-bench.mjs --out <空資料夾> [--sizes 1,50,100,250]
 // 合成帳：先用驅動端直連批次帳跑完一批 SO-001（85 筆交易全確認），再複製成 N 批，每批晚 1 秒建立。
-// 清單暖機 1 次後量 5 次，最新批次與單批量 50 次，接回量 5 次，都取中位數。接回走伺服器推進用的直連來源（ledgerClient），
+// 清單暖機 1 次後量 5 次，最新批次、單批與未決計數（status，看板與健康檢查用）量 50 次，接回量 5 次，都取中位數。接回走伺服器推進用的直連來源（ledgerClient），
 // 另記驅動端對來源的呼叫、讀了幾批（清單算 N 批、單批算 1 批）與事件迴圈最大延遲（直連時查詢是同步的，延遲就是最久那一次）。
 // P8-4 以前沒有 ledgerClient 與 latestRunId，這支跑不了舊版；舊版的數字是把這兩處換回舊介面（清單第一筆）量的。
 import { execFileSync } from 'node:child_process';
@@ -23,7 +23,8 @@ const out = resolve(opt.out);
 mkdirSync(out, { recursive: true });
 if (readdirSync(out).length) throw new Error(`${out} 不是空的`);
 const sizes = opt.sizes.split(',').map(Number);
-if (!sizes.every((n, i) => Number.isInteger(n) && n >= 1 && n > (sizes[i - 1] ?? 0) && n <= 999)) throw new Error('--sizes 要遞增，1～999');
+// 代號跟 createRun 一樣補到 3 位，同一天第 1000 批是 -1000；排序先看建立時間，不受位數影響
+if (!sizes.every((n, i) => Number.isInteger(n) && n >= 1 && n > (sizes[i - 1] ?? 0) && n <= 9999)) throw new Error('--sizes 要遞增，1～9999');
 
 
 const dir = mkdtempSync(join(tmpdir(), 'p8-ledger-')), path = join(dir, 'production.sqlite');
@@ -79,6 +80,7 @@ try {
     if (ledger.listRuns().length !== n) throw new Error(`合成帳應有 ${n} 批`);
     const newest = ledger.latestRunId();
     const list = time(5, () => ledger.listRuns()), latest = time(50, () => ledger.latestRunId()), detail = time(50, () => ledger.getRun(newest));
+    const status = time(50, () => ledger.status());
     const restores = [];
     for (let i = 0; i < 6; i++) {
       const calls = {}, source = ledgerClient(ledger);
@@ -99,8 +101,8 @@ try {
       max: round(Math.max(...restores.map(r => r.ms))), n: restores.length, calls: restores[0].calls,
       runsRead: restores[0].runsRead, loopMaxMs: round(median(restores.map(r => r.loopMaxMs))),
       sameCalls: restores.every(r => JSON.stringify(r.calls) === JSON.stringify(restores[0].calls)) };
-    results.push({ batches: n, list, latest, detail, restore });
-    console.log(`${String(n).padStart(3)} 批　清單 ${list.median} ms（${list.min}～${list.max}）　最新 ${latest.median} ms　單批 ${detail.median} ms　`
+    results.push({ batches: n, list, latest, detail, status, restore });
+    console.log(`${String(n).padStart(3)} 批　清單 ${list.median} ms（${list.min}～${list.max}）　最新 ${latest.median} ms　單批 ${detail.median} ms　未決計數 ${status.median} ms　`
       + `接回 ${restore.median} ms，讀 ${restore.runsRead} 批，呼叫 ${JSON.stringify(restore.calls)}，事件迴圈最大延遲 ${restore.loopMaxMs} ms`);
   }
   db.close();
