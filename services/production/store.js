@@ -422,7 +422,8 @@ export class ProductionLedger {
 
   #row(sql, ...params) { return this.#db.prepare(sql).get(...params); }
 
-  // 同步函式包成一筆 begin immediate 交易：共用同一個檔的連線也一次只有一個寫入者
+  // 同步函式包成一筆 begin immediate 交易：共用同一個檔的連線也一次只有一個寫入者。
+  // 磁碟滿時 SQLite 會自己回復整筆交易，這時再 rollback 會丟 cannot rollback，把空間不足蓋掉
   #transaction(fn) {
     this.#db.exec('begin immediate');
     try {
@@ -430,7 +431,7 @@ export class ProductionLedger {
       this.#db.exec('commit');
       return result;
     } catch (error) {
-      this.#db.exec('rollback');
+      if (this.#db.isTransaction) this.#db.exec('rollback');
       throw error;
     }
   }
