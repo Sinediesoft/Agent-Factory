@@ -40,7 +40,7 @@ test('the driver runs each order through every gate: SO-001 42, SO-002 18, SO-00
     assert.deepEqual(events.filter(e => e.type === 'recognition.completed').map(e => e.event_id).sort(), readIds.sort());
     assert.deepEqual(events.filter(e => e.type === 'schedule.published' || e.type.startsWith('mes.')).map(e => e.event_id).sort(), mesIds);
     assert.equal(d.clock.tick, d.clock.durationTicks);
-    assert.equal(d.history[0].id, run.id);
+    assert.equal((await env.api.list()).runs[0].id, run.id);
     t.diagnostic(`${orderId}：${gates * 2} 道關卡，經 HTTP 整批 ${Math.round(ms)} 毫秒`);
   }
 });
@@ -139,7 +139,7 @@ test('exhausted MES retries stop the line; terminating ends the batch, counts no
   // 再生產一批：新代號，前一批留在歷史
   const next = await d.create(input('SO-002'));
   assert.notEqual(next.id, stopped.id);
-  assert.deepEqual(d.history.map(h => h.status), ['ready', 'terminated']);
+  assert.deepEqual((await env.api.list()).runs.map(h => h.status), ['ready', 'terminated']);
 });
 
 test('a ready batch that was never started is ended when a new layout is applied', async t => {
@@ -148,7 +148,7 @@ test('a ready batch that was never started is ended when a new layout is applied
   const a = await d.create(input('SO-001'));
   const b = await d.create(input('SO-002'));
   assert.notEqual(a.id, b.id);
-  assert.deepEqual(d.history.map(h => [h.id, h.status]), [[b.id, 'ready'], [a.id, 'terminated']]);
+  assert.deepEqual((await env.api.list()).runs.map(h => [h.id, h.status]), [[b.id, 'ready'], [a.id, 'terminated']]);
 });
 
 // P3-check：連按兩次「建立批次」（或套用後馬上換情境）時兩次建立重疊，第二次的 open 把第一次還在發布的批次換掉
@@ -162,7 +162,7 @@ test('overlapping creates run one after another: one ready batch, the earlier on
   assert.equal(d.batch.run.id, b.id);
   assert.equal(d.batch.state.published, 1);
   assert.equal(d.busy, false);
-  assert.deepEqual(d.history.map(h => [h.id, h.status]), [[b.id, 'ready'], [a.id, 'terminated']]);
+  assert.deepEqual((await env.api.list()).runs.map(h => [h.id, h.status]), [[b.id, 'ready'], [a.id, 'terminated']]);
 });
 
 // 出廠與多臂測試布局都沒有兩道關卡落在同一個 tick（主企劃 7.1 第 3 點）。批次快照只是資料：

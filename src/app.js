@@ -36,6 +36,7 @@ import { mountResourcePanel } from './resource-panel.js';
 import { createControl, tabHolder } from './control.js';
 import { productionClient } from './production-client.js';
 import { FINAL, LIVE, createProductionDriver } from './production-driver.js';
+import { createRunHistory } from './run-history.js';
 import { createRemoteProduction } from './remote-production.js';
 import { operationsOf } from './production-run.js';
 import { mountWorkOrderPanel } from './work-order-panel.js';
@@ -92,6 +93,7 @@ const LOCAL_DRIVER=DEV&&control?.held;
 if(DEV)control?.subscribe(({flipped})=>{if(flipped)location.reload();});
 else control?.subscribe(()=>{productionBar?.render();stopPanel?.render();updateDraftBar();});
 const productionApi=SERVICES?productionClient({fetch:control.fetch}):null;
+const runHistory=productionApi?createRunHistory({api:productionApi,onChange:()=>productionBar?.render()}):null;
 // 讀值從辨識相機截圖讀出來（P4-3）：sceneCapture 拍、Vision 服務讀；批次開起來時綁相機並試拍（D7）
 const production=!productionApi?null:!LOCAL_DRIVER?createRemoteProduction({api:productionApi,control,onChange:()=>syncProduction()})
   :createProductionDriver({api:productionApi,onChange:()=>syncProduction(),
@@ -1056,6 +1058,7 @@ syncShowcaseControls();
 // 正式批次（P3-3）：驅動端每次狀態變了就來這裡。3D 要不要換成播批次（開始生產、停線、完成後回看）由 sceneSource（scene/scene-data.js）決定，
 // 換了才重畫；重畫只換場景，不碰批次的時鐘（CR-08）
 productionBar=mountProductionBar({production,canCreate:()=>planApply.createBlock(live),create:()=>createBatch(false),reviewing:()=>Boolean(sceneBatch),
+  history:()=>runHistory?.runs??[],
   control,onTake:()=>control.take(),onPick:pickHistory,scenarios:SERVICES&&!DEV?()=>[]:scenarioOptions,scenario:()=>scenarioName,onScenario:pickScenario});
 // 監控子畫面（P4-4，D3）：機內監視時，右下角是這台機台在 3D 正在播的批次裡最近一次送去辨識的截圖與框。
 // 換批後新批還沒辨識，子畫面就是空的，不會留舊批的圖
@@ -1099,6 +1102,7 @@ function renderBoard(){
   renderProductionDashboard(sceneState());
 }
 function syncProduction(){
+  if(production.checked)runHistory.follow(production.batch); // 查到帳之前不讀清單：接回的那一批還沒到
   // 伺服器推進時倍率以伺服器為準
   if(production.rate)$('speed-select').value=String(production.rate);
   else production.clock.rate=Number($('speed-select').value);

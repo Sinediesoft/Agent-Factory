@@ -3,6 +3,7 @@
 //   POST /production/plans/verify               套用前用同一份內容重算核對，不寫入（P7-1）
 //   POST /production/runs                       建批次：一定要帶 approval，重算相符才建；重送同一個核准回同一批
 //   GET  /production/runs、/production/runs/{id} 歷史批次；單批的快照、事件、交易與狀態
+//   GET  /production/runs/latest                 最新一批的代號 { id }，空帳是 null；不摺疊任何一批（P8-4）
 //   POST /production/runs/{id}/events            本機事件（開發版的瀏覽器推進用）
 //   POST /production/runs/{id}/mes/{method}      代打 MES（同上）
 //   GET  /production/live                        跟隨畫面輪詢：目前批次、版本、時鐘、等待原因與控制權（P7-3）
@@ -54,6 +55,7 @@ const ROUTES = [
     : body.approval ? (runner ?? { create: input => ledger.createRun(input) }).create(body)
     : { ok: false, code: 'bad_request', message: '建批次要帶方案核准內容（approval）' }, { write: true, created: 201 }],
   ['GET', /^\/runs$/, ({ ledger }) => ({ ok: true, runs: ledger.listRuns() })],
+  ['GET', /^\/runs\/latest$/, ({ ledger }) => ({ ok: true, id: ledger.latestRunId() })],
   ['GET', /^\/runs\/([\w-]+)$/, ({ ledger }, body, id) => ledger.getRun(id) ?? { ok: false, code: 'not_found' }],
   ['POST', /^\/runs\/([\w-]+)\/events$/, ({ ledger, runner }, body, id) => runner ? serverDriven : ledger.appendEvent(id, body), WRITE],
   ['POST', /^\/runs\/([\w-]+)\/mes\/(\w+)$/, ({ ledger, runner }, body, id, method) => runner ? serverDriven : ledger.callMes(id, method, body), WRITE],

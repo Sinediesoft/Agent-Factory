@@ -13,7 +13,7 @@ const DRIFT_MS = 1000; // 推算比伺服器快超過這麼久就拉回來
 export const READ_ONLY = '這個分頁是唯讀，要先按「接手控制」';
 
 export function createRemoteProduction({ api, control, onChange = () => {}, pollMs = POLL_MS }) {
-  let batch = null, live = null, version = null, history = [], clock = new PlaybackClock(0);
+  let batch = null, live = null, version = null, clock = new PlaybackClock(0);
   let commandError = null, sending = 0, polling = null, again = false;
   let checked = false; // 問到伺服器的最新批次了沒（查不到不能建批：可能已經有這一批）
   const changed = () => onChange();
@@ -40,11 +40,7 @@ export function createRemoteProduction({ api, control, onChange = () => {}, poll
       clock.seek(tick);
     }
     if (fresh && FINAL.has(state.status)) clock.seek(clock.durationTicks);
-    if (moved) {
-      if (state.status !== 'running') clock.pause();
-      const list = await api.list();
-      if (list.ok) history = list.runs;
-    }
+    if (moved && state.status !== 'running') clock.pause();
     return true;
   }
 
@@ -97,7 +93,6 @@ export function createRemoteProduction({ api, control, onChange = () => {}, poll
 
   return {
     get batch() { return batch; },
-    get history() { return history; },
     get checked() { return checked; },
     get wait() { return live?.wait ?? null; },
     get error() { return commandError ?? live?.offline ?? live?.error ?? null; },

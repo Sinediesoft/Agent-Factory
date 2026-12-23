@@ -29,6 +29,7 @@ test('each client method calls its route with the documented method and JSON bod
     [() => api.status('a b&c'), 'GET', '/status?run=a%20b%26c'],
     [() => api.sync(body), 'POST', '/sync', body],
     [() => api.list(), 'GET', '/runs'],
+    [() => api.latest(), 'GET', '/runs/latest'],
     [() => api.get('prod-20261223-001'), 'GET', '/runs/prod-20261223-001'],
     [() => api.verify(body), 'POST', '/plans/verify', body],
     [() => api.create(body), 'POST', '/runs', body],
@@ -96,9 +97,11 @@ async function script(env, body) {
     () => env.api.mes(id, 'track_in', { operation_id: op.id }),
     () => env.api.mes(id, 'get_dispatch', { operation_id: op.id }),
     () => env.api.create({ ...body, scenario: { ...body.scenario, seed: 2 } }),
-    () => env.api.list(),
+    () => env.api.latest(),
   ]) replies.push(await call());
-  return { run: plain(run), view: plain(await env.api.get(id)), replies: replies.map(plain) };
+  // 歷史清單只有 HTTP 有（畫面用）：跟批次帳直接查的逐筆相同
+  const list = env.api.list ? plain(await env.api.list()).runs : env.ledger.listRuns();
+  return { run: plain(run), view: plain(await env.api.get(id)), replies: replies.map(plain), list };
 }
 
 test('HTTP and the direct ledger give the same batch, events, transactions and refusals for the same input', async t => {
@@ -109,8 +112,9 @@ test('HTTP and the direct ledger give the same batch, events, transactions and r
   assert.deepEqual(direct.replies.map(r => r.ok === false ? r.code : r.replayed ? 'replayed' : 'ok'),
     ['replayed', 'not_found', 'replayed', 'not_local', 'bad_request', 'final', 'bad_request', 'unknown_operation', 'replayed', 'ok',
       'approval_conflict', 'ok']);
-  assert.deepEqual(direct.replies.at(-1).runs.map(r => [r.id, r.status, r.done]), [[direct.run.id, 'completed', 6]]);
+  assert.deepEqual([direct.replies.at(-1).id, direct.list.map(r => [r.id, r.status, r.done])], [direct.run.id, [[direct.run.id, 'completed', 6]]]);
   assert.deepEqual(http.run, direct.run);
   assert.deepEqual(http.view, direct.view);
   assert.deepEqual(http.replies, direct.replies);
+  assert.deepEqual(http.list, direct.list);
 });

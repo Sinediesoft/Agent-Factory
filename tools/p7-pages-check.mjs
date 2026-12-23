@@ -68,7 +68,8 @@ const probe = () => {
   });
   window.fetch = async (url, init) => {
     const res = await real(url, init);
-    if (!/\/production\/runs\/[^/?]+$/.test(String(url)) || (init?.method ?? 'GET') !== 'GET') return res;
+    // 只看單批（GET /production/runs/{id}）；/runs/latest 只回代號（P8-4）
+    if (!/\/production\/runs\/(?!latest$)[^/?]+$/.test(String(url)) || (init?.method ?? 'GET') !== 'GET') return res;
     const body = await res.clone().json(), last = waiting.at(-1)?.body ?? window.__last;
     if (body.ok && last?.run.id === body.run.id && last.state.seq !== body.state.seq && body.state.status === 'running')
       waiting.push({ body, at: performance.now(), page: document.body.dataset.view });

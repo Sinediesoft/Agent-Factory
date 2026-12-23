@@ -9,10 +9,11 @@ const REASON_TEXT = { cause_unresolved: '停線原因還沒排除', mes_pending:
 // production：驅動端，null 是靜態版。canCreate()：正式布局能不能建批次（回原因字串或 null）。
 // create()：用正式布局建一批（「再生產一批」）。reviewing()：3D 現在是不是在播這一批（草稿有改動或在編輯時播草稿）。
 // onPick(id)：歷史選單選了一批（'' 是清掉），看板與甘特圖切過去。
+// history()：歷史批次清單（run-history.js），新的在前。
 // control：控制權（control.js），null 是靜態版；onTake()：按了「接手控制」。唯讀時會改批次的按鈕都停用（P7-3）
 // scenarios()：情境 [{ name, label, missing }]（missing 是找不到注入目標的原因）；scenario()：下一批要用的情境；
 // onScenario(name)：按了情境按鈕（P3-5 選單，P4-4 改成一鍵按鈕，主企劃 7.7）。停線的恢復與終止在停線面板（stop-panel.js）
-export function mountProductionBar({ production, canCreate, create, reviewing, onPick = () => {},
+export function mountProductionBar({ production, canCreate, create, reviewing, history = () => [], onPick = () => {},
   scenarios = () => [], scenario = () => 'baseline', onScenario = () => {}, control = null, onTake = () => {} }) {
   const $ = id => document.getElementById(id);
   const root = $('production-bar'), idEl = $('production-id'), statusEl = $('production-status'), text = $('production-text');
@@ -108,7 +109,7 @@ export function mountProductionBar({ production, canCreate, create, reviewing, o
     statusEl.textContent = batch ? STATUS_TEXT[status] : '沒有批次';
     const blocked = canCreate();
     let message = batch ? line(batch) : blocked ?? '正式布局還沒有批次，按「建立批次」';
-    const picked = production.history.find(h => h.id === historySelect.value && h.id !== batch?.run.id);
+    const picked = history().find(h => h.id === historySelect.value && h.id !== batch?.run.id);
     if (picked) message = `${picked.id}（${picked.orderId}）${STATUS_TEXT[picked.status]} · 完工 ${picked.done} 件 · 第 ${picked.revision} 版 · 看板與甘特圖顯示這一批，3D 仍是目前批次`;
     // 驅動端的錯誤結尾是原因代碼；認得的換成中文
     const raw = production.error, code = raw?.split('：').at(-1);
@@ -122,8 +123,8 @@ export function mountProductionBar({ production, canCreate, create, reviewing, o
     newBtn.disabled = Boolean(blocked) || production.busy;
     newBtn.title = blocked ?? '';
     renderScenario(batch);
-    historySelect.disabled = !production.history.length;
-    renderHistory(production.history, batch?.run.id);
+    historySelect.disabled = !history().length;
+    renderHistory(history(), batch?.run.id);
   }
 
   render();

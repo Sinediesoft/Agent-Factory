@@ -143,7 +143,7 @@ test('followers show the same batch, never pass an open gate, and only the contr
   const env = setup(t), runner = env.boot(), stopAt = Promise.withResolvers();
   const copy = async value => structuredClone(await value);
   const tab = held => createRemoteProduction({ pollMs: 1e6, control: { held, observe() {} }, api: {
-    live: () => copy({ ok: true, ...runner.live() }), get: id => copy({ ok: true, ...env.ledger.getRun(id) }), list: () => copy({ ok: true, runs: env.ledger.listRuns() }),
+    live: () => copy({ ok: true, ...runner.live() }), get: id => copy({ ok: true, ...env.ledger.getRun(id) }),
     create: body => copy(runner.create(body)), command: (action, body) => copy(runner.command(action, body)) } });
   const main = tab(true), other = tab(false);
   await main.restore(); await other.restore();
@@ -162,7 +162,7 @@ test('followers show the same batch, never pass an open gate, and only the contr
   stopAt.resolve();
   await until('完成', done(env, run.id));
   await main.poll(); await other.poll();
-  for (const view of [main, other]) assert.deepEqual([view.status(), view.batch.state.counts.trackOut, view.history[0].status], ['completed', 18, 'completed']);
+  for (const view of [main, other]) assert.deepEqual([view.batch.run.id, view.status(), view.batch.state.counts.trackOut], [run.id, 'completed', 18]);
   other.seek(100);
   assert.deepEqual([other.clock.tick, main.clock.tick === 100], [100, false], '回看只動自己的時鐘');
 });
@@ -173,7 +173,7 @@ test('a report booked between asking for the clock and reading the batch does no
   await until('進了幾站', () => env.ledger.getRun(id).state.counts.trackIn > 2);
   env.camera.gate = hold.promise;
   const view = createRemoteProduction({ pollMs: 1e6, control: { held: false, observe() {} }, api: {
-    live: async () => ({ ok: true, ...early }), get: async run => structuredClone({ ok: true, ...env.ledger.getRun(run) }), list: async () => ({ ok: true, runs: [] }) } });
+    live: async () => ({ ok: true, ...early }), get: async run => structuredClone({ ok: true, ...env.ledger.getRun(run) }) } });
   await view.restore();
   assert.ok(view.batch.state.tick > early.tick);
   assert.equal(view.clock.tick, view.batch.state.tick);

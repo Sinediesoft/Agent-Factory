@@ -1,6 +1,7 @@
 // 生產服務的兩種來源（P8-4）：驅動端（production-driver.js）與畫面經這裡讀寫批次帳，不碰網路或 SQLite 的細節。
 //   productionClient：HTTP 打同源的 /production/*（瀏覽器、演練工具），路由在 production-server.js
 //   ledgerClient：伺服器推進時直接呼叫批次帳（server/runner.js）
+// 驅動端只要最新批次、單批與寫入；歷史清單（list）由要顯示歷史的畫面另取（run-history.js）。
 // 兩種回覆同形：成功 { ok: true, ... }，拒絕 { ok: false, code, message? }。HTTP 另帶 status（HTTP 狀態碼），
 // 網路斷了回 { ok: false, code: 'offline' }、回的不是 JSON 回 bad_response，都不丟例外。
 
@@ -21,6 +22,7 @@ export function productionClient({ base = '/production', fetch: fetchFn = (...ar
     status: run => call('GET', `/status${run ? `?run=${encodeURIComponent(run)}` : ''}`),
     sync: body => call('POST', '/sync', body),
     list: () => call('GET', '/runs'),
+    latest: () => call('GET', '/runs/latest'),
     get: id => call('GET', `/runs/${id}`),
     verify: input => call('POST', '/plans/verify', input),
     create: input => call('POST', '/runs', input),
@@ -29,9 +31,10 @@ export function productionClient({ base = '/production', fetch: fetchFn = (...ar
   };
 }
 
-// 只有驅動端用到的能力。建批前的核對由 runner 自己問批次帳，所以沒有 verify；批次帳丟的例外照樣往外丟
+// 只有驅動端用到的能力。建批前的核對由 runner 自己問批次帳，所以沒有 verify；伺服器不顯示歷史，所以沒有 list。
+// 批次帳丟的例外照樣往外丟
 export const ledgerClient = ledger => ({
-  list: async () => ({ ok: true, runs: ledger.listRuns() }),
+  latest: async () => ({ ok: true, id: ledger.latestRunId() }),
   get: async id => { const view = ledger.getRun(id); return view ? { ok: true, ...view } : { ok: false, code: 'not_found' }; },
   create: async input => ledger.createRun(input),
   event: async (id, body) => ledger.appendEvent(id, body),

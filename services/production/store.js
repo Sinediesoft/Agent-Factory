@@ -45,6 +45,7 @@ const CONFIRMS = { publish_schedule: 'schedule.published', track_in: 'mes.track_
 const READS = ['get_work_order', 'get_dispatch', 'get_genealogy'];
 
 const fail = (code, extra) => ({ ok: false, code, ...extra });
+const NEWEST = 'order by created_at desc, id desc'; // 歷史清單與最新批次共用：建立時間新的在前，同時建立的代號大的在前
 const ymd = date => [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(n => String(n).padStart(2, '0')).join('');
 
 export class ProductionLedger {
@@ -135,8 +136,9 @@ export class ProductionLedger {
     return out;
   }
 
+  // 歷史清單：每一批都要摺疊才知道狀態，批數多時很慢。只要接回最新一批的用 latestRunId
   listRuns() {
-    return this.#db.prepare('select id from runs order by created_at desc, id desc').all().map(({ id }) => {
+    return this.#db.prepare(`select id from runs ${NEWEST}`).all().map(({ id }) => {
       const { run, state } = this.getRun(id);
       return { id, orderId: run.orderId, createdAt: run.createdAt, status: state.status, revision: state.revision,
         done: state.done.length, pending: state.pending.length };
@@ -152,14 +154,19 @@ export class ProductionLedger {
     return { ...loaded, transactions, state: this.#fold(loaded) };
   }
 
+  // 最新一批的代號，空帳是 null。只查批次表，不讀事件也不摺疊（開頁、服務重啟接回用）
+  latestRunId() {
+    return this.#row(`select id from runs ${NEWEST} limit 1`)?.id ?? null;
+  }
+
   // 最新一批的代號與版本。事件或交易有變動 version 就不同；跟隨畫面每次輪詢都查，所以不摺疊
   head() {
-    const latest = this.#row('select id from runs order by created_at desc, id desc limit 1');
-    if (!latest) return null;
-    const { seq } = this.#row('select coalesce(max(seq), 0) as seq from events where production_run_id = ?', latest.id);
+    const id = this.latestRunId();
+    if (!id) return null;
+    const { seq } = this.#row('select coalesce(max(seq), 0) as seq from events where production_run_id = ?', id);
     const t = this.#row(`select count(*) as n, coalesce(sum(attempts), 0) as attempts, coalesce(sum(state = 'confirmed'), 0) as confirmed
-      from transactions where production_run_id = ?`, latest.id);
-    return { id: latest.id, version: [latest.id, seq, t.n, t.attempts, t.confirmed].join(':') };
+      from transactions where production_run_id = ?`, id);
+    return { id, version: [id, seq, t.n, t.attempts, t.confirmed].join(':') };
   }
 
   status() {

@@ -11,14 +11,14 @@ import { setup } from './production-harness.js';
 const T0 = Date.parse('2026-12-23T01:00:00Z');
 
 // app.js 的替身：草稿、情境、控制權與展示都是可以在等待時改的變數。api 的每個呼叫都記下來
-async function world(t, { remote = false, offlineList = false } = {}) {
+async function world(t, { remote = false, offlineLedger = false } = {}) {
   const base = await setup(t);
   const { api, ledger } = base;
   const calls = [];
   const w = { ledger, calls, driver: base.driver, held: null, lose: 0, clock: T0, simulations: 0, commits: 0, scenario: 'baseline', lease: 7, showcase: null,
     plan: switchOrder(restorePlan(null, { newId: () => 'draft-1', now: new Date(T0) }), 'SO-002', { newId: () => 'draft-2' }) };
   w.api = { ...api,
-    list: () => { calls.push(['list']); return offlineList ? Promise.resolve({ ok: false, code: 'offline', message: 'down' }) : api.list(); },
+    latest: () => { calls.push(['latest']); return offlineLedger ? Promise.resolve({ ok: false, code: 'offline', message: 'down' }) : api.latest(); },
     async verify(body) {
       calls.push(['verify', JSON.stringify(body)]);
       const reply = w.offline ? { status: 0, ok: false, code: 'offline', message: 'down' } : await api.verify(body);
@@ -195,11 +195,11 @@ test('after a reload the page reads the ledger first and sends nothing; when it 
   const reloaded = w.driver(() => {}, { api: w.api });
   await reloaded.restore();
   const after = w.calls.slice(before).map(c => c[0]);
-  assert.equal(after[0], 'list', '先查帳');
-  assert.deepEqual(after.filter(kind => kind !== 'list'), [], '不自動核對或重送');
+  assert.equal(after[0], 'latest', '先查帳');
+  assert.deepEqual(after.filter(kind => kind !== 'latest'), [], '不自動核對或重送');
   assert.deepEqual([reloaded.checked, reloaded.batch.run.id, w.ledger.listRuns().length], [true, w.ledger.listRuns()[0].id, 1]);
 
-  const offline = await world(t, { offlineList: true });
+  const offline = await world(t, { offlineLedger: true });
   assert.equal(offline.production.checked, false);
   assert.equal(offline.flow.createBlock(offline.live), UNCHECKED);
   assert.equal(await offline.flow.produce(offline.live), null);
@@ -207,7 +207,7 @@ test('after a reload the page reads the ledger first and sends nothing; when it 
 });
 
 test('until the page has read the ledger, applying is refused before anything is written', async t => {
-  const w = await world(t, { offlineList: true }), applied = w.plan.applied;
+  const w = await world(t, { offlineLedger: true }), applied = w.plan.applied;
   assert.equal(w.flow.block(), UNCHECKED);
   const out = await w.flow.apply();
   assert.equal(out.problems[0], UNCHECKED);

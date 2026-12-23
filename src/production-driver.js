@@ -61,8 +61,7 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
   let creating = null;      // 建批次到第 1 版派工確認（Promise）；建批期間生產列的按鈕停用
   let wait = null;          // { text, until }：等待中的原因，until 之前不再試
   let error = null;         // 上一次失敗的說明（生產列顯示）
-  let history = [];
-  let checked = false;      // 開頁後查到帳上的批次清單了沒（查不到不能建批：可能已經有這一批）
+  let checked = false;      // 開頁後問到帳上的最新批次了沒（查不到不能建批：可能已經有這一批）
   const dispatchTries = new Map(); // 派工查詢是讀取，次數由瀏覽器自己算
   let deliveries = [];      // 情境 duplicate、out_of_order 的額外送出與回覆，只核對不推進
   let isolation = null;     // 最近一次隔離重排：{ piece, revision, computeMs, totalMs, published }（停線面板顯示）
@@ -88,18 +87,10 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
       clock = newClock(durationOf(run, state));
       clock.seek(Math.max(tick, state.tick));
     }
-    const moved = batch?.state.status !== state.status;
     batch = { run, events, transactions, state };
     changed();
-    if (moved) loadHistory(); // 歷史選單的狀態跟著換（開始、停線、恢復、完成、終止）
   }
   const durationOf = (run, state) => run.revisions.find(r => r.revision === state.revision).durationTicks;
-
-  async function loadHistory() {
-    const reply = await api.list();
-    if (reply.ok) { history = reply.runs; checked = true; }
-    changed();
-  }
 
   // 本機事件。批次帳給 seq；被拒絕時回原因代碼（畫面顯示），不重試
   async function post(type, fields) {
@@ -314,7 +305,6 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
 
   return {
     get batch() { return batch; },
-    get history() { return history; },
     get checked() { return checked; },
     get wait() { return wait; },
     get error() { return error; },
@@ -330,14 +320,13 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
     applyBlock: () => status() === 'running' ? `正式批次 ${id()} 生產中，完成或終止後才能套用`
       : status() === 'stopped' ? `正式批次 ${id()} 停線中，恢復完成或終止後才能套用` : null,
 
-    // 開頁時：接回最新的批次。重整前還在生產的批次當成一次停線（D5），要按恢復才繼續
+    // 開頁或服務重啟時：只讀最新的一批接回來（P8-4）。重整前還在生產的批次當成一次停線（D5），要按恢復才繼續
     async restore() {
-      const reply = await api.list();
+      const reply = await api.latest();
       if (!reply.ok) { error = `連不上生產服務：${reply.message ?? reply.code}`; return changed(); }
-      history = reply.runs;
       checked = true;
-      if (!history.length) return changed();
-      await this.open(history[0].id);
+      if (!reply.id) return changed();
+      await this.open(reply.id);
       if (status() === 'running') {
         await post('interlock.raised', { sim_tick: batch.state.tick, reason: restartReason });
         await refresh();
@@ -379,7 +368,6 @@ export function createProductionDriver({ api, now = Date.now, onChange = () => {
         if (!reply.ok) { error = `建立批次失敗：${reply.message ?? reply.code}`; changed(); return null; }
         await this.open(reply.run.id);
         onOpen(reply.run);
-        await loadHistory();
         const [published, ready] = await Promise.all([publish(), preparing]);
         if (!ready && captureHoldMs === null) error = `辨識相機沒有就緒：${cameras?.error}`; // 伺服器會自己再綁
         if (published && ready && autoStart) await start();
