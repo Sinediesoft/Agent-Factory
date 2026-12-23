@@ -1,4 +1,4 @@
-// 正式批次的驅動端（P3-3；CR-08）：起真的 HTTP 中介（批次帳＋MockMes），驅動端經 productionClient 跑整批。
+// 正式批次的驅動端（P3-3；CR-08）：起真的 HTTP 中介（批次帳＋MockMes），驅動端經 productionClient（production-client.js）跑整批。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';

@@ -32,32 +32,6 @@ const unreadable = detail => ({ datamatrix: UNREAD, ocr: UNREAD, ...detail });
 export const scenarioReader = ({ run, operation, attempt, replaced }) =>
   readingFor({ scenario: run.scenario, operation, attempt, code: run.recipeCode, date: run.date, replaced });
 
-// 中介 /production/* 的用戶端。網路斷了回 { ok: false, code: 'offline' }，不丟例外
-// 寫入要帶控制權編號，所以瀏覽器給的 fetch 是 src/control.js 包過的
-export function productionClient({ base = '/production', fetch: fetchFn = (...args) => fetch(...args) } = {}) {
-  const call = async (method, path, body) => {
-    try {
-      const res = await fetchFn(base + path, { method, body: body && JSON.stringify(body),
-        headers: body ? { 'content-type': 'application/json' } : {} });
-      try { return { status: res.status, ...(await res.json()) }; } catch { return { status: res.status, ok: false, code: 'bad_response' }; }
-    } catch (error) {
-      return { status: 0, ok: false, code: 'offline', message: error.message };
-    }
-  };
-  return {
-    live: () => call('GET', '/live'),
-    command: (action, body) => call('POST', `/commands/${action}`, body),
-    status: run => call('GET', `/status${run ? `?run=${encodeURIComponent(run)}` : ''}`),
-    sync: body => call('POST', '/sync', body),
-    list: () => call('GET', '/runs'),
-    get: id => call('GET', `/runs/${id}`),
-    verify: input => call('POST', '/plans/verify', input),
-    create: input => call('POST', '/runs', input),
-    event: (id, body) => call('POST', `/runs/${id}/events`, body),
-    mes: (id, method, body = {}) => call('POST', `/runs/${id}/mes/${method}`, body),
-  };
-}
-
 // 機台在關卡前的顯示狀態（stateAt 的 gates）：到了加工起點還沒進站是待辨識或待進站，到了終點還沒出站是待出站
 export function gateStatuses(run, state, tick) {
   const out = {}, revision = run.revisions.find(r => r.revision === state.revision), isolated = isolatedIn(run, state);
@@ -73,7 +47,7 @@ export function gateStatuses(run, state, tick) {
 // 批次快照的布局（隔離重排用）
 const configOf = run => factoryConfig(run.layout, ORDERS[run.orderId], { routing: routingOf(run) });
 
-// api：productionClient 的形狀。now：毫秒時鐘，跟批次帳比下次可重試時間用。onChange：狀態變了（畫面重畫）
+// api：production-client.js 的 productionClient（HTTP）或 ledgerClient（直連批次帳）。now：毫秒時鐘，跟批次帳比下次可重試時間用。onChange：狀態變了（畫面重畫）
 // reader({ run, operation, attempt, tick, replaced }) → Promise<Reading>：一次讀值，丟例外或逾時算讀不到
 // prepare(run) → Promise<{ ok, error? }>：綁這一批的辨識相機並試拍
 // captureHoldMs：伺服器推進時用（server/runner.js）。相機沒就緒或 reader 丟 { hold: true } 代表沒拍到圖：不記辨識，停在關卡再試，

@@ -10,6 +10,7 @@ import { MockMes } from '../services/mes/mock-mes.js';
 import { ProductionLedger } from '../services/production/store.js';
 import { backup, restore, verify } from '../server/backup.js';
 import { recordVersion } from '../server/versions.js';
+import { ledgerClient } from '../src/production-client.js';
 import { createProductionDriver } from '../src/production-driver.js';
 import { input } from './production-harness.js';
 
@@ -25,10 +26,8 @@ async function volume(t) {
   writeFileSync(join(data, 'captures', 'run', 'a.raw.png'), 'png');
   recordVersion(data, { version: 'v1' });
   const { ledger, mes, close } = open(data);
-  const api = { list: async () => ({ ok: true, runs: ledger.listRuns() }), get: async id => ({ ok: true, ...ledger.getRun(id) }),
-    create: async b => ledger.createRun(b), event: async (id, b) => ledger.appendEvent(id, b), mes: (id, m, b) => ledger.callMes(id, m, b) };
   let at = 0;
-  const driver = createProductionDriver({ api, now: () => at });
+  const driver = createProductionDriver({ api: ledgerClient(ledger), now: () => at });
   const run = await driver.create(input('SO-002'));
   await driver.start();
   driver.setRate(1e6);

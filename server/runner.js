@@ -1,8 +1,9 @@
 // 伺服器端推進正式批次（P7-3，計畫 D5）。時鐘、取像、辨識與報工都在這裡，分頁只看畫面、下指令；分頁全關照樣做完。
-// 驅動端跟開發版是同一支（src/production-driver.js），差別是直接呼叫批次帳、讀值來自取像程序。
+// 驅動端跟開發版是同一支（src/production-driver.js），差別是直接呼叫批次帳（ledgerClient）、讀值來自取像程序。
 //
 // 取像程序失聯時停在關卡，不記辨識；超過 captureHoldMs 記一次停線（capture_lost），相機接回後由人恢復。
 // 服務重啟時還在生產的批次記一次停線（service_restart），未決的 MES 交易用原 event_id 核對。
+import { ledgerClient } from '../src/production-client.js';
 import { createProductionDriver } from '../src/production-driver.js';
 
 const TICK_MS = 50;
@@ -29,13 +30,7 @@ export function createRunner({ ledger, capture, vision, log, now = Date.now, tic
       return fail('internal', error.message);
     }
   };
-  const api = {
-    list: guarded(() => ({ ok: true, runs: ledger.listRuns() })),
-    get: guarded(id => { const view = ledger.getRun(id); return view ? { ok: true, ...view } : fail('not_found'); }),
-    create: guarded(input => ledger.createRun(input)),
-    event: guarded((id, body) => ledger.appendEvent(id, body)),
-    mes: guarded((id, method, body) => ledger.callMes(id, method, body)),
-  };
+  const api = Object.fromEntries(Object.entries(ledgerClient(ledger)).map(([name, call]) => [name, guarded(call)]));
 
   const cameraReady = () => capture?.status().state === 'ready';
   const cameraProblem = () => capture ? `取像程序沒有就緒：${capture.status().error ?? '連線中'}` : '沒有設定取像程序';

@@ -1,4 +1,4 @@
-// 正式批次測試共用：起真的 HTTP 中介（批次帳＋MockMes），驅動端經 productionClient 跑整批。
+// 正式批次測試共用：起真的 HTTP 中介（批次帳＋MockMes），驅動端經 productionClient（production-client.js）跑整批。
 // 批次帳與驅動端共用假時鐘（重試間隔），MockMes 的逾時用真的短逾時。
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -7,7 +7,8 @@ import { MockMes } from '../services/mes/mock-mes.js';
 import { ProductionLedger } from '../services/production/store.js';
 import { ORDERS } from '../src/config.js';
 import { factoryConfig, restoreFactoryLayout } from '../src/factory-layout.js';
-import { FINAL, createProductionDriver, productionClient } from '../src/production-driver.js';
+import { productionClient } from '../src/production-client.js';
+import { FINAL, createProductionDriver } from '../src/production-driver.js';
 import { batchInput } from '../src/plan-approval.js';
 import { restorePlan } from '../src/plan-state.js';
 import { nextAction } from '../src/production-run.js';
