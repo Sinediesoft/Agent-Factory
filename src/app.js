@@ -4,7 +4,6 @@ import {CAPTURE_PAGE, captureSource, mountCapturePage} from './capture-page.js';
 import {renderSceneSummary, renderStations} from './console/overview.js';
 import {completedOperations} from './console/progress.js';
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { ORDERS, ticksToSeconds } from './config.js';
 import { stateAt, PlaybackClock } from './playback.js';
 import { machineLampState, machineStatusText } from './machine-status.js';
@@ -14,7 +13,7 @@ import { machiningCycle, machiningFrame } from './machining-animation.js';
 
 import { frontStation, frontFixture, stationPoint } from './cnc-front-transfer.js';
 
-import { wireLayoutKey, sockets, dockPlacement } from './wire-layout.js';
+import { wireLayoutKey } from './wire-layout.js';
 import { catalog, commitModule, defaultResources, factoryLayoutKey, groupOf, unitLabel } from './factory-layout.js';
 import { KINDS, layoutDiff } from './layout-diff.js';
 import { createLayoutPreview, kindColors, kindLabels } from './layout-preview.js';
@@ -23,6 +22,7 @@ import { SHOWCASE_SCRIPTS, createShowcase, planningMessage } from './changeover.
 import { createPlanApply } from './application/plan-apply.js';
 import { createBatchRuns, indexRun, sceneSource } from './scene/scene-data.js';
 import { PLAIN_VIEW, createFactoryScene } from './scene/factory-scene.js';
+import { createViewCamera } from './scene/view-camera.js';
 import { planTimes } from './hermes-timing.js';
 import { planId } from './plan-options.js';
 import { mountShowcasePanel } from './showcase-panel.js';
@@ -170,44 +170,9 @@ paintRange(scaleInput);
 scaleOutput.value=`${Math.round(modelScale*100)}%`;
 // 共用 3D 場景（scene/factory-scene.js）：模型、機台、手臂、工件、標記貼圖與辨識相機。這裡管視角、時間與畫面上的標籤
 const scene3d=createFactoryScene({canvas,scale:modelScale,shown:{config,layout,floor:plan.draft.resources.floor,index}});
-const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 250);
-camera.position.set(25, 30, 29);
-const controls = new OrbitControls(camera, canvas);
-controls.target.set(-1, 0, 0);
-controls.enableDamping = true;
-controls.maxPolarAngle = Math.PI / 2.06;
-controls.minDistance = 6; controls.maxDistance = 150;
-controls.update();
-const overviewCenter=new THREE.Vector3();
-let autoOverview=true;
-controls.addEventListener('start',()=>{autoOverview=false;});
-function frameOverview() {
-  const units=[...Object.values(config.stations),...Object.values(config.stores),...Object.values(config.service),
-    ...config.layoutRails.flatMap(r=>r.ports.map(({p})=>({x:p[0],z:p[1]}))),
-    ...Object.values(config.armPlacements).map(a=>({x:a.position[0],z:a.position[1]}))];
-  const xs=units.map(u=>u.x), zs=units.map(u=>u.z);
-  overviewCenter.set((Math.min(...xs)+Math.max(...xs))/2,2,(Math.min(...zs)+Math.max(...zs))/2);
-  const direction=(camera.aspect<1.25?new THREE.Vector3(.30,.92,.70):new THREE.Vector3(-.46,.57,1)).normalize();
-  const right=new THREE.Vector3(0,1,0).cross(direction).normalize();
-  const up=direction.clone().cross(right);
-  const tan=Math.tan(camera.fov*Math.PI/360), tanX=tan*camera.aspect*.93, tanY=tan*.88;
-  let left=Infinity,rightEdge=-Infinity,bottom=Infinity,top=-Infinity;
-  for(const unit of units) for(const x of [-2.3,2.3]) for(const z of [-2.3,2.3]) for(const y of [0,5.3]) {
-    const delta=new THREE.Vector3(unit.x+x,y,unit.z+z).sub(overviewCenter);
-    const depth=delta.dot(direction), horizontal=delta.dot(right), vertical=delta.dot(up);
-    left=Math.min(left,horizontal-depth*tanX);rightEdge=Math.max(rightEdge,horizontal+depth*tanX);
-    bottom=Math.min(bottom,vertical-depth*tanY);top=Math.max(top,vertical+depth*tanY);
-  }
-  // Center the perspective frustum on the machinery, including its labels and near-side stores.
-  overviewCenter.addScaledVector(right,(rightEdge+left)/2).addScaledVector(up,(top+bottom)/2);
-  const distance=modelScale*Math.max((rightEdge-left)/(2*tanX),(top-bottom)/(2*tanY));
-  controls.target.copy(overviewCenter).multiplyScalar(modelScale);
-  camera.position.copy(controls.target).addScaledVector(direction,distance);
-  controls.maxDistance=Math.max(150,distance*1.2);
-  camera.far=Math.max(250,distance+80*modelScale);camera.updateProjectionMatrix();
-  scene3d.fog.near=Math.max(65,distance);scene3d.fog.far=Math.max(146,distance+80*modelScale);
-  controls.update();
-}
+// 主畫面的視角（scene/view-camera.js）：全局檢視可拖曳縮放；監視、試播、編輯時這裡擺好 camera 與 controls
+const viewCamera=createViewCamera(canvas),{camera,controls}=viewCamera;
+const frameOverview=()=>viewCamera.overview(config,modelScale,scene3d.fog);
 let monitorMode=false;
 let shellTrialView=false;
 let armTrial=null;
@@ -299,7 +264,7 @@ function enterGlobalView(){
   monitorControls.hidden=true;$('monitor-feed-badge').hidden=true;sceneScaleControl.hidden=false;
   sceneWrap.classList.remove('monitor-view');
   document.querySelector('.scene-overlay span:first-child').textContent='Blender 3D · 點擊機台物件看機內 · 拖曳旋轉 · 滾輪縮放';
-  autoOverview=true;setFocusButton(globalButton);resize();frameOverview();
+  viewCamera.auto=true;setFocusButton(globalButton);resize();frameOverview();
 }
 globalButton.addEventListener('click',()=>{
   if(globalButton.getAttribute('aria-pressed')==='true')openMonitor(monitorView);else enterGlobalView();
@@ -359,14 +324,8 @@ monitorSizeInput.addEventListener('input',()=>{
 });
 scaleInput.addEventListener('input',()=>{
   const nextScale=Number(scaleInput.value)/100;
-  if(shellTrialView||moduleEditor?.editing){
-    const ratio=nextScale/modelScale;
-    camera.position.multiplyScalar(ratio);controls.target.multiplyScalar(ratio);
-  }else if(!monitorMode){
-    autoOverview=false;
-    const shift=overviewCenter.clone().multiplyScalar(nextScale-modelScale);
-    camera.position.add(shift);controls.target.add(shift);
-  }
+  if(shellTrialView||moduleEditor?.editing)viewCamera.rescale(modelScale,nextScale,'origin');
+  else if(!monitorMode)viewCamera.rescale(modelScale,nextScale,'overview');
   modelScale=nextScale;scene3d.setScale(modelScale);
   if(monitorMode)setMonitorCamera();
   scaleOutput.value=`${Math.round(modelScale*100)}%`;
@@ -532,7 +491,7 @@ function resize(){
   if(!w||!h||canvas.width===Math.round(w*renderer.getPixelRatio())&&canvas.height===Math.round(h*renderer.getPixelRatio())) return;
   renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
   if(moduleEditor?.editing) moduleEditor.reframe();
-  else if(autoOverview&&!monitorMode&&!shellTrialView&&!armTrial) frameOverview();
+  else if(viewCamera.auto&&!monitorMode&&!shellTrialView&&!armTrial) frameOverview();
 }
 const resizeObserver=new ResizeObserver(resize);resizeObserver.observe($('scene-wrap'));resize();
 function updateLabels(){
@@ -925,28 +884,7 @@ function markDiff(){
 
 $('draft-apply').addEventListener('click',applyDraftNow);
 $('draft-discard').addEventListener('click',discardPlan);
-function frameModuleEditor(pose,wide,type) {
-  const positions=type==='wire'?[pose,...sockets.map(dockPlacement),{x:19,z:-1}]:[pose];
-  const xs=positions.map(p=>p.x),zs=positions.map(p=>p.z),pad=type==='wire'?3:7;
-  const {floor}=plan.draft.resources;
-  const x0=wide?-floor.width/2:Math.min(...xs)-pad,x1=wide?floor.width/2:Math.max(...xs)+pad;
-  const z0=wide?-floor.depth/2:Math.min(...zs)-pad,z1=wide?floor.depth/2:Math.max(...zs)+pad;
-  const center=new THREE.Vector3((x0+x1)/2,2,(z0+z1)/2);
-  const direction=new THREE.Vector3(0,.85,.53).normalize();
-  const up=new THREE.Vector3(0,direction.z,-direction.y);
-  const tan=Math.tan(camera.fov*Math.PI/360);
-  let distance=0;
-  for(const x of [x0,x1]) for(const y of [0,4.5]) for(const z of [z0,z1]){
-    const delta=new THREE.Vector3(x,y,z).sub(center);
-    const fit=Math.max(Math.abs(delta.x)/(tan*camera.aspect),Math.abs(delta.dot(up))/tan);
-    distance=Math.max(distance,delta.dot(direction)+fit);
-  }
-  controls.target.copy(center).multiplyScalar(modelScale);
-  camera.far=Math.max(250,(distance*1.08+45)*modelScale);camera.updateProjectionMatrix();
-  camera.position.copy(controls.target).addScaledVector(direction,distance*1.08*modelScale);
-  camera.lookAt(controls.target);camera.updateMatrixWorld();
-}
-// 料區：場地南側中間，Hermes 新增的模組從這裡飛到停靠位，退回的飛回這裡
+const frameModuleEditor=(pose,wide,type)=>viewCamera.editor(pose,wide,type,plan.draft.resources.floor,modelScale);
 const layoutPreview=createLayoutPreview({modelRoot:scene3d.root,getObject:scene3d.objectOf,
   staging:()=>({x:2,z:plan.draft.resources.floor.depth/2-2}),onIdle:updateDraftBar});
 moduleEditor=createModuleEditor({
@@ -955,7 +893,7 @@ moduleEditor=createModuleEditor({
   beginEditing(pose,id,wide,type){
     playback.pause();trialMachiningWindow=null;
     enterGlobalView();
-    autoOverview=false;scene3d.showFog(false);frameModuleEditor(pose,wide,type);controls.enabled=false;syncPlaybackControls(true);updateDraftBar();
+    viewCamera.auto=false;scene3d.showFog(false);frameModuleEditor(pose,wide,type);controls.enabled=false;syncPlaybackControls(true);updateDraftBar();
     document.querySelector('.scene-overlay span:first-child').textContent=id+' · 半透明預覽';
   },
   endEditing(wide){
