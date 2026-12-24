@@ -39,9 +39,11 @@ cd "$REL"
 dc() { docker compose -f compose.factory.yaml --env-file factory.env "$@"; }
 ```
 
-私有主機如果另有覆寫檔，`dc` 要帶上同一組 `-f`。P7-live 用過一個調整取像 CPU 的覆寫檔，`e2fcf90` 已把同樣的值寫進 `compose.factory.yaml`。主機上是否還需要那個覆寫檔，待確認。
+私有主機如果另有覆寫檔，`dc` 要帶上同一組 `-f`。P7-live 在 `c4bf1e4` 的發布資料夾用覆寫檔 `compose.tune.yaml` 把取像 CPU 調到 1.5、權重 512。`e2fcf90` 起的 `compose.factory.yaml` 已含同樣的值，之後版本的發布資料夾不用這個覆寫檔。回到 `c4bf1e4` 時，`dc` 要帶 `-f compose.factory.yaml -f compose.tune.yaml`。
 
-**P8 的上一個已知可用版本。** P7-live 在私有主機跑的是 `c4bf1e4` 的映像。`e2fcf90` 只改了 Compose 的取像 CPU 上限，程式和 `c4bf1e4` 相同。`e2fcf90` 到 P8-6 候選版之間，`deploy/` 沒有任何變動。主機上實際的版本以 `versions.json` 的最後一筆為準。P7-live 的 24 小時觀察結果待確認。
+**P8 的上一個已知可用版本。** P7-live 在私有主機跑的是 `c4bf1e4` 的映像，24 小時觀察在 2026-12-24 通過。`e2fcf90` 只改了 Compose 的取像 CPU 上限，程式和 `c4bf1e4` 相同。`e2fcf90` 到 P8-6 候選版之間，`deploy/` 沒有任何變動。主機上實際的版本以 `versions.json` 的最後一筆為準。
+
+2026-12-24 主機已升到 `b66fa3a`，結果見「實測紀錄」。它的 24 小時觀察通過之前，上一個已知可用版本仍是 `c4bf1e4`。入口容器 `net` 與 `tailscale` 是 P7-live 從 `c4bf1e4` 的發布資料夾建的，`tailscale` 還掛著那裡的 `tailscale-serve.json`，升版時用 `--no-deps` 沒有重建它們。所以 `c4bf1e4` 的發布資料夾不能刪，回退也要用它。
 
 ## 什麼時候回退
 
@@ -50,7 +52,7 @@ dc() { docker compose -f compose.factory.yaml --env-file factory.env "$@"; }
 | 越權、既有服務異常、佇列遭改、OOM、核帳不符 | 立即隔離並回退 |
 | 主機 CPU 連續 5 分鐘高於 85%、可用記憶體低於 512 MiB、可用磁碟低於 15%，或延遲超標 | 先停新任務。下一個 5 分鐘仍超標就回退 |
 | 郵件或 LINE 因 Factory 等候超過 30 秒 | 停新的 AI 提交。連續兩次超標或既有請求逾時就回退 |
-| 升版後 `factory` 一直起不來 | 隔離後回退。`restart: on-failure:5` 累計重開 5 次後就停住，要用 `dc up -d factory` 人工啟動 |
+| 升版後 `factory` 一直起不來 | 隔離後回退。`restart: on-failure:5` 累計重開 5 次後就停住，要用 `dc up -d --no-deps factory` 人工啟動 |
 
 延遲超標是指網頁登入或簽章佇列的 P95 超過原基線 × 1.2 + 100 ms。從決定回退到隔離完成，要在 5 分鐘內。
 
@@ -134,19 +136,33 @@ console.log("快照有、之後不見的批次："+ids(before.filter(r=>!after.s
 
 - 第 2 節的快照已通過核對。
 - 候選版的兩個映像已在 `images.yml` 用同一個 commit 試跑過，23 項全過。
+- 兩個映像已載入私有主機，做法見下面。
 - `$REL_NEW` 已備妥，`factory.env` 只差 `FACTORY_VERSION`。
 
-映像在私有主機以外的 Linux x86_64 機器建置，再搬到主機：
+### 把映像搬到主機
 
-```sh
-docker build -f deploy/factory.Dockerfile -t agent-factory:<NEW> .
-docker build -f deploy/capture.Dockerfile -t agent-factory-capture:<NEW> .
-docker save agent-factory:<NEW> agent-factory-capture:<NEW> | gzip > factory-images-<NEW>.tar.gz
-```
+映像要在 x86_64 的 Linux 上建置。P7-live 與 P8 都用分支 `p7-live-images` 上的 `.github/workflows/export-images.yml`，主線上沒有這個檔。它在 GitHub Actions 建出兩個映像，用 `tools/p7-image-smoke.mjs` 試跑這兩個映像本身，再把 `docker save` 的壓縮檔、映像 ID 與雜湊存成 artifact，保留 3 天。它不推到任何映像倉庫。沒有 Actions 可用時，照檔案裡的 `docker build` 與 `docker save` 在別台 x86_64 Linux 手動做。
 
-在私有主機執行 `docker load -i factory-images-<NEW>.tar.gz`。用 `docker image inspect --format '{{.Id}}' agent-factory:<NEW>` 核對映像 ID 和建置機相同，`agent-factory-capture` 也一樣。主線沒有匯出映像的 workflow，P7-live 用的是另一個分支。正式的搬運方式待確認。
+1. 在 `p7-live-images` 分支，把這個檔的 `SOURCE` 改成 `<NEW>` 的完整 commit，`TAG` 改成 `<NEW>`。提交並推送。只有改到這個檔的推送會觸發它。
+2. 等 run 成功，試跑 23 項全過。
+3. 下載 artifact：
 
-步驟：
+	```sh
+	gh run download <run-id> -n agent-factory-images-<NEW> -D factory-images-<NEW>
+	```
+
+	`export/` 裡有壓縮檔、`images.txt` 與 `SHA256SUMS`，`smoke/report.json` 是試跑結果。
+4. 把 `export/` 的三個檔複製到私有主機，在主機上執行：
+
+	```sh
+	sha256sum -c SHA256SUMS
+	docker load -i agent-factory-images-<NEW>.tar.gz
+	docker image inspect -f '{{index .RepoTags 0}} {{.Id}}' agent-factory:<NEW> agent-factory-capture:<NEW>
+	```
+
+	雜湊要是 `OK`，最後一條印出的兩個 ID 要和 `images.txt` 相同。載入後可以刪掉壓縮檔。上一版的映像留在主機上，回退要用。
+
+### 升版步驟
 
 1. 進入候選版的發布資料夾，定義 `dc`：
 
@@ -155,11 +171,19 @@ docker save agent-factory:<NEW> agent-factory-capture:<NEW> | gzip > factory-ima
 	dc() { docker compose -f compose.factory.yaml --env-file factory.env "$@"; }
 	```
 
-2. 只重建 `factory` 與 `capture`。入口容器 `tailscale` 與 `net` 不動。
+2. 只重建 `factory` 與 `capture`，入口容器 `tailscale` 與 `net` 不動。先預覽：
 
 	```sh
-	dc up -d factory capture
+	dc up -d --no-deps --dry-run factory capture
 	```
+
+	列出的容器只能有 `agent-factory-factory-1` 與 `agent-factory-capture-1`。預覽的輸出也會寫 `Recreated`、`Started`，但容器沒有被動到。確認後才執行：
+
+	```sh
+	dc up -d --no-deps factory capture
+	```
+
+	一定要加 `--no-deps`。`factory` 與 `capture` 依賴 `net`，而入口容器可能是用別的發布資料夾或覆寫檔建的。不加時 Compose 可能連 `net` 一起重建，`factory` 與 `capture` 會換到新的網路命名空間，`tailscale` 卻還留在舊的，入口就連不到服務。
 
 3. 依第 1 節確認現況。
 4. 在授權裝置開 `/`。歷史清單要列出升版前的批次。快照時還在生產的批次會停在「生產服務重新啟動」，依第 7 節復線。
@@ -193,14 +217,15 @@ git diff <PREV> <NEW> -- services/production/ services/mes/mock-mes.js services/
 	```
 
 	記下輸出的 `path` 與 `pending`。
-3. 換回上一版：
+3. 換回上一版。上一版的發布資料夾有覆寫檔時，`dc` 要帶同一組 `-f`，見「開始前」。
 
 	```sh
 	cd "$REL_PREV"
 	dc() { docker compose -f compose.factory.yaml --env-file factory.env "$@"; }
-	dc up -d factory capture
+	dc up -d --no-deps --dry-run factory capture
 	```
 
+	和第 3 節第 2 步一樣，列出的容器只能有 `factory` 與 `capture`。確認後執行 `dc up -d --no-deps factory capture`。
 4. 依第 1 節確認現況。`versions.json` 要在 `<NEW>` 之後多一筆 `<PREV>`。
 5. 在授權裝置的瀏覽器開 `/production/status`。回覆裡的 `pending` 要和本節第 2 步的 `pending` 相同。不同時，先在停線面板逐筆核對待確認交易，再繼續。
 6. 用第 1 節的比對指令，比較第 2 節的升版前快照與本節第 2 步的備份。「之後不見的批次」必須是「無」。有變動的批次只能是升版期間做過或復線過的批次。
@@ -254,7 +279,7 @@ git diff <PREV> <NEW> -- services/production/ services/mes/mock-mes.js services/
 	```sh
 	dc() { docker compose -f compose.factory.yaml -f compose.restore.yaml --env-file factory.env "$@"; }
 	dc config | grep -A3 'factory_data:'
-	dc up -d factory capture
+	dc up -d --no-deps factory capture
 	```
 
 	`dc config` 的輸出要顯示 `external: true` 與新卷的名稱。之後每一條 `dc` 指令都要帶 `compose.restore.yaml`。這個覆寫做法還沒有在映像試跑或演練裡驗過，待確認。
@@ -341,6 +366,8 @@ git diff <PREV> <NEW> -- services/production/ services/mes/mock-mes.js services/
 | 其他服務的變動 | 演練沒有起 Mail-Agent。同步驗收另在獨立的 Postgres 跑，跑完停掉 | 演練沒有起 Mail-Agent |
 | 磁碟塞滿 | 批次帳先寫不進去。塞滿 20 秒內事件 0 筆增加，服務沒當掉；騰出空間後同一批自己做完，兩庫完整、圖檔不缺 | 截圖先寫不進去，讀不到三次後停線；重新辨識一致後恢復並做完 |
 | 唯讀卷 | 起不來（`unable to open database file`），資料不變 | 同左 |
+
+**私有主機升版（2026-12-24）**　照第 2、3 節從 `c4bf1e4` 升到 `b66fa3a`，升版前沒有生產中的批次。快照 257 個檔、3 批、事件 387 筆、交易 255 筆、未決 0，核對相同。預覽只列出 `factory` 與 `capture`，Factory 以外 21 個容器的清單前後相同。`factory` 停機約 30 秒，`versions.json` 最後一筆是 `b66fa3a`，升版前的 3 批都在。升版後觀察 31 分鐘：網頁登入 P95 656 ms、簽章佇列 P95 849 ms，上限 792 與 915，各 186 次全部 200，新增的 5xx、重啟與 OOM 都是 0。升版後沒有在主機上跑新批次。原始紀錄在 `.local/evidence/p8-live-20261224/`，不進版控。
 
 **磁碟塞滿時要注意**　哪個寫入先碰到空間不足有先後競爭。P7 是截圖先失敗，畫面會停線。P8-6 兩次都是批次帳先失敗：畫面看起來還在跑，但整批不推進。
 
