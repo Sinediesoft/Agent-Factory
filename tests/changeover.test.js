@@ -189,7 +189,7 @@ test('a failed plan or a discarded draft pauses the showcase with the reason; re
   showcase.discarded();
   assert.match(showcase.state.reason, /方案已捨棄/);
 
-  // Hermes 答完卻沒改草稿：說沒給方案
+  // Hermes 答完卻沒比較方案、也沒改草稿：說沒給方案
   showcase.retry();
   w.showcase.settled('req-3', { phase: 'done' });
   assert.deepEqual([showcase.state.phase, showcase.state.reason], ['paused', 'Hermes 沒有給方案：草稿和正式布局相同']);
@@ -199,6 +199,33 @@ test('a failed plan or a discarded draft pauses the showcase with the reason; re
   w.plan = editDraft(w.plan, { layout: { ...w.plan.draft.layout, modules: noGrinder } });
   w.showcase.settled('req-4', { phase: 'done' });
   assert.match(showcase.state.reason, /^驗證失敗：.*平面研磨/);
+});
+
+// 12-24 真 Hermes T09 重錄：全新存檔時正式布局是 SO-001 出廠布局，Hermes 從空場建的線沒比較快，
+// 推薦落在比較時自動列入的「不改動（沿用正式布局）」。這是規劃結果，要能確認、用現有布局建批，不能說沒給方案
+test('the first order can be confirmed on the applied layout when the planner compares and recommends keeping it', () => {
+  const w = world(), { showcase } = w, shipped = w.plan.applied.layout;
+  w.setClock(1000); showcase.start();
+  const { request } = w.asked.at(-1);
+  // 照建線腳本從空場建線，但唯一列出的方案少一台磨床、不可行，推薦就只剩沿用正式布局
+  const calls = [...SHOWCASE_SCRIPTS['SO-001'].slice(0, -1),
+    ['compare_options', { options: [{ label: '少一台平面研磨', edits: [{ name: 'remove_module', arguments: { ids: ['GRIND-01'] } }] }] }]];
+  for (const [name, args] of calls) {
+    const out = runTool(name, { ...w.plan.draft, base: w.plan.applied.layout, showcase: true }, args);
+    assert.ok(out.ok, `${name}：${out.text.split('\n')[0]}`);
+    if (out.change) w.plan = editDraft(w.plan, out.change);
+    if (out.comparison) w.comparison = out.comparison;
+  }
+  assert.ok(draftChanges(w.plan).length > 0);
+  w.setClock(4000); showcase.settled(request, { phase: 'done' }); // 預選推薦：草稿換回正式布局
+  showcase.tick();
+  assert.deepEqual(draftChanges(w.plan), []);
+  assert.deepEqual([showcase.state.phase, showcase.state.reason], ['confirm', null]);
+  assert.deepEqual(w.ready, [request]);
+  w.setClock(5000); w.apply();
+  assert.equal(showcase.state.phase, 'producing');
+  assert.deepEqual(w.plan.applied.layout, shipped);
+  assert.deepEqual([showcase.state.records[0].confirms, showcase.times(0).planning], [1, 3000]);
 });
 
 test('switching the order makes a new draft from the applied layout; applying moves the applied order, discarding keeps it', () => {

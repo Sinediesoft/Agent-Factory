@@ -824,16 +824,19 @@ function syncLabels(){
 }
 function updateDraftBar(){
   const dirty=changes.length>0,draftRun=dirty&&sceneBatch?runLayout(plan.draft.layout,plan.draft.orderId,plan.draft.resources):preview;
+  // 三單展示推薦沿用正式布局：草稿沒改也要能確認，套用後用現有布局建批
+  const keep=!dirty&&showcase?.state?.phase==='confirm',applicable=dirty||keep;
   const problems=applyProblems.length?applyProblems:dirty?draftRun.problems:[];
-  const blocked=dirty?planApply.block():null;
+  const blocked=applicable?planApply.block():null;
   const listed=changes.slice(0,4).join('、')+(changes.length>4?'…':'');
   $('draft-state').textContent=`草稿 r${plan.draft.revision} · `+(dirty?`和正式布局差 ${changes.length} 處：${listed}`:'和正式布局相同');
   const minutes=run=>run.stats?run.stats.completedAtMinutes.toFixed(2)+' 分鐘':'無法回放';
   $('draft-note').textContent=problems.length?'無法套用：'+problems.join('、'):blocked?'還不能套用：'+blocked
+    :keep?`推薦沿用正式布局，完工 ${minutes(live.run)}`+(production?' · 確認後用現有布局建立批次並送出 MES 派工':'')
     :`套用後完工 ${minutes(draftRun.run)}（目前 ${minutes(live.run)}）`+(production?' · 套用後建立批次並送出 MES 派工':'');
-  $('draft-note').dataset.tone=problems.length||blocked?'blocked':dirty?'preview':'';
-  // 部署完成（草稿有改動、沒有正在擺放的模組）才在 3D 畫面跳出儲存套用與捨棄
-  $('draft-actions').hidden=!modelsReady||!dirty||Boolean(moduleEditor?.editing);
+  $('draft-note').dataset.tone=problems.length||blocked?'blocked':applicable?'preview':'';
+  // 部署完成（草稿有改動或展示推薦沿用正式布局、沒有正在擺放的模組）才在 3D 畫面跳出儲存套用與捨棄
+  $('draft-actions').hidden=!modelsReady||!applicable||Boolean(moduleEditor?.editing);
   // 動畫播完才算方案可確認
   $('draft-apply').disabled=planApply.applying||(problems.length>0&&problems!==refusal)||layoutPreview.busy||Boolean(blocked);
   $('draft-apply').textContent=planApply.applying?'核對中…':showcase?.state?.phase==='confirm'?'確認套用':'儲存套用';

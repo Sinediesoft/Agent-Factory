@@ -4,6 +4,7 @@
 // → 改動動畫播完、草稿通過檢查時「方案可確認」→ 使用者按一次「確認套用」→ 建正式批次、MES 確認第 1 版派工後自動開始生產
 // → 批次完成（production.completed：最後一道出站、待確認交易清零）帶下一單。批次終止時暫停，不自動跳單。
 // 驗證失敗、Hermes 沒給方案、推薦要增購或使用者捨棄時暫停，顯示原因，按「重新規劃」從正式布局重來。
+// 比較後推薦沿用正式布局（草稿和正式布局相同）也是方案：照樣確認，套用後用現有布局建批。
 //
 // 計時（主企劃 11.5.1）用瀏覽器單調時鐘，時間點依換線代號（showcase.id#第幾單）記在 timeline，每個只記第一次，
 // 所以重新整理、Hermes 重連或下一個工具呼叫都不會讓計時歸零：
@@ -209,6 +210,8 @@ export function createShowcase({ storage, host, clock = () => performance.timeOr
     if (!state.preset) {
       state.preset = true;
       const fresh = status.comparison && status.comparison.fresh;
+      // 這一輪有比較過：之後草稿和正式布局相同，就是推薦沿用正式布局，不是沒給方案
+      state.compared = Boolean(fresh);
       if (fresh) {
         const row = presetRow(status.comparison);
         if (row.pause) return pause(row.pause);
@@ -221,7 +224,7 @@ export function createShowcase({ storage, host, clock = () => performance.timeOr
       }
     }
     if (status.problems.length) return pause(`驗證失敗：${status.problems.join('、')}`);
-    if (!status.dirty) return pause('Hermes 沒有給方案：草稿和正式布局相同');
+    if (!status.dirty && !state.compared) return pause('Hermes 沒有給方案：草稿和正式布局相同');
     const idle = showcaseProblem(status.draft.layout, orderId());
     if (idle) return pause(idle);
     // 方案可確認只記第一次：確認後改草稿、重新檢查再回到 confirm 不算新的規劃
